@@ -135,7 +135,9 @@ def scan_output_dir(output_dir: str) -> list[tuple[int, str, str, str]]:
     for folder in base.iterdir():
         if not folder.is_dir():
             continue
-        pdfs = list(folder.glob("*.pdf"))
+        # prefer the copy with the page number (master/<NAME>_Catalogue_master.pdf); catalogues built before the
+        # single-product downloads dropped their page number have only the one PDF, which still has it
+        pdfs = sorted((folder / "master").glob("*_master.pdf")) or sorted(folder.glob("*.pdf"))
         if not pdfs:
             continue
         pdf_path = str(pdfs[0])

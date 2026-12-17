@@ -35,8 +35,14 @@ export function ProductPage({ pid, meta, names, nav, onStatus, goTo, refreshMeta
   const recRef = useRef<Rec | null>(null);
   recRef.current = rec;
 
+  const firstLoad = useRef(true);
   const load = useCallback(async (keepBuild = false) => {
     const d = await api.get<Opened>(`/api/products/${pid}`);
+    if (firstLoad.current) {       // a product started from scratch has no sources to check: open on its content
+      firstLoad.current = false;
+      const src = d.record?.sources || {};
+      if (d.custom && !src.brief_page && !String(src.match || "").startsWith("copy of")) setSection("header");
+    }
     setData(d);
     setRec(d.record || null);
     lastSaved.current = contentKey(d.record || null);

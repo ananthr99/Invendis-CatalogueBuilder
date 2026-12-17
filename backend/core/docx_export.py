@@ -107,8 +107,9 @@ def _bottom_rule(p, color):
     pPr.append(bdr)
 
 
-def build_docx(r, cfg, out_dir, fit=None):
-    """fit: the result of build_pdf (density, compact) so the Word tables shrink the same way the PDF did."""
+def build_docx(r, cfg, out_dir, fit=None, page_number=False):
+    """fit: the result of build_pdf (density, compact) so the Word tables shrink the same way the PDF did.
+    page_number: print "| Page NN" in the header bar (the single-product Word file doesn't)."""
     fit = fit or {}
     r = compliance.normalize(copy.deepcopy(r), cfg)
     dens = max(float(fit.get("density") or 1), 0.8)
@@ -142,7 +143,8 @@ def build_docx(r, cfg, out_dir, fit=None):
     p = _para(bc, first=True)
     p.paragraph_format.tab_stops.add_tab_stop(Mm(PAGE_W - 40 - 4), WD_TAB_ALIGNMENT.RIGHT)
     _run(p, f"{r['name']}  ·  {r['bar_title']}", 10.5, True, "FFFFFF")
-    _run(p, f"\t{r['category_plural']}  |  Page {int(r.get('order') or 0):02d}", 9, color="C9D1F3")
+    page = f"  |  Page {int(r.get('order') or 0):02d}" if page_number else ""
+    _run(p, f"\t{r['category_plural']}{page}", 9, color="C9D1F3")
     _para(doc, size=4)
 
     # hero: image | intro | badges
