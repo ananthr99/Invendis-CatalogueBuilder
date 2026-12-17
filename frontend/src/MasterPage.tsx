@@ -1,0 +1,133 @@
+import { useEffect, useState } from "react";
+import { Download, Eye, Hammer, Loader2, Save } from "lucide-react";
+import { api, fileUrl, Job, waitJob } from "./api";
+import { JobBar } from "./SettingsPage";
+import { Alert, Card, Field, useUI } from "./ui";
+
+type Scanned = { page: number; pdf: string; product: string; category: string };
+const COVER: [string, string, boolean?][] = [["eyebrow", "Eyebrow label (red text above title)"], ["title_top", "Title line 1 (large, light)"],
+  ["title_main", "Title line 2 (large, bold)"], ["year", "Year"], ["tagline", "Tagline (below year)"]];
+const CONTACT: [string, string, boolean?][] = [["company", "Company name"], ["address", "Address", true], ["email", "Email"],
+  ["phone", "Phone"], ["website", "Website"], ["footer_tag", "Bottom bar tagline"]];
+
+/** Master Catalogue: design the cover & index pages, preview them, then merge every datasheet into one PDF. */
+export function MasterPage() {
+  const { toast } = useUI();
+  const [s, setS] = useState<Record<string, any> | null>(null);
+  const [inv, setInv] = useState(""); const [sil, setSil] = useState(""); const [outDir, setOutDir] = useState("");
+  const [scanned, setScanned] = useState<Scanned[]>([]);
+  const [prev, setPrev] = useState<{ cover: string; index: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [ok, setOk] = useState(false);
+  const [fname, setFname] = useState("master_catalogue.pdf");
+  const [job, setJob] = useState<Job | null>(null);
+  const [result, setResult] = useState<any>(null);
+
+  useEffect(() => {
+    api.get("/api/master-catalogue").then((d) => { setS(d.settings); setInv(d.defaults.inv_logo); setSil(d.defaults.sil_logo); setOutDir(d.defaults.output_dir); });
+  }, []);
+  const [scanning, setScanning] = useState(false);
+  useEffect(() => {
+    if (!outDir) return;
+    let live = true;
+    const t = setTimeout(() => {
+      setScanning(true);
+      api.get(`/api/master-catalogue/scan?output_dir=${encodeURIComponent(outDir)}`)
+        .then((d) => live && setScanned(d.products)).finally(() => live && setScanning(false));
+    }, 400);
+    return () => { live = false; clearTimeout(t); };
+  }, [outDir]);
+  if (!s) return <div className="empty-state"><Loader2 className="spin" /></div>;
+
+  const set = (k: string, v: any) => setS({ ...s, [k]: v });
+  const nameOv: Record<string, string> = s.name_overrides || {};
+  const catOv: Record<string, string> = s.cat_overrides || {};
+  const knownCats = [...new Set([...String(s.cat_order || "").split(",").map((c) => c.trim()).filter(Boolean), ...scanned.map((r) => catOv[r.product] || r.category)])];
+  const setName = (p: string, v: string) => { const n = { ...nameOv }; if (v !== p) n[p] = v; else delete n[p]; set("name_overrides", n); };
+  const setCat = (r: Scanned, v: string) => { const n = { ...catOv }; if (v !== r.category) n[r.product] = v; else delete n[r.product]; set("cat_overrides", n); };
+
+  const save = async () => { await api.put("/api/master-catalogue/settings", s); toast("Settings saved."); };
+  const preview = async () => {
+    setBusy(true);
+    try { setPrev(await api.post("/api/master-catalogue/preview", { settings: s, inv_logo: inv, sil_logo: sil, output_dir: outDir })); }
+    catch (e: any) { toast(e.message, true); setPrev(null); } finally { setBusy(false); }
+  };
+  const build = async () => {
+    setResult(null);
+    try {
+      const j = await waitJob(await api.post<Job>("/api/master-catalogue/build", { settings: s, inv_logo: inv, sil_logo: sil, output_dir: outDir, filename: fname }), setJob);
+      setResult(j.result);
+    } catch (e: any) { toast(`Build failed: ${e.message}`, true); }
+  };
+  const field = ([k, label, area]: [string, string, boolean?]) => (
+    <Field key={k} label={label}>{area ? <textarea className="textarea" style={{ minHeight: 64 }} value={s[k] ?? ""} onChange={(e) => set(k, e.target.value)} />
+      : <input className="input" value={s[k] ?? ""} onChange={(e) => set(k, e.target.value)} />}</Field>
+  );
+
+  return (
+    <div className="page-scroll"><div className="page-inner">
+      <div><h1 className="page-title">Master Catalogue</h1>
+        <div className="muted">Design the cover and index pages, preview them, then merge every product datasheet into one PDF.</div></div>
+
+      <Card title="Logos & output">
+        <div className="grid3">
+          <Field label="Invendis logo path"><input className="input" value={inv} onChange={(e) => setInv(e.target.value)} /></Field>
+          <Field label="SILBO logo path"><input className="input" value={sil} onChange={(e) => setSil(e.target.value)} /></Field>
+          <Field label="Output folder" hint={scanning ? "Scanning the output folder…" : `${scanned.length} product PDFs found`}><input className="input" value={outDir} onChange={(e) => setOutDir(e.target.value)} /></Field>
+        </div>
+      </Card>
+
+      <Card title="Cover page">
+        <div className="grid2"><div className="stack">{COVER.map(field)}</div><div className="stack">{CONTACT.map(field)}</div></div>
+      </Card>
+
+      <Card title="Index page">
+        <div className="stack">
+          <div className="grid2" style={{ gridTemplateColumns: "1fr 2fr" }}>
+            {field(["index_title", "Index page heading"])}
+            <Field label="Category display order (comma-separated)" hint="Sections appear in this order. Products not matching any listed category go at the end.">
+              <input className="input" value={s.cat_order ?? ""} onChange={(e) => set("cat_order", e.target.value)} /></Field>
+          </div>
+          <div><b>Product → category & name</b><div className="small muted">Edit the display name or category for any row. Changes apply only to the index page, not the datasheet PDFs.</div></div>
+          {scanned.length ? <div className="tbl"><table>
+            <thead><tr><th style={{ width: 60 }}>Page</th><th>Product (from PDF)</th><th>Display name</th><th style={{ width: 200 }}>Category</th></tr></thead>
+            <tbody>{scanned.map((r) => (
+              <tr key={r.pdf}><td style={{ paddingLeft: 10 }}>{r.page}</td><td style={{ paddingLeft: 10 }}>{r.product}</td>
+                <td><input type="text" value={nameOv[r.product] ?? r.product} onChange={(e) => setName(r.product, e.target.value)} /></td>
+                <td><select className="select" style={{ padding: "5px 8px" }} value={catOv[r.product] ?? r.category} onChange={(e) => setCat(r, e.target.value)}>
+                  {knownCats.map((c) => <option key={c}>{c}</option>)}</select></td></tr>
+            ))}</tbody></table></div>
+            : scanning ? <div className="small muted row" style={{ gap: 6 }}><Loader2 size={14} className="spin" />Reading the product PDFs in the output folder…</div>
+            : <div className="small muted">(Output folder not found or empty — set it above to load products.)</div>}
+        </div>
+      </Card>
+
+      <div className="row">
+        <button className="btn primary" disabled={busy} onClick={preview}>{busy ? <Loader2 size={15} className="spin" /> : <Eye size={15} />}Preview cover & index</button>
+        <button className="btn" onClick={save}><Save size={15} />Save settings</button>
+      </div>
+
+      {prev && <Card title="Preview">
+        <div className="preview-imgs">
+          <div><b className="small">Cover page</b><img src={`data:image/png;base64,${prev.cover}`} alt="Cover" /></div>
+          <div><b className="small">Index page</b><img src={`data:image/png;base64,${prev.index}`} alt="Index" /></div>
+        </div>
+      </Card>}
+
+      {prev && <Card title="Approve & merge">
+        <div className="stack">
+          <label className="check"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />I have reviewed the cover and index pages and approve them</label>
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            <Field label="Output filename" style={{ width: 300 }}><input className="input" value={fname} onChange={(e) => setFname(e.target.value)} /></Field>
+            <button className="btn success" disabled={!ok || job?.status === "running"} onClick={build}><Hammer size={15} />Build Master Catalogue</button>
+            {job && <JobBar job={job} />}
+          </div>
+          {result && <Alert kind="ok">
+            <b>{result.page_count} pages · {result.product_count} products</b><div className="small">Categories: {result.categories.join(", ")}</div>
+            <div style={{ marginTop: 8 }}><a className="btn primary sm" href={fileUrl(result.pdf, true)}><Download size={14} />Download {result.pdf_name}</a></div>
+          </Alert>}
+        </div>
+      </Card>}
+    </div></div>
+  );
+}

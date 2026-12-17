@@ -1,0 +1,92 @@
+// Thin client for the backend API (all routes live under /api).
+//
+// Where the backend is: VITE_API_URL (set in frontend/.env, read at build/dev time).
+//   empty (default)  -> same address as the UI; the frontend server forwards /api to the backend (see vite.config.ts)
+//   https://api.example.com -> call that backend directly (set CORS_ORIGINS on the backend to the UI's URL)
+export const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+export const apiUrl = (path: string) => API_BASE + path;
+
+export type Rec = Record<string, any>;
+export type Status = "approved" | "edited" | "draft" | "new";
+
+export interface ProductSummary { id: string; name: string; cat: string; status: Status; custom: boolean; order: number; }
+
+export interface Meta {
+  icons: { tile: string[]; badge: string[]; compliance: string[] };
+  logos: string[];
+  presets: Record<string, { name: string; icon: string; label: string }>;
+  categories: string[];
+  footer_fields: Record<string, string>;
+  shared_footer: Record<string, string>;
+  movable: string[];
+  default_side: Record<string, string>;
+  section_names: Record<string, string>;
+  min_density: number;
+  spec_fields: Record<string, string>;
+  master: { exists: boolean; name: string; pages: number; briefs: { number: number; title: string; detailed: number | null }[] };
+  paths: Record<string, string>;
+}
+
+export interface Job { id: string; status: "running" | "done" | "error"; progress: number; message: string; result: any; error: string | null; }
+
+/** Fired when the backend says the sign-in is missing/expired (401) or the user isn't allowed (403). */
+export const AUTH_EVENT = "cs-auth-required";
+
+async function req<T = any>(method: string, url: string, body?: unknown): Promise<T> {
+  const isForm = body instanceof FormData;
+  const r = await fetch(apiUrl(url), {
+    method,
+    credentials: API_BASE ? "include" : "same-origin",     // send the session cookie to a separate backend URL too
+    headers: body !== undefined && !isForm ? { "Content-Type": "application/json" } : undefined,
+    body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
+  });
+  if (!r.ok) {
+    if ((r.status === 401 || r.status === 403) && !url.startsWith("/api/auth/"))
+      dispatchEvent(new CustomEvent(AUTH_EVENT, { detail: r.status }));
+    let msg = r.statusText;
+    try { const d = await r.json(); msg = typeof d.detail === "string" ? d.detail : JSON.stringify(d.detail); } catch { /* not JSON */ }
+    throw new Error(msg || `Request failed (${r.status})`);
+  }
+  const ct = r.headers.get("content-type") || "";
+  return (ct.includes("json") ? r.json() : r.text()) as Promise<T>;
+}
+
+export const api = {
+  get: <T = any>(u: string) => req<T>("GET", u),
+  post: <T = any>(u: string, b?: unknown) => req<T>("POST", u, b ?? {}),
+  put: <T = any>(u: string, b?: unknown) => req<T>("PUT", u, b),
+  del: <T = any>(u: string) => req<T>("DELETE", u),
+};
+
+export const iconUrl = (name: string, color = "#1d2333") =>
+  apiUrl(`/api/icons/${encodeURIComponent(name)}.png?color=${encodeURIComponent(color)}&px=64`);
+export const fileUrl = (path: string, download = false) =>
+  apiUrl(`/api/file?path=${encodeURIComponent(path)}&download=${download}`);
+export const masterPageUrl = (n: number) => apiUrl(`/api/master/page/${n}.png?zoom=0.6`);
+export const baseName = (p: string) => (p || "").split(/[\\/]/).pop() || "";
+
+/** Poll a background job until it finishes. */
+export async function waitJob(job: Job, onProgress: (j: Job) => void): Promise<Job> {
+  let j = job;
+  while (j.status === "running") {
+    onProgress(j);
+    await new Promise((r) => setTimeout(r, 700));
+    j = await api.get<Job>(`/api/jobs/${j.id}`);
+  }
+  onProgress(j);
+  if (j.status === "error") throw new Error(j.error || "Failed");
+  return j;
+}
+
+// What the page shows, without timestamps/status (mirrors core.sources.content_key, but density counts).
+const VOLATILE = new Set(["updated", "status", "approved_at", "created", "conflicts", "_built"]);
+export function contentKey(rec: Rec | null): string {
+  if (!rec) return "";
+  const o: Rec = {};
+  for (const k of Object.keys(rec).sort()) if (!VOLATILE.has(k)) o[k] = rec[k];
+  return JSON.stringify(o);
+}
+
+/** "17 Dec 2026, 14:05" in the viewer's local time, from a UTC ISO string. */
+export const fmtWhen = (iso: string) =>
+  iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";

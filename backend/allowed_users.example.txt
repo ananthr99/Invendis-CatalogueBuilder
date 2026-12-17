@@ -1,0 +1,5 @@
+# People allowed to edit and build catalogues: one Microsoft work email per line (not case-sensitive).
+# Changes take effect immediately - no restart needed. Lines starting with # are ignored.
+# Copy this file to allowed_users.txt.
+#
+# jane.doe@yourcompany.com
