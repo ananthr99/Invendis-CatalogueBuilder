@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from core import completed
 from core.docx_export import build_docx
 from core.footer import save_shared_footer, shared_footer
-from core.render import build_pdf, safe_name
+from core.render import build_catalogue, safe_name
 
 from .. import audit, jobs
 from ..state import LOCK, S, products, safe_path
@@ -58,7 +58,7 @@ def _rebuild(progress, include_earlier):
         r = S.store.approved(p)
         progress(i / max(len(todo), 1), r["name"])
         od = Path(S.P["output_dir"]) / safe_name(r)
-        info = build_pdf(r, S.cfg, od)
+        info = build_catalogue(r, S.cfg, od)
         info["docx"] = build_docx(r, S.cfg, od, info)
         with LOCK:
             completed.mark(S.work, p, r["name"], info["pdf"], info["docx"], reg[p].get("source", "app"))

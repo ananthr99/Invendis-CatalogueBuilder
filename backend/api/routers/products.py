@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, Response
 
 from core import completed, custom_products
 from core.docx_export import build_docx
-from core.render import build_pdf, safe_name
+from core.render import build_catalogue, safe_name
 from core.sources import content_key, find_images
 
 from .. import audit
@@ -95,7 +95,7 @@ def approve(pid: str, rec: dict = Body(...)):
     if is_locked(pid):
         raise HTTPException(409, "This product is already completed and locked.")
     out_dir = Path(S.P["output_dir"]) / safe_name(rec)
-    info = build_pdf(rec, S.cfg, out_dir)
+    info = build_catalogue(rec, S.cfg, out_dir)
     info["docx"] = build_docx(rec, S.cfg, out_dir, info)
     with LOCK:
         rec["status"] = "approved"

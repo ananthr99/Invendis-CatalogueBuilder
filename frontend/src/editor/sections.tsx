@@ -59,7 +59,7 @@ export function SourcesSection({ rec, set, meta, pid, replaceRecord }: SecProps)
 
   return (
     <div className="stack">
-      <Card title="Website JSON vs Master Catalogue" sub={rec.conflicts?.length ? "These values differ between the two sources. Pick the one to use for each — the page can't be approved until all are chosen." : undefined}>
+      {(src.brief_page || rec.conflicts?.length > 0) && <Card title="Website JSON vs Master Catalogue" sub={rec.conflicts?.length ? "These values differ between the two sources. Pick the one to use for each — the page can't be approved until all are chosen." : undefined}>
         {!rec.conflicts?.length ? <Alert kind="ok">No differences between the website JSON and the Master Catalogue for the compared fields.</Alert> :
           <div className="stack">
             {rec.conflicts.map((c: any, i: number) => (
@@ -76,7 +76,7 @@ export function SourcesSection({ rec, set, meta, pid, replaceRecord }: SecProps)
               </div>
             ))}
           </div>}
-      </Card>
+      </Card>}
 
       <Card title="Master Catalogue pages" sub="The brief and detailed pages this product's specifications are read from.">
         {!mc.exists ? <Alert kind="err">Master Catalogue PDF not found — set <code>paths.master_pdf</code> in config.yaml.</Alert> :
@@ -139,7 +139,7 @@ export function HeaderSection({ rec, set }: SecProps) {
         <div className="grid3" style={{ gridTemplateColumns: "2fr 2fr 1fr" }}>
           <Field label="Eyebrow (red label) 1"><input className="input" value={eb[0] || ""} onChange={(e) => setEb(0, e.target.value)} /></Field>
           <Field label="Eyebrow 2"><input className="input" value={eb[1] || ""} onChange={(e) => setEb(1, e.target.value)} /></Field>
-          <Field label="Page no."><input className="input" type="number" min={0} max={999} value={rec.order || 0} onChange={(e) => set({ order: Number(e.target.value) || 0 })} /></Field>
+          <Field label="Page no." hint="Printed only in the Master Catalogue, not on this product's own PDF/Word."><input className="input" type="number" min={0} max={999} value={rec.order || 0} onChange={(e) => set({ order: Number(e.target.value) || 0 })} /></Field>
         </div>
         <Field label="Description" hint={<span style={{ color: len > 420 ? "var(--warn)" : undefined }}>{len} characters — about 350 fits the hero area comfortably.</span>}>
           <textarea className="textarea" rows={6} value={rec.description} onChange={(e) => set({ description: e.target.value })} />

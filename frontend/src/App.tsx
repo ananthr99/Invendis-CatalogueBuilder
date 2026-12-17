@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BookOpen, History, LayoutGrid, Loader2, Plus, Search, Settings } from "lucide-react";
+import { BookOpen, History, LayoutGrid, Loader2, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from "lucide-react";
 import { api, Meta, ProductSummary, Status } from "./api";
 import { ProductPage } from "./ProductPage";
 import { NewProductWizard } from "./NewProductWizard";
@@ -32,6 +32,12 @@ export default function App() {
   const [filter, setFilter] = useState("all");
   const [q, setQ] = useState("");
   const [wizard, setWizard] = useState(false);
+  // product list folded away to a slim strip, so the editor gets the room (remembered in this browser)
+  const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem("cb-sidebar") === "collapsed"; } catch { return false; } });
+  const toggleSidebar = () => setCollapsed((c) => {
+    try { localStorage.setItem("cb-sidebar", c ? "open" : "collapsed"); } catch { /* private window */ }
+    return !c;
+  });
   const [err, setErr] = useState("");
 
   const refreshList = useCallback(async () => setList((await api.get("/api/products")).products), []);
@@ -99,10 +105,21 @@ export default function App() {
         )}
       </header>
 
-      <div className={`body ${route.view === "products" ? "" : "full"}`}>
-        {route.view === "products" && (
+      <div className={`body ${route.view === "products" ? (collapsed ? "collapsed" : "") : "full"}`}>
+        {route.view === "products" && collapsed && (
+          <aside className="sidebar-rail">
+            <button className="iconbtn" onClick={toggleSidebar} title="Show the product list"><PanelLeftOpen size={18} /></button>
+            {pid && <span className={`dot ${list.find((p) => p.id === pid)?.status}`} title={names[pid]} />}
+            <span className="rail-label">{pid ? names[pid] : "Products"}</span>
+          </aside>
+        )}
+        {route.view === "products" && !collapsed && (
           <aside className="sidebar">
             <div className="sidebar-head">
+              <div className="sidebar-top">
+                <span className="pgroup" style={{ padding: 0 }}>Products</span>
+                <button className="iconbtn" onClick={toggleSidebar} title="Hide the product list (more room for the editor)"><PanelLeftClose size={18} /></button>
+              </div>
               <div className="progress-label"><span><b>{done}</b> / {list.length} completed</span><span>{list.length ? Math.round((done / list.length) * 100) : 0}%</span></div>
               <div className="progress"><div style={{ width: `${list.length ? (done / list.length) * 100 : 0}%` }} /></div>
               <div className="search"><Search size={15} /><input placeholder="Search products…" value={q} onChange={(e) => setQ(e.target.value)} /></div>

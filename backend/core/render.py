@@ -108,14 +108,16 @@ def ordering_image(r):
     return p if mode == "image" else None
 
 
-def render_html(r, cfg, preview=False):
+def render_html(r, cfg, preview=False, page_number=False):
+    """page_number: print "| Page NN" in the header bar. Only the Master Catalogue copy has it; the single-product
+    downloads and the editor preview don't."""
     r = compliance.normalize(copy.deepcopy(r), cfg)          # older records: e.g. Made in Bharat -> Made in India
     foot = effective_footer(r, cfg)
     img = r.get("image")
     image = _image_uri(img, Path(img).stat().st_mtime) if img and Path(img).exists() else None
     return ENV.get_template("catalogue.html.j2").render(
         r=r, columns=layout(r), image=image, ordering_img=_ordering_img_uri(r), logo=_logo_uri(), fonts=_fonts(), icon=icon,
-        company=company_ctx(foot, cfg), brand=cfg["brand"], preview=preview,
+        company=company_ctx(foot, cfg), brand=cfg["brand"], preview=preview, page_number=page_number,
         qr=qr_ctx(foot, cfg),
         min_density=cfg.get("min_density", 0.86))
 
@@ -144,13 +146,13 @@ def safe_name(r):
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in r["name"])
 
 
-def build_pdf(r, cfg, out_dir):
+def build_pdf(r, cfg, out_dir, page_number=False, suffix=""):
     """Write HTML + PDF. Auto-reduces density (down to cfg min_density) if the page overflows."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / f"{safe_name(r)}_Catalogue"
+    base = out_dir / f"{safe_name(r)}_Catalogue{suffix}"
     html_path = base.with_suffix(".html")
-    html_path.write_text(render_html(r, cfg), encoding="utf-8")
+    html_path.write_text(render_html(r, cfg, page_number=page_number), encoding="utf-8")
     pdf_path = base.with_suffix(".pdf")
     res = subprocess.run([sys.executable, "-m", "core.pdf_worker", str(html_path), str(pdf_path),
                           str(r.get("density") or 1.0), str(cfg.get("min_density", 0.86))],
@@ -159,4 +161,20 @@ def build_pdf(r, cfg, out_dir):
         raise RuntimeError(res.stderr.strip()[-1500:] or "PDF rendering failed")
     info = json.loads(res.stdout.strip().splitlines()[-1])
     info.update(html=str(html_path), pdf=str(pdf_path))
+    return info
+
+
+MASTER_SUBDIR, MASTER_SUFFIX = "master", "_master"
+
+
+def build_catalogue(r, cfg, out_dir):
+    """Approve & build: the single-product download (PDF, without a page number) and, in out_dir/master/, the copy
+    with the page number that the Master Catalogue uses. Both render at the same time. Returns the download's info
+    plus master_pdf."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(2) as ex:
+        main = ex.submit(build_pdf, r, cfg, out_dir)
+        master = ex.submit(build_pdf, r, cfg, Path(out_dir) / MASTER_SUBDIR, True, MASTER_SUFFIX)
+        info, minfo = main.result(), master.result()
+    info["master_pdf"] = minfo["pdf"]
     return info

@@ -107,6 +107,19 @@ Each product page shows its last change ("Approved & built by … · date") with
 - Stored in `backend/work/audit_log.db` (SQLite; change with `AUDIT_DB`). Back it up with the rest of `work/`.
   Entries can't be edited or deleted from the app. Times are stored in UTC and shown in each viewer's local time.
 
+## Page numbers
+
+A product's own PDF and Word file (the downloads) have **no page number**. The page number (*Page no.* in the
+editor's Header step) is printed only in the **Master Catalogue**. *Approve & build* therefore writes two PDFs:
+
+```
+output/<NAME>/<NAME>_Catalogue.pdf / .docx / .html      download: no page number
+output/<NAME>/master/<NAME>_Catalogue_master.pdf         with "Page NN": used by the Master Catalogue
+```
+
+The Master Catalogue uses the `master/` copy, or the single PDF for catalogues built before this change (those still
+show their page number). To remove the number from older downloads, rebuild them (Settings → batch rebuild).
+
 ## Branding
 
 The UI uses the Invendis brand from the Employee Portal: logo blue `#000099`, logo red `#FE0000` (accents only),

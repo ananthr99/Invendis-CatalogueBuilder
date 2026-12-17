@@ -110,7 +110,7 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
     </div>
     <div class="bar">
       <div class="t">{{ r.name }}<span class="dot">·</span>{{ r.bar_title }}</div>
-      <div class="p">{{ r.category_plural }}<span>|</span>Page {{ '%02d' % (r.order|int) }}</div>
+      <div class="p">{{ r.category_plural }}{% if page_number %}<span>|</span>Page {{ '%02d' % (r.order|int) }}{% endif %}</div>
     </div>
   </div>
 
