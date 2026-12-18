@@ -51,6 +51,7 @@ ACTIONS = {
     "master.settings": "Changed Master Catalogue settings",
     "master.build": "Started Master Catalogue build",
     "master.done": "Built Master Catalogue",
+    "master.download": "Downloaded Master Catalogue",
     "job.error": "Background job failed",
 }
 

@@ -1,19 +1,47 @@
 """Master Catalogue: cover + index settings, product mapping, preview, and merging all datasheets into one PDF."""
 import base64
+import json
+import re
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pymupdf
 from fastapi import APIRouter, Body, HTTPException
+from fastapi.responses import FileResponse
 
 from core import mc_state
 from core.assemble import _prepare_logos, build_cover_pdf, build_index_pdf, build_master_catalogue, scan_output_dir
-from core.sources import ROOT
+from core.sources import ROOT, relocate
 
 from .. import audit, jobs
 from ..state import LOCK, S
 
 router = APIRouter(prefix="/api/master-catalogue", tags=["master catalogue"])
+LAST_BUILD = "mc_last_build.json"     # in the work folder: the most recent Master Catalogue build, for downloading
+
+
+def _last_build():
+    """The most recent build ({pdf, pdf_name, built_at, page_count, product_count, categories, exists}) or None."""
+    f = Path(S.work) / LAST_BUILD
+    if not f.exists():
+        return None
+    try:
+        info = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    info["pdf"] = relocate(info.get("pdf") or "")
+    info["exists"] = bool(info["pdf"]) and Path(info["pdf"]).is_file()
+    return info
+
+
+def _safe_filename(name):
+    """A plain file name ending in .pdf: no folders, nothing that could escape the output location."""
+    name = Path(str(name or "").replace("\\", "/")).name.strip()
+    name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", name).strip(" .")
+    if not name:
+        name = "master_catalogue"
+    return name if name.lower().endswith(".pdf") else f"{name}.pdf"
 
 
 def _abs(p):
@@ -40,7 +68,19 @@ def get_state():
         inv = ROOT / "invendis_logo.png"
     sil = next(logo_dir.glob("silbo*"), None) if logo_dir.exists() else None
     return {"settings": mc_state.load(S.work),
-            "defaults": {"inv_logo": str(inv or ""), "sil_logo": str(sil or ""), "output_dir": str(S.P["output_dir"])}}
+            "defaults": {"inv_logo": str(inv or ""), "sil_logo": str(sil or ""), "output_dir": str(S.P["output_dir"])},
+            "last_build": _last_build()}
+
+
+@router.get("/download")
+def download():
+    """Download the most recent Master Catalogue PDF (the server's output folder isn't reachable by users)."""
+    info = _last_build()
+    if not info or not info["exists"]:
+        raise HTTPException(404, "No Master Catalogue has been built yet (or its PDF was removed). Build it again.")
+    pdf = Path(info["pdf"])
+    audit.log("master.download", "master", "master", "Master Catalogue", f"PDF: {pdf.name}")
+    return FileResponse(pdf, media_type="application/pdf", filename=pdf.name)
 
 
 @router.get("/scan")
@@ -83,11 +123,15 @@ def preview(body: dict = Body(...)):
 
 def _build(progress, body):
     out_dir = _abs(body.get("output_dir")) or str(S.P["output_dir"])
-    out_pdf = str(Path(out_dir).parent / (body.get("filename") or "master_catalogue.pdf"))
+    out_pdf = str(Path(out_dir).parent / _safe_filename(body.get("filename")))
     res = build_master_catalogue(output_dir=out_dir, out_pdf=out_pdf, invendis_logo=_abs(body.get("inv_logo")),
                                  silbo_logo=_abs(body.get("sil_logo")), work_dir=str(S.work),
                                  progress_callback=progress, settings=body["settings"])
     res["pdf_name"] = Path(res["pdf"]).name
+    res["built_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    keep = {k: res.get(k) for k in ("pdf", "pdf_name", "built_at", "page_count", "product_count", "categories")}
+    with LOCK:
+        (Path(S.work) / LAST_BUILD).write_text(json.dumps(keep, indent=2, ensure_ascii=False), encoding="utf-8")
     audit.log("master.done", "master", "master", "Master Catalogue", res["pdf_name"],
               {k: v for k, v in res.items() if isinstance(v, (str, int, float))})
     return res

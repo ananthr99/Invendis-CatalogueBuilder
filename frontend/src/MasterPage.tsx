@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { Download, Eye, Hammer, Loader2, Save } from "lucide-react";
-import { api, fileUrl, Job, waitJob } from "./api";
+import { Download, Eye, FileCheck2, Hammer, Loader2, Save } from "lucide-react";
+import { api, apiUrl, fmtWhen, Job, waitJob } from "./api";
 import { JobBar } from "./SettingsPage";
 import { Alert, Card, Field, useUI } from "./ui";
 
 type Scanned = { page: number; pdf: string; product: string; category: string };
+type LastBuild = { pdf_name: string; built_at: string; page_count: number; product_count: number; categories: string[]; exists: boolean };
+const DOWNLOAD_URL = apiUrl("/api/master-catalogue/download");
 const COVER: [string, string, boolean?][] = [["eyebrow", "Eyebrow label (red text above title)"], ["title_top", "Title line 1 (large, light)"],
   ["title_main", "Title line 2 (large, bold)"], ["year", "Year"], ["tagline", "Tagline (below year)"]];
 const CONTACT: [string, string, boolean?][] = [["company", "Company name"], ["address", "Address", true], ["email", "Email"],
@@ -22,9 +24,10 @@ export function MasterPage() {
   const [fname, setFname] = useState("master_catalogue.pdf");
   const [job, setJob] = useState<Job | null>(null);
   const [result, setResult] = useState<any>(null);
+  const [last, setLast] = useState<LastBuild | null>(null);
 
   useEffect(() => {
-    api.get("/api/master-catalogue").then((d) => { setS(d.settings); setInv(d.defaults.inv_logo); setSil(d.defaults.sil_logo); setOutDir(d.defaults.output_dir); });
+    api.get("/api/master-catalogue").then((d) => { setS(d.settings); setInv(d.defaults.inv_logo); setSil(d.defaults.sil_logo); setOutDir(d.defaults.output_dir); setLast(d.last_build); });
   }, []);
   const [scanning, setScanning] = useState(false);
   useEffect(() => {
@@ -57,6 +60,7 @@ export function MasterPage() {
     try {
       const j = await waitJob(await api.post<Job>("/api/master-catalogue/build", { settings: s, inv_logo: inv, sil_logo: sil, output_dir: outDir, filename: fname }), setJob);
       setResult(j.result);
+      setLast({ ...j.result, exists: true });
     } catch (e: any) { toast(`Build failed: ${e.message}`, true); }
   };
   const field = ([k, label, area]: [string, string, boolean?]) => (
@@ -68,6 +72,18 @@ export function MasterPage() {
     <div className="page-scroll"><div className="page-inner">
       <div><h1 className="page-title">Master Catalogue</h1>
         <div className="muted">Design the cover and index pages, preview them, then merge every product datasheet into one PDF.</div></div>
+
+      {last && <Card title="Latest Master Catalogue">
+        <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+          <div className="row" style={{ gap: 10 }}>
+            <FileCheck2 size={22} color={last.exists ? "var(--ok)" : "var(--muted)"} />
+            <div><b>{last.pdf_name}</b>
+              <div className="small muted">Built {fmtWhen(last.built_at)} · {last.page_count} pages · {last.product_count} products</div></div>
+          </div>
+          {last.exists ? <a className="btn primary" href={DOWNLOAD_URL}><Download size={15} />Download PDF</a>
+            : <span className="small muted">The PDF is no longer on the server — build it again below.</span>}
+        </div>
+      </Card>}
 
       <Card title="Logos & output">
         <div className="grid3">
@@ -124,7 +140,7 @@ export function MasterPage() {
           </div>
           {result && <Alert kind="ok">
             <b>{result.page_count} pages · {result.product_count} products</b><div className="small">Categories: {result.categories.join(", ")}</div>
-            <div style={{ marginTop: 8 }}><a className="btn primary sm" href={fileUrl(result.pdf, true)}><Download size={14} />Download {result.pdf_name}</a></div>
+            <div style={{ marginTop: 8 }}><a className="btn primary sm" href={DOWNLOAD_URL}><Download size={14} />Download {result.pdf_name}</a></div>
           </Alert>}
         </div>
       </Card>}
