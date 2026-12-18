@@ -1,6 +1,5 @@
 # environments & builds
 backend/.venv/
-backend/.venv-old/
 # built Master Catalogue PDFs (downloaded from the app; data/Master Catalogue.pdf is the tracked source)
 backend/*.pdf
 frontend/node_modules/
