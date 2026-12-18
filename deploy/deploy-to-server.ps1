@@ -38,15 +38,17 @@ function Ssh-Run([string]$cmd) {   # no input: Windows ssh can otherwise hang af
     & ssh -n -o ConnectTimeout=15 $Server $cmd
 }
 function Ssh-Tty([string]$cmd) {   # with a terminal, so sudo can ask for the password
-    if ($DryRun) { Write-Host "[dry run] ssh -t $Server $cmd"; return 0 }
+    # Returns nothing on purpose: capturing the output ($x = ...) would hide the server's messages and the
+    # sudo password prompt. The exit code is in $LASTEXITCODE afterwards.
+    if ($DryRun) { Write-Host "[dry run] ssh -t $Server $cmd"; $global:LASTEXITCODE = 0; return }
     & ssh -t -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 $Server $cmd
-    return $LASTEXITCODE
 }
 
 # ------------------------------------------------------------------------------------------------ status / history
 if ($Status -or $History) {
     $opt = if ($Status) { "--status" } else { "--history" }
-    exit (Ssh-Tty "sudo catalogue-deploy $opt")
+    Ssh-Tty "sudo catalogue-deploy $opt"
+    exit $LASTEXITCODE
 }
 
 # ------------------------------------------------------------------------------------------------ 1. GitHub up to date?
@@ -83,7 +85,8 @@ if ($DryRun) {
 # ------------------------------------------------------------------------------------------------ 3a. update
 if ($installed -eq "yes") {
     Write-Host "==> Updating (enter your sudo password on the server if asked)"
-    $rc = Ssh-Tty "sudo catalogue-deploy $Version"
+    Ssh-Tty "sudo catalogue-deploy $Version"
+    $rc = $LASTEXITCODE
 } else {
     # -------------------------------------------------------------------------------------------- 3b. first time
     Write-Host "==> Not installed yet: first installation"
@@ -125,7 +128,8 @@ if ($installed -eq "yes") {
               "rm -rf ~/cb-setup && git clone -q $url ~/cb-setup && $checkout" +
               "sudo env SITE=$Site AZURE_TENANT_ID=$tenant AZURE_CLIENT_ID=$client EDITORS=$($editors -join ',') " +
               "bash ~/cb-setup/deploy/install.sh; rc=`$?; rm -rf ~/cb-setup; exit `$rc"
-    $rc = Ssh-Tty $remote
+    Ssh-Tty $remote
+    $rc = $LASTEXITCODE
 }
 
 Write-Host ""
