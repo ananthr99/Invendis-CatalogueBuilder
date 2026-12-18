@@ -5,7 +5,12 @@ same features as **CatalogueGenerator** (the Streamlit app), with a friendlier w
 **creating a catalogue for a new product that isn't on the website yet.**
 
 The project is two separate programs: a **backend** (Python API + catalogue engine) and a **frontend** (React web
-UI). Each runs in its own terminal, and each can later be deployed on its own.
+UI). On your PC each runs in its own terminal. On the server both run permanently behind Nginx.
+
+| Where | Address | How it runs |
+|---|---|---|
+| **Server (live)** | **https://172.16.1.159:8444/** | Always on (systemd + Nginx). Updated with `deploy\deploy.cmd`. See [Deploying to the server](#deploying-to-the-server) |
+| Your PC (development) | http://localhost:5173 | Backend and frontend started by hand. See [Setup](#setup-once) and [Run](#run--terminal-1-backend-first) |
 
 ```
 Invendis-CatalogueBuilder/
@@ -17,18 +22,20 @@ Invendis-CatalogueBuilder/
 │  ├─ templates/ assets/    page template, fonts, logos (unchanged)
 │  ├─ config.yaml           paths, company, brand, categories (unchanged)
 │  ├─ data/ work/ output/   sources, drafts & approvals, built catalogues
+│  ├─ .env                  Microsoft IDs and other settings (copy of .env.example, not in git)
+│  ├─ allowed_users.txt     the editors (not in git)
 │  └─ requirements.txt
-└─ frontend/                React · TypeScript · Vite  — the web UI people open in the browser
-   ├─ src/                  app shell, product editor, wizard, settings, master catalogue
-   └─ .env                  where the backend is (copy of .env.example)
+├─ frontend/                React · TypeScript · Vite  — the web UI people open in the browser
+│  ├─ src/                  app shell, product editor, wizard, settings, master catalogue
+│  └─ .env                  where the backend is (copy of .env.example)
+├─ deploy/                  Linux server deployment: deploy.cmd / deploy-to-server.ps1 (run on your PC),
+│                           install.sh, catalogue-deploy.sh, service, Nginx site, backup script
+└─ docs/DEPLOY_LINUX.md     the full server guide
 ```
 
 The browser only talks to the **frontend's URL**. The frontend server forwards every `/api/...` request to the
-backend (`BACKEND_URL` in `frontend/.env`), so the backend never needs to be exposed to users.
-
-**On the Linux server** the app runs permanently (systemd + Nginx, HTTPS on port 8444). After every push to GitHub,
-`sudo catalogue-deploy` on the server installs the new version. See [docs/DEPLOY_LINUX.md](docs/DEPLOY_LINUX.md).
-The setup below is for running it on your own PC.
+backend (`BACKEND_URL` in `frontend/.env`), so the backend never needs to be exposed to users. On the server,
+Nginx does the same job.
 
 ## Setup (once)
 
@@ -69,7 +76,8 @@ Click **Register**. On the app's **Overview** page, copy the **Application (clie
 Then go to **Authentication** → *Single-page application* → **Add URI** and add every other address the UI is opened
 from, each ending in `/`:
 - `http://localhost:4173/` for `npm run preview`
-- later, the public URL, e.g. `https://catalogue.yourcompany.com/` (must be https)
+- `https://172.16.1.159:8444/` for the server (already added). If the server's address ever changes (for example
+  to a DNS name), add the new one here too. Apart from localhost, it must be https.
 
 Nothing else is needed. The default *User.Read* permission is enough. Users may be asked once to consent; if your
 company blocks user consent, an admin clicks **API permissions → Grant admin consent**.
@@ -84,7 +92,8 @@ copy allowed_users.example.txt allowed_users.txt
 
 **3. List the editors** in `backend/allowed_users.txt`, one work email per line, for example
 `jane.doe@yourcompany.com`. Changes take effect immediately, with no restart. Removing someone signs them out at their
-next click.
+next click. This file is for your PC. The server has its own list (see
+[Deploying to the server](#deploying-to-the-server)).
 
 Notes:
 - Open the UI as **`http://localhost:5173`**, not `127.0.0.1`. The address must match a registered redirect URI exactly.
@@ -92,6 +101,20 @@ Notes:
 - For local work without Azure you can set `AUTH_DISABLED=1` in `backend/.env`. Sign-in is then off and anyone who can
   reach the backend can edit. **Never use this on a server.**
 - If the backend has no tenant/client ID (and `AUTH_DISABLED` isn't set), it refuses all requests and the UI says so.
+
+All backend settings (in `backend/.env`, or as environment variables, which take precedence):
+
+| Setting | Meaning |
+|---|---|
+| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` | the app registration's IDs (Microsoft sign-in) |
+| `ALLOWED_USERS_FILE` | the editors list (default `allowed_users.txt`) |
+| `SESSION_SECRET` | signs the sign-in cookie. Empty: generated once into `backend/.session_secret` |
+| `SESSION_HOURS` | how long a sign-in lasts (default 12) |
+| `COOKIE_SECURE` | `1` when the site is HTTPS (set on the server) |
+| `COOKIE_SAMESITE` | `lax` (default), or `none` only if the frontend and backend are on different sites |
+| `CORS_ORIGINS` | only if the frontend calls the backend on another URL |
+| `AUDIT_DB` | where the audit log is stored (default `work/audit_log.db`) |
+| `AUTH_DISABLED` | `1` = no sign-in, for local work only |
 
 ## Audit log
 
@@ -203,53 +226,85 @@ completed by hand), batch rebuild (optionally including products built with the 
 The two apps don't share files: work done in one doesn't appear in the other. To use other folders, set `paths` in
 `backend/config.yaml` (absolute paths are fine).
 
-## Deploying to a server
+**Since the server went live (2026-12-18), the server holds the real data**: drafts, approvals, built catalogues,
+the audit log and the shared footer made by the editors. The copies in this repository are only for development.
+Deploying never overwrites the server's `work/` or `output/`. Built catalogues are downloaded from the app (product
+page: PDF / Word, Master Catalogue page: PDF), so nobody needs access to the server's folders.
 
-Goal: the backend runs on the server, and people open **one URL** (the frontend) in their browser.
+## Deploying to the server
 
-**Backend** (on the server):
+The app runs on the company's Ubuntu server (the one that also hosts the Employee Portal), always on, at
+**https://172.16.1.159:8444/**. `http://172.16.1.159:8082/` only redirects there. Nobody starts anything in a
+terminal: the backend is a systemd service (`catalogue-builder`) that restarts on failure and at boot, and Nginx
+serves the built website and forwards `/api` to the backend.
 
-```bash
-cd backend
-pip install -r requirements.txt
-playwright install --with-deps chromium
-# + backend/.env and backend/allowed_users.txt (see "Sign-in with Microsoft")
-uvicorn api.main:app --host 127.0.0.1 --port 8000 --workers 1
-```
+The full guide (layout, settings, data rules, troubleshooting) is [docs/DEPLOY_LINUX.md](docs/DEPLOY_LINUX.md).
 
-- Keep `--workers 1`: drafts and the completed register are files, and one process keeps saves consistent.
-- Run it as a service (systemd on Linux, NSSM / Task Scheduler on Windows) so it restarts with the machine.
-- Back up / keep on persistent disk: `data/`, `work/`, `output/`, `assets/logos/`, `config.yaml`.
+### Deploying a new version
 
-**Frontend** — build it once (`npm run build`), then serve `frontend/dist/` at your URL. Two ways:
+The server installs what is on **GitHub** (branch `main`), not what is on your PC. So:
 
-1. **Recommended: same URL, forwarding (no CORS needed).** A web server (nginx, Caddy, IIS) serves `dist/` and
-   forwards `/api/` to the backend. Example nginx:
-
-   ```nginx
-   server {
-     listen 80;
-     server_name catalogue.yourcompany.com;
-     root /srv/invendis-catalogue-builder/frontend/dist;
-     client_max_body_size 50m;                     # image / logo uploads
-     location /api/ { proxy_pass http://127.0.0.1:8000; proxy_read_timeout 600s; }
-     location / { try_files $uri /index.html; }
-   }
+1. Commit and push:
+   ```powershell
+   git add -A
+   git commit -m "what changed"
+   git push
    ```
-
-   Quick alternative without nginx: `npm run preview -- --host 0.0.0.0` serves the build on port 4173 and forwards
-   `/api` to `BACKEND_URL` — fine for an internal network.
-
-2. **Frontend and backend on different URLs.** Build the UI with the backend's URL, and allow the UI's URL on the
-   backend:
-
+2. Double-click **`deploy\deploy.cmd`**, or in PowerShell, in the repository folder:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy\deploy-to-server.ps1
    ```
-   frontend/.env:   VITE_API_URL=https://catalogue-api.yourcompany.com      (then npm run build)
-   backend:         CORS_ORIGINS=https://catalogue.yourcompany.com         (environment variable)
-   ```
+3. Type your **sudo password** for the server when `[sudo] password for …` appears. Nothing is shown while you type.
+   An update takes a minute or two and ends with a **Summary**.
 
-   Also set `COOKIE_SAMESITE=none` on the backend (both URLs must be https), so the sign-in cookie reaches the API.
+The script runs on your PC and connects to the server over SSH (host alias `portal-server` in `~\.ssh\config`, the
+same as for the Employee Portal). It stops if you have changes that aren't committed or pushed, so you never deploy an
+old version by mistake. On the server it runs `sudo catalogue-deploy`, which:
 
-**Sign-in on the server:** copy `backend/.env` (tenant/client ID) and `backend/allowed_users.txt` to the server, set
-`COOKIE_SECURE=1` (the site must be HTTPS) and a fixed `SESSION_SECRET`, and add the public URL (`https://…/`) as a
-Single-page application redirect URI in the app registration. Make sure `AUTH_DISABLED` is **not** set.
+- backs up the data first;
+- replaces the code, and reinstalls Python libraries or `npm` packages only when `requirements.txt` or
+  `package-lock.json` changed;
+- copies in files changed **in git** in `backend/data/` and `backend/assets/logos/`, and merges `config.yaml` changes
+  into the server's copy;
+- builds the website, restarts the backend, checks it answers, and reloads Nginx.
+
+Options (also with `deploy\deploy.cmd -Status` and so on):
+
+| Option | What it does |
+|---|---|
+| `-Status` | the installed version and the latest commit on GitHub |
+| `-History` | past deployments: when, which commit, by whom |
+| `-Version <commit>` | install a specific commit, e.g. go back to an earlier version (the data stays as it is) |
+| `-DryRun` | show what would be run on the server, without running it |
+| `-Force` | deploy GitHub's version even though this PC has changes that aren't pushed |
+
+The same commands work directly on the server (`ssh portal-server`): `sudo catalogue-deploy`, `--status`, `--history`,
+`sudo catalogue-deploy <commit>`.
+
+**First installation (already done, 2026-12-18).** The same script installs everything when the app isn't on the
+server yet: it uses the Microsoft IDs from `backend\.env`, the editors from `backend\allowed_users.txt` and the
+server's SSH address as the website address. To install on another server: ask IT to open ports 8082 and 8444, add
+`https://<server>:8444/` as a redirect URI in Azure, and run the script with `-Server <ssh alias>` (and `-Site <name>`
+for a DNS name).
+
+### On the server
+
+| What | Where |
+|---|---|
+| Program and data | `/opt/catalogue-builder/app/backend` (data: `work/`, `output/`, `data/`, `assets/logos/`, `config.yaml`) |
+| Settings | `/etc/catalogue-builder/catalogue.conf`: address, ports, Microsoft IDs. Run `sudo catalogue-deploy` after editing |
+| Editors | `/etc/catalogue-builder/allowed_users.txt`, one email per line. Applies at once (`sudo nano …`) |
+| Backups | `/var/backups/catalogue-builder`: nightly at 02:15 (14 kept) and before each update (5 kept). `sudo catalogue-backup` makes one now |
+| Backend log | `sudo journalctl -u catalogue-builder -n 100` (add `-f` to follow) |
+| Restart the backend | `sudo systemctl restart catalogue-builder` |
+| Install log | `sudo tail -n 100 /var/log/catalogue-builder-install.log` |
+| Ports | 8444 website (HTTPS), 8082 redirect, 8010 backend (inside the server only). The Employee Portal's ports are untouched |
+
+Notes:
+- The HTTPS certificate is self-signed, so each browser warns once (**Advanced → Continue**). For a real certificate,
+  get a DNS name and a certificate from IT (section 6 of [docs/DEPLOY_LINUX.md](docs/DEPLOY_LINUX.md)), and add the
+  new address as a redirect URI in Azure.
+- The backend runs with **one worker** on purpose: drafts, the completed register and background jobs live in files
+  and in that one process.
+- `backend\.env` and `allowed_users.txt` on your PC are not copied to the server after the first installation. The
+  server's settings are in `/etc/catalogue-builder/`.
