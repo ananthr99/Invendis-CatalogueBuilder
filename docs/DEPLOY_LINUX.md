@@ -30,7 +30,18 @@ All the deployment files are in [`deploy/`](../deploy): `install.sh` does the wo
 
 ## 2. First installation
 
-On your PC: `ssh portal-server` (the SSH alias already used for the Employee Portal). Then on the server:
+**From your PC, one command** (or double-click `deploy\deploy.cmd`). In PowerShell, in the repository folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\deploy-to-server.ps1
+```
+
+It checks that your work is pushed, connects to `portal-server`, and sees the app isn't installed yet. It then
+runs the installation with the Microsoft IDs from your `backend\.env`, the editors from
+`backend\allowed_users.txt`, and the server's SSH address as the website address (`-Site <name>` to change it).
+You type only your sudo password. Add `-DryRun` to see what it would run without running it.
+
+**Or by hand on the server** (`ssh portal-server`):
 
 ```bash
 git clone https://github.com/ananthr99/Invendis-CatalogueBuilder.git ~/cb-setup
@@ -54,13 +65,15 @@ Open `https://<server>:8444/`. The certificate is temporary, so the browser warn
 
 ## 3. Every new version
 
-Commit and push to GitHub, then:
+Commit and push to GitHub, then run the same script (or double-click `deploy\deploy.cmd`):
 
 ```powershell
-ssh -t portal-server sudo catalogue-deploy
+powershell -ExecutionPolicy Bypass -File deploy\deploy-to-server.ps1
 ```
 
-(or `ssh portal-server`, then `sudo catalogue-deploy`). It:
+It sees the app is installed and runs `sudo catalogue-deploy` on the server (the same as
+`ssh -t portal-server sudo catalogue-deploy`). Add `-Status`, `-History` or `-Version <commit>` for the commands
+below. It:
 
 1. fetches `main` from GitHub;
 2. backs up the data (`/var/backups/catalogue-builder/catalogue-before-update-…`);
