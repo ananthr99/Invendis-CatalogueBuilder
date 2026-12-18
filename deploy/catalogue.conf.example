@@ -1,0 +1,23 @@
+# /etc/catalogue-builder/catalogue.conf: this server's settings for Invendis Catalogue Builder.
+# install.sh creates it from this example the first time. Edit it on the server, then run:  sudo catalogue-deploy
+# (one KEY=value per line, no spaces around =)
+
+# Website address people open: the server's DNS name or IP address.
+# Empty = this server's first IP address. The website is then https://SITE:HTTPS_PORT/
+SITE=
+
+# Ports. The Employee Portal on this server uses 80/443 (other app), 8081, 8443 and 8000.
+# HTTP_PORT only redirects to HTTPS. API_PORT stays inside the server (Nginx forwards /api to it).
+HTTP_PORT=8082
+HTTPS_PORT=8444
+API_PORT=8010
+
+# GitHub branch that "sudo catalogue-deploy" installs.
+BRANCH=main
+
+# Microsoft sign-in: the "Invendis Catalogue Builder" app registration in Entra ID (Azure AD), Overview page.
+AZURE_TENANT_ID=
+AZURE_CLIENT_ID=
+
+# How long a sign-in lasts.
+SESSION_HOURS=12

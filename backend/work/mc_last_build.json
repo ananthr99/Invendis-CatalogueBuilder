@@ -1,0 +1,18 @@
+{
+  "pdf": "D:\\Project\\GitHubRepos\\Invendis-CatalogueBuilder\\backend\\master_catalogue.pdf",
+  "pdf_name": "master_catalogue.pdf",
+  "built_at": "2026-12-18T07:53:02+00:00",
+  "page_count": 55,
+  "product_count": 53,
+  "categories": [
+    "Computer",
+    "Energy Meter",
+    "Gateways",
+    "Intel Based Device",
+    "Others",
+    "Outdoor Unit",
+    "PCB",
+    "Routers",
+    "Switches"
+  ]
+}

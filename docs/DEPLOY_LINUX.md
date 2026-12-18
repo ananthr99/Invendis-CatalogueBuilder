@@ -1,0 +1,139 @@
+# Running Invendis Catalogue Builder on the Linux server
+
+The app runs on the same Ubuntu server as the Employee Portal, always on, at
+**`https://<server>:8444/`**. Nobody needs to start the backend or frontend in a terminal. After every push to
+GitHub, one command on the server installs the new version.
+
+| | |
+|---|---|
+| Website | `https://<server>:8444/`. `http://<server>:8082/` only redirects to it |
+| Backend | service `catalogue-builder` (FastAPI on 127.0.0.1:8010, inside the server only), restarted on failure and at boot |
+| Web server | Nginx serves the website and forwards `/api` to the backend. The Employee Portal (8081, 8443, 8000) and the other application (80, 443) are left alone |
+| Update | `sudo catalogue-deploy`: fetches the latest commit from GitHub and installs it |
+| Data | `/opt/catalogue-builder/app/backend/{work,output,data,assets/logos,config.yaml}`: kept across updates, backed up nightly and before every update |
+| Settings | `/etc/catalogue-builder/catalogue.conf` (address, ports, Microsoft IDs) and `/etc/catalogue-builder/allowed_users.txt` (editors) |
+
+All the deployment files are in [`deploy/`](../deploy): `install.sh` does the work, `catalogue-deploy.sh` becomes the
+`catalogue-deploy` command, and there are the service, Nginx site and backup script.
+
+## 1. Before the first installation
+
+1. **Push your work to GitHub.** The server installs what is on GitHub (branch `main`), not what is on your PC.
+2. **Firewall:** ask IT to open TCP **8082** and **8444** on the server to users, as was done for 8081/8443 for the
+   Employee Portal. To use other ports, set `HTTP_PORT` / `HTTPS_PORT` in `catalogue.conf` (section 6).
+3. **Microsoft sign-in:** in the Azure portal, open the app registration **Invendis Catalogue Builder** →
+   **Authentication** → *Single-page application* → **Add URI**:
+   `https://<server>:8444/`, for example `https://172.16.1.159:8444/` (the slash at the end matters).
+   Have the **Directory (tenant) ID** and **Application (client) ID** from its Overview page ready.
+   If Azure refuses an IP address, ask IT for a DNS name for the server (e.g. `catalogue.invendis.com`), register
+   `https://catalogue.invendis.com:8444/` and use that name as `SITE` below.
+
+## 2. First installation
+
+On your PC: `ssh portal-server` (the SSH alias already used for the Employee Portal). Then on the server:
+
+```bash
+git clone https://github.com/ananthr99/Invendis-CatalogueBuilder.git ~/cb-setup
+sudo env SITE=172.16.1.159 \
+         AZURE_TENANT_ID=<tenant id> AZURE_CLIENT_ID=<client id> \
+         EDITORS=first.person@invendis.com,second.person@invendis.com \
+         bash ~/cb-setup/deploy/install.sh
+rm -rf ~/cb-setup
+```
+
+It takes several minutes the first time (packages, Python libraries, Chromium for the PDFs, website build). It ends
+with a **Summary**: the website address and anything that still needs attention. The values given with
+`sudo env …` are saved in `/etc/catalogue-builder/catalogue.conf` and `allowed_users.txt`, so they're never needed
+again.
+
+The first installation starts with the data in the repository: drafts, approvals, built catalogues, the audit log,
+the Master Catalogue settings, and so on. **From then on the server is the master copy of that data** (see section 5).
+
+Open `https://<server>:8444/`. The certificate is temporary, so the browser warns the first time: click
+**Advanced → Continue**. Then sign in with Microsoft.
+
+## 3. Every new version
+
+Commit and push to GitHub, then:
+
+```powershell
+ssh -t portal-server sudo catalogue-deploy
+```
+
+(or `ssh portal-server`, then `sudo catalogue-deploy`). It:
+
+1. fetches `main` from GitHub;
+2. backs up the data (`/var/backups/catalogue-builder/catalogue-before-update-…`);
+3. replaces the backend code, and installs Python libraries only when `requirements.txt` changed;
+4. applies what changed **in git** in `backend/data/` and `backend/assets/logos/` since the last deployment,
+   and merges `backend/config.yaml` changes into the server's copy (section 5);
+5. builds the website (`npm ci` only when `package-lock.json` changed) and swaps it in;
+6. restarts the backend, checks it answers, and reloads Nginx.
+
+Other commands:
+
+```bash
+sudo catalogue-deploy --status      # installed version, and the latest commit on GitHub
+sudo catalogue-deploy --history     # the last deployments: when, which commit, by whom
+sudo catalogue-deploy 88f4c69       # install a specific commit, e.g. go back to an earlier version
+```
+
+Going back replaces only the program. The data stays as it is.
+
+## 4. Day to day
+
+| Task | How |
+|---|---|
+| Add or remove an editor | `sudo nano /etc/catalogue-builder/allowed_users.txt`, one email per line. Applies at once, no restart |
+| Backend log | `sudo journalctl -u catalogue-builder -n 100` (add `-f` to follow) |
+| Restart the backend | `sudo systemctl restart catalogue-builder` |
+| Installation log | `sudo tail -n 100 /var/log/catalogue-builder-install.log` |
+| Back up now | `sudo catalogue-backup` |
+| Restore a backup | `sudo systemctl stop catalogue-builder`, then `sudo tar -xzf /var/backups/catalogue-builder/<file>.tar.gz -C /opt/catalogue-builder/app/backend`, then `sudo systemctl start catalogue-builder` |
+
+Backups: nightly at 02:15 (the last 14 are kept) and before every update (the last 5 are kept), in
+`/var/backups/catalogue-builder`. Each one holds `work/` (with a consistent copy of the audit log), `output/`,
+`data/`, `assets/logos/` and `config.yaml`. Built catalogues are downloaded from the app itself (product page,
+Master Catalogue page), so nobody needs access to the server's folders.
+
+## 5. Data: what an update changes and what it keeps
+
+People edit catalogues on the server, so after the first installation:
+
+| In the repository | On the server after `catalogue-deploy` |
+|---|---|
+| Code (`backend/api`, `core`, `templates`, `frontend/`…) | replaced by the new version |
+| `backend/work/`, `backend/output/` | **never touched**: drafts, approvals, built catalogues and the audit log made on the server stay. Committing your PC's `work/` or `output/` does not change the server |
+| `backend/data/`, `backend/assets/logos/` | files **changed in git** since the last deployment are copied in (e.g. a new website JSON or image). Files uploaded on the server (product images, new products, logos) are kept. If the same file was changed in both places, git's version wins |
+| `backend/config.yaml` | changes from git are **merged** into the server's copy, which the app edits (shared footer). If both changed the same lines, the server's copy is kept and the Summary says so |
+
+## 6. Settings (`/etc/catalogue-builder/catalogue.conf`)
+
+```
+SITE=172.16.1.159        website address (DNS name or IP); empty = the server's first IP
+HTTP_PORT=8082           redirects to HTTPS
+HTTPS_PORT=8444          the website
+API_PORT=8010            backend, inside the server
+BRANCH=main              what catalogue-deploy installs
+AZURE_TENANT_ID=…        Microsoft sign-in
+AZURE_CLIENT_ID=…
+SESSION_HOURS=12
+```
+
+Edit with `sudo nano /etc/catalogue-builder/catalogue.conf`, then run `sudo catalogue-deploy`. If you change `SITE`
+or `HTTPS_PORT`, add the new address as a redirect URI in Azure too.
+
+**Real HTTPS certificate:** copy the certificate (with its chain) and its key to
+`/etc/catalogue-builder/tls/fullchain.pem` and `/etc/catalogue-builder/tls/privkey.pem`, set `SITE` to the name the
+certificate is for, and run `sudo catalogue-deploy`. The browser warning is then gone.
+
+## 7. When something goes wrong
+
+| Symptom | Cause / fix |
+|---|---|
+| `Port 8082/8444 is already used` | Something else has it. Choose other ports in `catalogue.conf`. The installer changes nothing before this check |
+| The website doesn't open from your PC | Network firewall: `Test-NetConnection <server> -Port 8444` in PowerShell must succeed. Ask IT to open 8082/8444 |
+| Sign-in fails with a redirect URI error | The address in the browser must match a redirect URI in Azure exactly, including `https://`, the port and the final `/` |
+| "Access denied" after signing in | The email isn't in `/etc/catalogue-builder/allowed_users.txt` |
+| *Approve & build* fails | `sudo journalctl -u catalogue-builder -n 100`. The installer prints a test PDF each time and says so in the Summary if Chromium can't |
+| `The backend does not answer` during an update | Its log is printed above the message. Fix it and push, or go back: `sudo catalogue-deploy <previous commit>` (`--history` lists them) |

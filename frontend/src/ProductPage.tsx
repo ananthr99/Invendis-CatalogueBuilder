@@ -209,6 +209,11 @@ export function ProductPage({ pid, meta, names, nav, onStatus, goTo, refreshMeta
             <button className="btn sm" title="Locks the product again without building anything. Your edits stay saved as a draft."
               onClick={async () => { await flush(rec); await api.post(`/api/products/${pid}/keep-delivered`); onStatus(); await load(); }}><Undo2 size={14} />Keep delivered version</button>
           </div>}
+          {reopened && (data.entry!.pdf_exists || data.entry!.docx_exists) && <div className="row" style={{ gap: 6 }}>
+            <span className="small muted">Delivered version:</span>
+            {data.entry!.pdf_exists && <a className="btn sm" href={apiUrl(`/api/products/${pid}/download/pdf`)}><Download size={13} />PDF</a>}
+            {data.entry!.docx_exists && <a className="btn sm" href={apiUrl(`/api/products/${pid}/download/docx`)}><FileDown size={13} />Word</a>}
+          </div>}
           <div className="row" style={{ justifyContent: "space-between" }}>
             <label className="check"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
               {reopened ? "I have reviewed the changes and approve them" : "I have reviewed this catalogue and approve it"}</label>

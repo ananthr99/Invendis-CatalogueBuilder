@@ -26,6 +26,10 @@ Invendis-CatalogueBuilder/
 The browser only talks to the **frontend's URL**. The frontend server forwards every `/api/...` request to the
 backend (`BACKEND_URL` in `frontend/.env`), so the backend never needs to be exposed to users.
 
+**On the Linux server** the app runs permanently (systemd + Nginx, HTTPS on port 8444). After every push to GitHub,
+`sudo catalogue-deploy` on the server installs the new version. See [docs/DEPLOY_LINUX.md](docs/DEPLOY_LINUX.md).
+The setup below is for running it on your own PC.
+
 ## Setup (once)
 
 Needs Python 3.10 and Node.js 18+. In PowerShell:
