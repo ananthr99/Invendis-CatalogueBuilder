@@ -80,7 +80,7 @@ export function MasterPage() {
             <div><b>{last.pdf_name}</b>
               <div className="small muted">Built {fmtWhen(last.built_at)} · {last.page_count} pages · {last.product_count} products</div></div>
           </div>
-          {last.exists ? <a className="btn primary" href={DOWNLOAD_URL}><Download size={15} />Download PDF</a>
+          {last.exists ? <a className="btn primary" href={`${DOWNLOAD_URL}?v=${encodeURIComponent(last.built_at || "")}`}><Download size={15} />Download PDF</a>
             : <span className="small muted">The PDF is no longer on the server — build it again below.</span>}
         </div>
       </Card>}
@@ -140,7 +140,7 @@ export function MasterPage() {
           </div>
           {result && <Alert kind="ok">
             <b>{result.page_count} pages · {result.product_count} products</b><div className="small">Categories: {result.categories.join(", ")}</div>
-            <div style={{ marginTop: 8 }}><a className="btn primary sm" href={DOWNLOAD_URL}><Download size={14} />Download {result.pdf_name}</a></div>
+            <div style={{ marginTop: 8 }}><a className="btn primary sm" href={`${DOWNLOAD_URL}?v=${encodeURIComponent(result.built_at || "")}`}><Download size={14} />Download {result.pdf_name}</a></div>
           </Alert>}
         </div>
       </Card>}

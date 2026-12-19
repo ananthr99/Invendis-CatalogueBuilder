@@ -80,7 +80,8 @@ def download():
         raise HTTPException(404, "No Master Catalogue has been built yet (or its PDF was removed). Build it again.")
     pdf = Path(info["pdf"])
     audit.log("master.download", "master", "master", "Master Catalogue", f"PDF: {pdf.name}")
-    return FileResponse(pdf, media_type="application/pdf", filename=pdf.name)
+    # no-store: the URL is the same after every rebuild, so a cached copy would show the previous catalogue
+    return FileResponse(pdf, media_type="application/pdf", filename=pdf.name, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/scan")
