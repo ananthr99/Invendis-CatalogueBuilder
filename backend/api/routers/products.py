@@ -212,7 +212,8 @@ def download(pid: str, kind: str):
     mt = "application/pdf" if kind == "pdf" else \
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     audit.log("product.download", "product", pid, entry.get("name") or _name(pid), f"{kind.upper()}: {f.name}")
-    return FileResponse(f, media_type=mt, filename=f.name)
+    # no-store: the URL stays the same after a rebuild, so a cached copy would show the previous version
+    return FileResponse(f, media_type=mt, filename=f.name, headers={"Cache-Control": "no-store"})
 
 
 # ------------------------------------------------------------------ new products (not on the website)

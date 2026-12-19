@@ -53,6 +53,14 @@ WHITE = colors.white if rl_canvas else None
 GREY  = colors.HexColor("#F0F2F5") if rl_canvas else None
 DGREY = colors.HexColor("#B0B4BE") if rl_canvas else None
 
+# Cover page colours. Lighter than the original navy (#05059B / #030354), which management found too dark.
+# White text on each stays well above 4.5:1 contrast; red is used only for stripes and underlines on the cover,
+# because red text on these blues is hard to read.
+COVER_BG     = colors.HexColor("#2140C4") if rl_canvas else None   # main background   (white text 8.1:1)
+COVER_PANEL  = colors.HexColor("#2C4FD6") if rl_canvas else None   # diagonal panel    (white text 6.6:1)
+COVER_FOOTER = colors.HexColor("#1A38A8") if rl_canvas else None   # contact band      (white text 9.7:1)
+COVER_LABEL  = colors.HexColor("#C9D6FF") if rl_canvas else None   # small labels      (6.7:1 on the band)
+
 W, H = A4 if rl_canvas else (595.28, 841.89)  # 595.28 x 841.89 pt
 
 # Temp files for pre-processed logos (file paths required by ReportLab drawImage)
@@ -193,8 +201,8 @@ def build_cover_pdf(out_path: str,
     inv_logo, sil_logo = _prepare_logos(invendis_logo, silbo_logo)
     c = rl_canvas.Canvas(out_path, pagesize=A4)
 
-    # ── 1. Full-bleed dark-blue background ───────────────────────────────────
-    c.setFillColor(BLUE)
+    # ── 1. Full-bleed blue background ────────────────────────────────────────
+    c.setFillColor(COVER_BG)
     c.rect(0, 0, W, H, fill=1, stroke=0)
 
     # ── 2. White header band (top, 28 mm) ────────────────────────────────────
@@ -233,7 +241,7 @@ def build_cover_pdf(out_path: str,
 
     # ── 4. Geometric accent — diagonal panel on right ────────────────────────
     c.saveState()
-    c.setFillColor(colors.HexColor("#0808B8"))
+    c.setFillColor(COVER_PANEL)
     p2 = c.beginPath()
     p2.moveTo(W * 0.42, STRIPE_Y)
     p2.lineTo(W,        STRIPE_Y)
@@ -244,7 +252,7 @@ def build_cover_pdf(out_path: str,
     c.restoreState()
 
     c.saveState()
-    c.setStrokeColor(colors.Color(1, 1, 1, alpha=0.07))
+    c.setStrokeColor(colors.Color(1, 1, 1, alpha=0.10))
     c.setLineWidth(0.6)
     for i in range(0, 18):
         y = STRIPE_Y - 15 * mm - i * 18 * mm
@@ -258,8 +266,8 @@ def build_cover_pdf(out_path: str,
     BODY_BOT = 68 * mm
     text_centre_y = BODY_BOT + (STRIPE_Y - BODY_BOT) * 0.56
 
-    c.setFillColor(RED)
-    c.setFont("Helvetica-Bold", 9)
+    c.setFillColor(WHITE)
+    c.setFont("Helvetica-Bold", 9.5)
     c.drawString(14 * mm, text_centre_y + 42 * mm, eyebrow)
     c.setStrokeColor(RED)
     c.setLineWidth(1.0)
@@ -276,12 +284,12 @@ def build_cover_pdf(out_path: str,
     c.setLineWidth(3.5)
     c.line(14 * mm, text_centre_y - 8 * mm, W * 0.68, text_centre_y - 8 * mm)
 
-    c.setFillColor(colors.Color(1, 1, 1, alpha=0.85))
+    c.setFillColor(WHITE)
     c.setFont("Helvetica", 18)
     c.drawString(14 * mm, text_centre_y - 18 * mm, year)
 
-    c.setFillColor(colors.Color(1, 1, 1, alpha=0.55))
-    c.setFont("Helvetica", 9.5)
+    c.setFillColor(WHITE)
+    c.setFont("Helvetica", 10.5)
     c.drawString(14 * mm, text_centre_y - 27 * mm, tagline)
 
     # ── 6. Silbo logo ────────────────────────────────────────────────────────
@@ -294,7 +302,7 @@ def build_cover_pdf(out_path: str,
                         BODY_BOT + 28 * mm,
                         width=sil_w, height=sil_h,
                         preserveAspectRatio=True, mask="auto")
-            c.setFillColor(colors.Color(1, 1, 1, alpha=0.40))
+            c.setFillColor(COVER_LABEL)
             c.setFont("Helvetica", 7)
             c.drawRightString(W - 12 * mm, BODY_BOT + 25 * mm, "Networking Products by SILBO")
         except Exception:
@@ -302,7 +310,7 @@ def build_cover_pdf(out_path: str,
 
     # ── 7. Contact footer band ───────────────────────────────────────────────
     FOOTER_H = 60 * mm
-    c.setFillColor(colors.HexColor("#030354"))
+    c.setFillColor(COVER_FOOTER)
     c.rect(0, 0, W, FOOTER_H, fill=1, stroke=0)
     c.setFillColor(RED)
     c.rect(0, FOOTER_H - 1.5 * mm, W, 1.5 * mm, fill=1, stroke=0)
@@ -311,7 +319,7 @@ def build_cover_pdf(out_path: str,
     c.setFont("Helvetica-Bold", 10.5)
     c.drawString(14 * mm, FOOTER_H - 12 * mm, company)
 
-    c.setStrokeColor(colors.Color(1, 1, 1, alpha=0.18))
+    c.setStrokeColor(colors.Color(1, 1, 1, alpha=0.30))
     c.setLineWidth(0.5)
     c.line(14 * mm, FOOTER_H - 15 * mm, W - 14 * mm, FOOTER_H - 15 * mm)
 
@@ -324,13 +332,13 @@ def build_cover_pdf(out_path: str,
     block_w = (W - 28 * mm) / 4
     for i, (lbl, val) in enumerate(items):
         bx = 14 * mm + i * block_w
-        c.setFillColor(RED)
-        c.setFont("Helvetica-Bold", 7)
+        c.setFillColor(COVER_LABEL)
+        c.setFont("Helvetica-Bold", 7.5)
         c.drawString(bx, FOOTER_H - 23 * mm, lbl)
-        c.setFillColor(colors.Color(1, 1, 1, alpha=0.85))
-        c.setFont("Helvetica", 8)
+        c.setFillColor(WHITE)
+        c.setFont("Helvetica", 8.5)
         for j, ln in enumerate(val.split("\n")):
-            c.drawString(bx, FOOTER_H - 30 * mm - j * 8, ln)
+            c.drawString(bx, FOOTER_H - 30 * mm - j * 9, ln)
 
     c.setFillColor(RED)
     c.rect(0, 0, W, 7 * mm, fill=1, stroke=0)
