@@ -191,14 +191,27 @@ export function contentKey(rec: Rec | null): string {
   return JSON.stringify(o);
 }
 
-/** "17 Dec 2026, 14:05" in the viewer's local time, from a UTC ISO string. */
-export const fmtWhen = (iso: string) =>
-  iso
-    ? new Date(iso).toLocaleString(undefined, {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "";
+/** A stored time as a Date. Times saved without an offset were made in India, so they are read as IST. */
+export const toDate = (iso: string) =>
+  new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : `${iso}+05:30`);
+
+const IST_PARTS = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+/** "24-12-2026 19:25:03 IST": every time in the app, in India time whatever the viewer's or server's zone. */
+export const fmtWhen = (iso: string) => {
+  if (!iso) return "";
+  const d = toDate(iso);
+  if (isNaN(d.getTime())) return iso;
+  const p: Record<string, string> = {};
+  for (const x of IST_PARTS.formatToParts(d)) p[x.type] = x.value;
+  return `${p.day}-${p.month}-${p.year} ${p.hour}:${p.minute}:${p.second} IST`;
+};

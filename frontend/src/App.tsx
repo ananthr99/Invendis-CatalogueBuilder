@@ -30,7 +30,7 @@ const roleHint = (u: User) =>
   u.role === "management"
     ? "Management: can approve every product"
     : u.role === "approver"
-      ? `Approver for: ${(u.categories || []).join(", ")}`
+      ? `Approver: reviews what editors send for ${(u.categories || []).join(", ")}; approves own edits in any category`
       : "Editor: edits catalogues and sends them for approval";
 
 type View =

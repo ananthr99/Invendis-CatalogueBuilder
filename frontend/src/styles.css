@@ -1675,6 +1675,17 @@ a.btn.primary {
 }
 
 /* ---------- approvals ---------- */
+.approved-by {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.approved-when {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
 .nav-count {
   min-width: 18px;
   height: 18px;

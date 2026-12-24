@@ -25,6 +25,7 @@ import {
   contentKey,
   fmtWhen,
   Meta,
+  Person,
   Rec,
   ReviewInfo,
   SECTIONS,
@@ -62,6 +63,7 @@ type Opened = {
   entry?: {
     name: string;
     generated_at: string;
+    approval?: { by: Person; at: string; requested_by: Person | null };
     source: string;
     source_text: string;
     locked: boolean;
@@ -260,15 +262,35 @@ export function ProductPage({
               ))}
             <div className="card">
               <div className="row" style={{ justifyContent: "space-between" }}>
-                <div>
-                  <h3 style={{ margin: 0 }}>
-                    Completed{" "}
-                    {(e.generated_at || "").slice(0, 16).replace("T", " at ")}
-                  </h3>
-                  <div className="small muted" style={{ marginTop: 3 }}>
-                    {e.source_text}
+                {e.approval ? (
+                  <div className="approved-by">
+                    <h3 style={{ margin: 0 }}>
+                      Approved by {e.approval.by.name}
+                    </h3>
+                    <div className="approved-when">
+                      on {fmtWhen(e.approval.at)}
+                    </div>
+                    <div className="small muted">
+                      {e.approval.requested_by &&
+                      e.approval.requested_by.email !== e.approval.by.email
+                        ? <>Sent for approval by {e.approval.requested_by.name} · </>
+                        : null}
+                      {e.generated_at &&
+                      fmtWhen(e.generated_at) !== fmtWhen(e.approval.at)
+                        ? <>Files last built {fmtWhen(e.generated_at)}</>
+                        : "Approved and built in this app"}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div>
+                    <h3 style={{ margin: 0 }}>
+                      Completed {fmtWhen(e.generated_at)}
+                    </h3>
+                    <div className="small muted" style={{ marginTop: 3 }}>
+                      {e.source_text}
+                    </div>
+                  </div>
+                )}
                 <Lock size={20} color="var(--ok)" />
               </div>
               <div style={{ marginTop: 12 }} className="stack">
@@ -503,7 +525,11 @@ export function ProductPage({
             {data.entry && (data.entry.pdf_exists || data.entry.docx_exists) && (
               <div className="row" style={{ gap: 6 }}>
                 <span className="small muted">
-                  Last approved version (until this one is approved):
+                  Last approved version
+                  {data.entry.approval
+                    ? ` (${data.entry.approval.by.name}, ${fmtWhen(data.entry.approval.at)})`
+                    : ""}
+                  , until this one is approved:
                 </span>
                 {data.entry.pdf_exists && (
                   <a
@@ -690,7 +716,13 @@ export function ProductPage({
           )}
           {reopened && (data.entry!.pdf_exists || data.entry!.docx_exists) && (
             <div className="row" style={{ gap: 6 }}>
-              <span className="small muted">Last approved version:</span>
+              <span className="small muted">
+                Last approved version
+                {data.entry!.approval
+                  ? ` (${data.entry!.approval.by.name}, ${fmtWhen(data.entry!.approval.at)})`
+                  : ""}
+                :
+              </span>
               {data.entry!.pdf_exists && (
                 <a
                   className="btn sm"

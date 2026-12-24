@@ -9,7 +9,7 @@ pending   waiting for an approver; the product can't be edited (see api/routers/
 changes   an approver asked for changes; the editor fixes them and sends it again (which replaces the entry)
 Approving or withdrawing removes the entry; the full history stays in the audit log."""
 import json
-from datetime import datetime
+from .timeutil import now_iso
 from pathlib import Path
 
 FILE = "reviews.json"
@@ -20,7 +20,7 @@ def _path(work_dir):
 
 
 def _now():
-    return datetime.now().isoformat(timespec="seconds")
+    return now_iso()
 
 
 def _person(user):

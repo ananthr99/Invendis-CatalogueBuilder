@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .render import safe_name
 from .sources import relocate
+from .timeutil import now_iso
 
 FILE = "completed.json"
 
@@ -40,7 +41,7 @@ def mark(work_dir, pid, name, pdf="", docx="", source="app", when=None, approval
     reg = load(work_dir)
     prev = reg.get(pid) or {}
     reg[pid] = {"name": name, "pdf": str(pdf or ""), "docx": str(docx or ""), "source": source,
-                "generated_at": when or datetime.now().isoformat(timespec="seconds"), "locked": True}
+                "generated_at": when or now_iso(), "locked": True}
     if approval or prev.get("approval"):
         reg[pid]["approval"] = approval or prev["approval"]
     save(work_dir, reg)
@@ -62,7 +63,7 @@ def set_locked(work_dir, pid, locked):
     if pid in reg:
         reg[pid]["locked"] = bool(locked)
         if not locked:
-            reg[pid]["reopened_at"] = datetime.now().isoformat(timespec="seconds")
+            reg[pid]["reopened_at"] = now_iso()
         save(work_dir, reg)
 
 

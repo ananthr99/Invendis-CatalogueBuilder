@@ -1,6 +1,5 @@
 """Products: list + status, the editor record, autosave, approve & build, lock/reopen, images, new products."""
 import json
-from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
@@ -10,6 +9,7 @@ from core import completed, custom_products, reviews
 from core.docx_export import build_docx
 from core.render import build_catalogue, safe_name
 from core.sources import content_key, find_images
+from core.timeutil import now_iso
 
 from .. import audit, auth, roles
 from ..state import (LOCK, S, SOURCE_TEXT, deep, fresh_record, get_master, get_product, is_locked, next_to_review,
@@ -31,7 +31,16 @@ def _me(request: Request) -> dict:
 
 
 def _can_approve(me: dict, cat: str) -> bool:
+    """May review someone else's submission: approvers of this category, and management."""
     return me.get("role") == "management" or roles.can_approve(me.get("email", ""), cat)
+
+
+def _can_build(me: dict, cat: str, pid: str) -> bool:
+    """May press Approve & build. Approvers (any category) and management approve their own edits directly, without
+    sending them for approval; a product waiting for approval is approved only by its reviewers (_can_approve)."""
+    if reviews.is_pending(S.work, pid):
+        return _can_approve(me, cat)
+    return me.get("role") in ("approver", "management") or _can_approve(me, cat)
 
 
 def _check_editable(pid):
@@ -78,10 +87,17 @@ def open_product(pid: str, request: Request):
                         "pdf_exists": bool(pdf), "docx_exists": bool(docx),
                         "pdf_name": pdf.name if pdf else None, "docx_name": docx.name if docx else None,
                         "has_saved_record": bool(S.store.approved(pid))}
+        if not entry.get("approval") and entry.get("source") == "app":
+            # approved before approvals were recorded with the files: the audit log still knows who it was
+            hit = audit.query(limit=1, action="product.approve", entity_id=pid)["items"]
+            if hit:
+                h = hit[0]
+                out["entry"]["approval"] = {"by": {"email": h["user_email"], "name": h["user_name"] or h["user_email"]},
+                                            "at": h["last_at"], "requested_by": None}
     out["locked"] = bool(entry and entry.get("locked", True))
     if not out["locked"]:
         out["record"] = working_record(pid)
-    out["can_approve"] = _can_approve(_me(request), j.get("cat", ""))
+    out["can_approve"] = _can_build(_me(request), j.get("cat", ""), pid)
     out["approvers"] = roles.approvers_for(j.get("cat", ""))
     rv = reviews.get(S.work, pid)
     if rv:
@@ -103,7 +119,7 @@ def save_draft(pid: str, rec: dict = Body(...)):
         changed = cur is None or content_key(rec) != content_key(cur) or rec.get("density") != cur.get("density")
         if changed:
             sections = _changed_sections(rec, cur)
-            rec["updated"] = datetime.now().isoformat(timespec="seconds")
+            rec["updated"] = now_iso()
             rec["status"] = "draft"
             S.store.save_draft(rec)
             audit.log("product.edit", "product", pid, rec.get("name") or _name(pid),
@@ -114,11 +130,14 @@ def save_draft(pid: str, rec: dict = Body(...)):
 @router.post("/{pid}/approve")
 def approve(pid: str, request: Request, rec: dict = Body(...)):
     """Approve & build: PDF + HTML + Word into output/<NAME>/, then lock the product as completed.
-    Only an approver for the product's category or management; editors send it for approval instead."""
+    Approvers and management (their own edits, any category); while it waits for approval, only its reviewers.
+    Editors send it for approval instead."""
     j = get_product(pid)
-    if not _can_approve(_me(request), j.get("cat", "")):
-        raise HTTPException(403, "Only an approver for this category or management can approve. "
-                                 "Send it for approval instead.")
+    if not _can_build(_me(request), j.get("cat", ""), pid):
+        if reviews.is_pending(S.work, pid):
+            raise HTTPException(403, "This product is waiting for approval by an approver for "
+                                     f"{j.get('cat') or 'its category'} or management.")
+        raise HTTPException(403, "Editors can't approve: send it for approval instead.")
     if [c for c in rec.get("conflicts") or [] if not c.get("choice")]:
         raise HTTPException(400, "Resolve the source differences first (Sources).")
     if is_locked(pid):
@@ -129,7 +148,7 @@ def approve(pid: str, request: Request, rec: dict = Body(...)):
     me = _me(request)
     with LOCK:
         rec["status"] = "approved"
-        rec["approved_at"] = rec["updated"] = datetime.now().isoformat(timespec="seconds")
+        rec["approved_at"] = rec["updated"] = now_iso()
         S.store.save_approved(rec)
         rv = reviews.get(S.work, pid)
         approval = {"by": {"email": me.get("email", ""), "name": me.get("name") or me.get("email", "")},
@@ -160,7 +179,7 @@ def submit(pid: str, request: Request, body: dict = Body(...)):
             raise HTTPException(409, "This product is completed and locked. Reopen it to make changes.")
         if reviews.is_pending(S.work, pid):
             raise HTTPException(409, "This product is already waiting for approval.")
-        rec["updated"] = datetime.now().isoformat(timespec="seconds")
+        rec["updated"] = now_iso()
         rec["status"] = "draft"
         S.store.save_draft(rec)
         approvers = roles.approvers_for(cat)
@@ -364,7 +383,7 @@ def create_product(payload: str = Form(...), image: UploadFile | None = File(Non
             for k in ("approved_at", "updated", "footer_saved"):
                 rec.pop(k, None)
             rec.update(id=pid, name=j["name"], order=j["order"], conflicts=[], status="draft",
-                       created=datetime.now().isoformat(timespec="seconds"),
+                       created=now_iso(),
                        sources={"json": pid, "brief_page": None, "detailed_page": None, "match": f"copy of {src_j['name']}"})
             if data.get("desc"):
                 rec["description"] = j["desc"]
@@ -376,7 +395,7 @@ def create_product(payload: str = Form(...), image: UploadFile | None = File(Non
                 rec["image"] = img_path
             if mode == "master":
                 rec["name"] = j["name"]
-        rec["updated"] = datetime.now().isoformat(timespec="seconds")
+        rec["updated"] = now_iso()
         S.store.save_draft(rec)
     how = {"copy": f"Copy of {src_j['name']}" if src_j else "Copy",
            "master": f"From Master Catalogue page {brief}"}.get(mode, "From scratch")

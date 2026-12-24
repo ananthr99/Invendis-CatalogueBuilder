@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, FolderOpen, Hammer, Loader2, Lock, Pencil, Save, ScanSearch, XCircle } from "lucide-react";
-import { api, Job, Meta, waitJob } from "./api";
+import { api, fmtWhen, Job, Meta, waitJob } from "./api";
 import { LogoLibrary } from "./components/LogoLibrary";
 import { Alert, Card, Field, useUI } from "./ui";
 
@@ -62,7 +62,7 @@ export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refr
           <div className="list-compact">
             {reg?.completed.map((e) => (
               <div key={e.id}>{e.locked !== false ? <Lock size={13} color="var(--ok)" /> : <Pencil size={13} color="var(--info)" />}
-                <b style={{ flex: 1 }}>{e.name || e.id}</b><span className="muted">{(e.generated_at || "").slice(0, 10)}</span><span className="muted" style={{ width: 110 }}>{tag[e.source] || ""}</span></div>
+                <b style={{ flex: 1 }}>{e.name || e.id}</b><span className="muted">{fmtWhen(e.generated_at || "").slice(0, 10)}</span><span className="muted" style={{ width: 110 }}>{tag[e.source] || ""}</span></div>
             ))}
           </div>
           {reg && reg.not_completed.length > 0 && <Field label="Mark as completed (catalogue made elsewhere)">
