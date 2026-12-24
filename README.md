@@ -1,16 +1,18 @@
 # Invendis Catalogue Builder
 
-A web app for building Invendis's **product catalogues**. Each product gets a uniform one-page A4 datasheet as a
-PDF and an editable Word file. All approved datasheets can be merged into one branded **Master Catalogue** with a
-cover page and a clickable index.
+A web app for building Invendis's **product catalogues** (datasheets). Each product gets a uniform one-page A4
+datasheet as a PDF and an editable Word file. Changes made by editors go through an **approval workflow**: the
+right hardware/support approvers review them, management is kept informed by email, and only approved datasheets
+can be downloaded. All approved datasheets can be merged into one branded **Master Catalogue** with a cover page and
+a clickable index.
 
-| | |
-|---|---|
-| **Live app** | **https://172.16.1.159:8444/** (company network, Microsoft sign-in) |
-| **Who uses it** | Editors on the list in `allowed_users.txt` |
-| **What it produces** | Per product: `<NAME>_Catalogue.pdf` + `.docx`. Master: `master_catalogue.pdf` |
-| **Built with** | Python · FastAPI · Playwright/Chromium (backend), React · TypeScript · Vite (frontend) |
-| **Runs on** | Ubuntu server (systemd + Nginx), or your own PC for development |
+|                      |                                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------------- |
+| **Live app**         | **https://172.16.1.159:8444/** (company network, Microsoft sign-in)                               |
+| **Who uses it**      | **Editors** (marketing / sales), **Approvers** (hardware / support, per product category), **Management** |
+| **What it produces** | Per product: `<NAME>_Catalogue.pdf` + `.docx`. Master: `master_catalogue.pdf`                     |
+| **Built with**       | Python · FastAPI · Playwright/Chromium (backend), React · TypeScript · Vite (frontend)            |
+| **Runs on**          | Ubuntu server (systemd + Nginx), or your own PC for development                                   |
 
 <table>
 <tr>
@@ -20,34 +22,44 @@ cover page and a clickable index.
 </tr>
 </table>
 
+> **Release status.** The live server runs branch `main`. The approval workflow (roles, send for approval, review,
+> emails, approved-only downloads) is being built on branch **`feature/approval-workflow`** and goes live when that
+> branch is merged into `main` (see [§19 Roadmap](#19-roadmap-and-pending-work)). This README describes the app
+> **with** the workflow.
+
 ---
 
 ## Contents
 
 1. [The big picture](#1-the-big-picture)
 2. [How a catalogue is made](#2-how-a-catalogue-is-made)
-3. [Using the app](#3-using-the-app)
-4. [Architecture](#4-architecture)
-5. [Project structure](#5-project-structure)
-6. [Data: what is stored where](#6-data-what-is-stored-where)
-7. [Sign-in and access control](#7-sign-in-and-access-control)
-8. [Audit log](#8-audit-log)
-9. [Running it on your PC](#9-running-it-on-your-pc)
-10. [The live server](#10-the-live-server)
-11. [Deploying a new version](#11-deploying-a-new-version)
-12. [Configuration reference](#12-configuration-reference)
-13. [API reference](#13-api-reference)
-14. [Troubleshooting](#14-troubleshooting)
-15. [Glossary](#15-glossary)
+3. [Roles and the approval workflow](#3-roles-and-the-approval-workflow)
+4. [Email notifications](#4-email-notifications)
+5. [Using the app](#5-using-the-app)
+6. [Architecture](#6-architecture)
+7. [Project structure](#7-project-structure)
+8. [Data: what is stored where](#8-data-what-is-stored-where)
+9. [Sign-in and access control](#9-sign-in-and-access-control)
+10. [Audit log](#10-audit-log)
+11. [Testing other people's roles on your PC (Act as)](#11-testing-other-peoples-roles-on-your-pc-act-as)
+12. [Running it on your PC](#12-running-it-on-your-pc)
+13. [The live server](#13-the-live-server)
+14. [Git branches and deploying](#14-git-branches-and-deploying)
+15. [Configuration reference](#15-configuration-reference)
+16. [API reference](#16-api-reference)
+17. [Troubleshooting](#17-troubleshooting)
+18. [Glossary](#18-glossary)
+19. [Roadmap and pending work](#19-roadmap-and-pending-work)
 
 ---
 
 ## 1. The big picture
 
 Product information comes from two places: the **website's product JSONs** and the existing **Master Catalogue
-PDF**. The app merges them into one editable record per product. An editor reviews and corrects it in the browser,
-with a live preview, then approves it. The app then prints the final PDF and Word files. When the products are
-done, the Master Catalogue page merges them all into one book.
+PDF**. The app merges them into one editable record per product. An **editor** corrects it in the browser with a
+live preview and **sends it for approval**. An **approver** for that product's category reviews the finished
+datasheet and either **approves** it (the app then prints the final PDF and Word files) or **requests changes** with
+comments. Everyone involved is told by **email**. Approved datasheets are merged into the Master Catalogue.
 
 ```mermaid
 flowchart LR
@@ -59,32 +71,41 @@ flowchart LR
 
     subgraph App["🛠️ Catalogue Builder"]
         R["Merged record<br/>(one per product)"]
-        E["Editor in the browser<br/>+ live preview"]
-        A["Approve & build"]
+        E["✏️ Editor edits<br/>+ live preview"]
+        S["📨 Send for approval"]
+        V{"🔍 Approver reviews"}
+        A["✅ Approve & build"]
     end
 
     subgraph Out["📤 Output"]
         P["Product PDF + Word<br/>output/NAME/"]
-        MC["Master Catalogue PDF<br/>cover + index + all pages"]
+        MC["Master Catalogue PDF<br/>approved datasheets only"]
     end
 
     J --> R
     M --> R
     I --> R
-    R --> E --> A --> P --> MC
+    R --> E --> S --> V
+    V -->|"approve"| A --> P --> MC
+    V -->|"request changes"| E
 ```
 
 **Main abilities**
 
 - **Edit every section** of a datasheet: header, spec tiles, hardware and software tables, ordering table, use
-  cases, compliance marks, footer and layout. Every change shows at once in a live preview of the real page.
+  cases, compliance marks, footer and layout, with a live preview of the real page.
 - **Create new products** that aren't on the website yet: from scratch, by copying an existing product, or from a
   Master Catalogue page.
-- **Approve & build**: prints a pixel-exact PDF with headless Chromium and writes an editable Word version. The
-  product is then locked as *completed*.
-- **Master Catalogue**: design the cover and index, then merge every completed datasheet into one PDF.
-- **Download everything from the browser.** Nobody needs access to the server's folders.
-- **Microsoft sign-in** with an editor allow-list, and an **audit log** of who did what.
+- **Approval workflow**: editors send for approval; approvers per product category and management approve or
+  request changes (with comments per section); approvers and management approve their own edits directly.
+- **Email notifications** through Microsoft 365, from a shared mailbox, with links straight to the right page.
+- **Downloads only after approval**: PDF and Word appear once a datasheet is approved; the last approved version
+  stays available while a new version is being worked on.
+- **Approve & build** prints a pixel-exact PDF with headless Chromium and writes an editable Word version; the
+  datasheet then shows **"Approved by X on dd-mm-yyyy hh:mm:ss IST"** and is locked.
+- **Master Catalogue**: design the cover and index, then merge every approved datasheet into one PDF.
+- **Microsoft sign-in**, role badges, and an **audit log** of who did what, with pagination and Excel export.
+- Fits laptop screens: **no horizontal scrolling** at common widths (checked at 1920, 1440, 1280 and 1100 px).
 
 ---
 
@@ -113,11 +134,12 @@ flowchart TD
 
 - The **record** is a JSON document that holds everything on the page. Drafts and approved records are saved in
   `backend/work/`.
-- The page is designed once as an HTML template (`backend/templates/catalogue.html.j2`). The live preview in the
-  editor and the final PDF use the same template, so what you see is what you get.
+- The page is designed once as an HTML template (`backend/templates/catalogue.html.j2`). The live preview, the
+  approver's review screen and the final PDF all use the same template, so what you see is what you get.
 - Chromium runs in a separate process (`core/pdf_worker.py`), so a slow print never blocks the web server.
+- The PDF and Word files are produced **only by Approve & build**, which only approvers and management can use.
 
-### 2.2 What *Approve & build* writes
+### 2.2 What _Approve & build_ writes
 
 ```
 output/<NAME>/
@@ -128,47 +150,56 @@ output/<NAME>/
    └─ <NAME>_Catalogue_master.pdf ← same page with "Page NN": used by the Master Catalogue
 ```
 
-The page number (*Page no.* in the editor's Header step) is printed only in the Master Catalogue copy. Catalogues
-built before this rule was added have a single PDF that still shows the number. Rebuild them (Settings → batch
-rebuild) to remove it from the download.
+It also records **who approved it, when, and who sent it for approval** in `work/completed.json`, which is what the
+product page shows as "Approved by …". The page number (_Page no._ in the Header step) is printed only in the Master
+Catalogue copy.
 
 ### 2.3 The life of a product
 
-Every product is in one of four states. They are shown in the sidebar with coloured dots:
+Every product is in one of six states, shown as a coloured pill on the product page and a dot in the sidebar:
 
 ```mermaid
 stateDiagram-v2
     direction LR
     [*] --> NotStarted
     NotStarted --> Draft: first edit (autosaved)
-    Draft --> Completed: Approve & build
+    Draft --> Pending: editor sends for approval
+    Pending --> Draft: withdrawn
+    Pending --> Changes: approver requests changes
+    Changes --> Pending: editor sends again
+    Pending --> Completed: approver approves & builds
+    Draft --> Completed: approver or management approves own edits
     Completed --> Reopened: Reopen for editing
-    Reopened --> Completed: Approve & build (new version)
-    Reopened --> Completed: Keep delivered version (no rebuild)
-    Draft --> NotStarted: Discard my edits
+    Reopened --> Pending: editor sends for approval
+    Reopened --> Completed: approve again, or keep delivered version
 
     NotStarted: ○ Not started
-    Draft: ● Draft (work in progress)
+    Draft: ● Draft
+    Pending: ● Awaiting approval (locked)
+    Changes: ● Changes requested
     Completed: ● Completed (locked, PDF delivered)
-    Reopened: ● Reopened (being changed)
+    Reopened: ● Reopened
 ```
 
-| State | What it means | What the product page shows |
-|---|---|---|
-| ○ **Not started** | Nobody has edited it yet | The editor, filled from the sources |
-| ● **Draft** | Edited, never approved | The editor with the saved draft |
-| ● **Completed** | Approved and built. **Locked:** never rebuilt by accident | The delivered PDF, download buttons and *Next to do* |
-| ● **Reopened** | Unlocked for changes | The editor, plus the delivered version's downloads |
+| State                    | Colour | What it means                                                     | What the product page shows                                               |
+| ------------------------ | ------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| ○ **Not started**        | grey   | Nobody has edited it yet                                          | The editor, filled from the sources                                       |
+| ● **Draft**              | amber  | Edited, not approved                                              | The editor with the saved draft                                           |
+| ● **Awaiting approval**  | orange | Sent for approval. **Nobody can edit it** until approved, sent back or withdrawn | The finished datasheet, who sent it and their note; **Review** for approvers, **Withdraw** for the sender |
+| ● **Changes requested**  | red    | An approver sent it back with comments                            | The editor with a red box listing the comments, and **!** badges on the sections to fix |
+| ● **Completed**          | green  | Approved and built. **Locked**: never rebuilt by accident         | "Approved by X on dd-mm-yyyy hh:mm:ss IST", download buttons, _Next to do_ |
+| ● **Reopened**           | blue   | Unlocked for changes after approval                               | The editor, plus downloads of the **last approved version**               |
 
-A product can also become *completed* without being built in this app. *Settings → scan the output folder*
-detects PDFs already in `output/`, and products can be marked completed by hand. Both are recorded in
-`work/completed.json`.
+A product can also become _completed_ without being built in this app: _Settings → scan the output folder_ detects
+PDFs already in `output/`, and products can be marked completed by hand.
 
 ### 2.4 How the Master Catalogue is assembled
 
 ```mermaid
 flowchart LR
-    S["Scan output/*/master/<br/>*_master.pdf"] --> N["Read each page's<br/>number, name and category"]
+    REG["Completed register<br/>work/completed.json"] --> OK["Approved folders only"]
+    S["output/*/master/<br/>*_master.pdf"] --> OK
+    OK --> N["Read each page's<br/>number, name and category"]
     N --> O["Sort by page number"]
     CS["Cover settings<br/>(title, year, tagline, contact)"] --> CV["Cover page<br/>(ReportLab)"]
     IS["Index settings<br/>(heading, category order,<br/>name/category overrides)"] --> IX["Index page with<br/>clickable links"]
@@ -179,18 +210,337 @@ flowchart LR
     MG --> F["master_catalogue.pdf<br/>p.1 cover · p.2 index · p.3+ products"]
 ```
 
-The build runs in the background, and the page shows its progress. When it finishes, **Download PDF** on the
-Master Catalogue page gets the result. The last build is remembered in `work/mc_last_build.json`.
+- Only **approved** datasheets are included: folders in `output/` that belong to a completed product. Folders of
+  deleted or renamed products, never-approved products, or files copied in by hand are **left out**, and the page
+  lists them.
+- **Anyone** can build and download the Master Catalogue. The build runs in the background with progress; the last
+  build is remembered in `work/mc_last_build.json`.
 
 ---
 
-## 3. Using the app
+## 3. Roles and the approval workflow
 
-### 3.1 The screens
+### 3.1 The three roles
+
+```mermaid
+flowchart LR
+    subgraph ED["✏️ Editor<br/>marketing / sales"]
+        E1["Edits datasheets,<br/>creates new products"]
+        E2["Sends for approval<br/>(can't approve)"]
+    end
+    subgraph AP["🔍 Approver<br/>hardware / support"]
+        A1["Reviews what editors send<br/>for THEIR categories"]
+        A2["Approves own edits directly,<br/>in any category"]
+    end
+    subgraph MG["🏛️ Management"]
+        M1["Reviews anything"]
+        M2["Copied on every<br/>approval email"]
+    end
+    E2 -->|"email"| A1
+    E2 -.->|"Cc"| M2
+```
+
+| Role           | Who                                                     | Listed in                                              | Badge (top bar) |
+| -------------- | ------------------------------------------------------- | ------------------------------------------------------ | --------------- |
+| **Editor**     | Marketing / sales: prepare and update datasheets       | `allowed_users.txt` (and not in `approvers.txt`)       | teal            |
+| **Approver**   | Hardware engineers / support: check technical accuracy | `approvers.txt`, under one or more **product categories** | purple          |
+| **Management** | Supervises the whole flow                               | `approvers.txt`, under `Management:`                   | navy            |
+
+Hover the badge for details, for example _"Approver: reviews what editors send for Router; approves own edits in
+any category"_. Approvers and management can sign in even if they aren't in `allowed_users.txt`.
+
+### 3.2 Who can do what
+
+| Action                                          | Editor | Approver                     | Management |
+| ----------------------------------------------- | :----: | :--------------------------: | :--------: |
+| Edit, reopen, create products                   | ✅     | ✅                           | ✅         |
+| **Send for approval**                           | ✅     | (not needed)                 | (not needed) |
+| **Approve & build** own edits                   | ❌     | ✅ any category              | ✅         |
+| **Review** (approve / request changes) a submission | ❌ | ✅ only **their** categories | ✅ all     |
+| **Withdraw** a submission                       | ✅ own | ❌                           | ✅         |
+| Download approved PDF / Word                    | ✅     | ✅                           | ✅         |
+| Build / download the Master Catalogue           | ✅     | ✅                           | ✅         |
+| Settings → **Email** card                       | ❌     | ❌                           | ✅         |
+
+The server enforces every rule (a button that isn't shown can't be called directly either).
+
+### 3.3 The approvers file
+
+The lists live in a **settings file, not in the code**, because the GitHub repository is public:
+
+| Where   | File                                       |
+| ------- | ------------------------------------------ |
+| Your PC | `backend/approvers.txt` (not in git; copy `backend/approvers.example.txt`) |
+| Server  | `/etc/catalogue-builder/approvers.txt` (set up at release, see §19) |
+
+```text
+# Category: email, email, ...     (category = the product's category in the app; capitals don't matter)
+Router:              first.approver@example.com, second.approver@example.com
+Intel Based Devices: third.approver@example.com
+Energy Meter:        second.approver@example.com, fourth.approver@example.com
+Management:          first.manager@example.com, second.manager@example.com
+```
+
+- Categories in the app: **Gateway, Router, Switch, Intel Based Devices, Energy Meter, Outdoor Unit, PCB, Other**.
+- A person can be listed under several categories. A category with **nobody listed is approved by management**.
+- **One approval is enough.** Changes apply immediately, with no restart (the file is re-read when it changes).
+
+### 3.4 The whole flow, end to end
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Ed as ✏️ Editor
+    participant App as Catalogue Builder
+    actor Ap as 🔍 Approver (category)
+    actor Mg as 🏛️ Management
+
+    Ed->>App: edit datasheet (autosaved as a draft)
+    Ed->>App: Send for approval (+ optional note)
+    App->>App: status → Awaiting approval, editing locked
+    App-->>Ap: ✉️ "Approval needed" (link to the review screen)
+    App-->>Mg: ✉️ Cc
+    App-->>Ed: ✉️ Cc (own copy)
+    Ap->>App: open link → sign in → review screen
+    alt approve
+        Ap->>App: Approve & build
+        App->>App: build PDF + Word, lock, record "Approved by" (IST)
+        App-->>Ed: ✉️ "Approved" (link to download)
+        App-->>Mg: ✉️ Cc
+    else request changes
+        Ap->>App: comments (general + per section)
+        App->>App: status → Changes requested, editable again
+        App-->>Ed: ✉️ "Changes requested" with every comment
+        App-->>Mg: ✉️ Cc
+        Ed->>App: fix, then Send for approval again
+    end
+    Note over App: Every step is written to the audit log
+```
+
+### 3.5 Sending for approval (editor)
+
+At the top of the preview, editors see a note box and **Send for approval**, with the list of approvers who will
+receive it. Unresolved source differences must be settled first. Once sent:
+
+- the product shows **Awaiting approval ⏳** and **nobody can edit it** (not even by autosave);
+- the page shows the finished datasheet, who sent it and when, the note, and the approvers;
+- if an earlier version was approved, its PDF/Word stay downloadable ("Last approved version …").
+
+### 3.6 The Awaiting approval tab
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Awaiting approval                                                        │
+│ ┌──────────────────────────────────────────────────────────────────────┐ │
+│ │ Waiting for your approval (2)    Products in Router, oldest first    │ │
+│ │  RVXX   [Awaiting approval ⏳]                            [Review]   │ │
+│ │  Router · sent by Priya Nair · 24-12-2026 15:42:10 IST               │ │
+│ │  "Updated the cellular module and the ordering table."               │ │
+│ │  ─────────────────────────────────────────────────────────────────── │ │
+│ │  RTXX   [Awaiting approval ⏳]                            [Review]   │ │
+│ └──────────────────────────────────────────────────────────────────────┘ │
+│ ┌──────────────────────────────────────────────────────────────────────┐ │
+│ │ Sent by you (1)                                                      │ │
+│ │  IAXX-X [Changes requested]                     [Make the changes]   │ │
+│ └──────────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Approvers** see what waits in their categories; **management** sees everything; **everyone** sees what they sent.
+- The tab shows a red **count of what needs your action** (to review, or sent back to you).
+- When nothing is left: _"All done: nothing is waiting for your approval"_ with a link back to Products.
+
+### 3.7 The review screen
+
+**Review** (from the tab, from the product page, or from the email link `#/review/<product>`) opens **one product
+on its own**: the product list is hidden, the finished datasheet is shown large, and _← Back to awaiting approval_
+is at the top. The tabs stay available.
+
+```
+┌─ ← Back to awaiting approval ──────────────┬──────────────────────────────┐
+│ RVXX  [Awaiting approval]                  │                              │
+│ ┌ Sent for approval ─────────────────────┐ │                              │
+│ │ by Priya Nair · 24-12-2026 15:42 IST   │ │      THE FINISHED            │
+│ │ "Updated the cellular module …"        │ │      DATASHEET               │
+│ └────────────────────────────────────────┘ │      (exactly what will      │
+│ ┌ Approve ───────────────────────────────┐ │       be printed)            │
+│ │ ☐ I have reviewed this datasheet       │ │                              │
+│ │ [ Approve & build ]                    │ │                              │
+│ └────────────────────────────────────────┘ │                              │
+│ ┌ Request changes ───────────────────────┐ │                              │
+│ │ [ General comment …                  ] │ │                              │
+│ │ Hardware ✕ [ RAM is 512 MB on base … ] │ │                              │
+│ │ Comment on a section: +Header +Tiles … │ │                              │
+│ │ [ Request changes ]                    │ │                              │
+│ └────────────────────────────────────────┘ │                              │
+└────────────────────────────────────────────┴──────────────────────────────┘
+```
+
+- **Approve & build** builds the files, locks the datasheet and returns to the list (next item).
+- **Request changes** needs at least one comment: a general one and/or one per section (Header, Tiles &
+  highlights, Hardware, Software, Ordering, Physical & use cases, Compliance, Footer, Page layout). It asks for
+  confirmation, then returns to the list.
+- If the product is no longer waiting (approved, withdrawn or sent back by someone else), or isn't in your
+  categories, the screen says so and offers to open the product instead.
+
+### 3.8 Changes requested (what the editor sees)
+
+The product turns **red (Changes requested)** and counts under **To do**. Above the editor:
+
+```
+┌───────────────────────────────────────────────────────────────────┐
+│ 💬 Changes requested by Rahul Menon · 24-12-2026 16:05:33 IST     │
+│ Mostly fine, two corrections.                                     │
+│ ┌──────────────┬────────────────────────────────────────────────┐ │
+│ │ Hardware     │ RAM is 512 MB on the base model.               │ │  ← click = go to that step
+│ │ Ordering     │ Add the -W suffix for the Wi-Fi variant.       │ │
+│ └──────────────┴────────────────────────────────────────────────┘ │
+│ Make the changes, then send it for approval again.               │
+└───────────────────────────────────────────────────────────────────┘
+ Steps: 1 Sources · 2 Header · 3 Tiles · 4 Hardware (!) · … · 6 Ordering (!) · …
+```
+
+Editing works again; the button reads **Send for approval again**. Old comments are kept in the audit log.
+
+### 3.9 Withdrawing
+
+While a product is **Awaiting approval**, the person who sent it, or management, can **Withdraw** it. It becomes an
+editable draft again, and the approvers get a "No longer needs approval" email so they don't open an old link.
+
+### 3.10 Downloads only after approval
+
+```mermaid
+flowchart LR
+    D["Draft / Awaiting approval /<br/>Changes requested<br/>(never approved)"] -->|"no PDF/Word yet"| N["🔒 'Downloads become available<br/>once it's approved'"]
+    C["Completed"] --> Y["⬇️ Download PDF · Download Word"]
+    R["Reopened / waiting again<br/>(approved before)"] --> L["⬇️ Last approved version<br/>(until the new one is approved)"]
+```
+
+- Files exist only after **Approve & build**, so there is nothing to download before the first approval.
+- Reopening never deletes the approved files; they are replaced only when the new version is approved.
+- Catalogue files can't be fetched any other way: the general file route (`/api/file`) serves images only.
+- Limit: the on-screen preview can't be protected against screenshots.
+
+### 3.11 "Approved by" and IST times
+
+A completed product shows:
+
+> **Approved by Rahul Menon**
+> **on 24-12-2026 19:25:03 IST**
+> Sent for approval by Priya Nair · Approved and built in this app
+
+- **Every time in the app is dd-mm-yyyy hh:mm:ss IST**, whatever time zone the viewer's PC or the server uses.
+- New times are stored with their time zone (for example `2026-12-24T19:25:03+05:30`); older times without one were
+  made in India and are read as IST.
+- Products approved before approvals were recorded take the approver from the audit log when it has one; otherwise
+  they show _"Completed 12-11-2026 12:05:25 IST · Approved and built in this app"_.
+- A rebuild after a shared-settings change (footer, template) keeps the original approval and notes when the files
+  were last built.
+
+---
+
+## 4. Email notifications
+
+<table>
+<tr>
+<td align="center" width="50%"><img src="docs/images/email-approval-needed.png" width="380" alt="Approval needed email"><br><sub><b>"Approval needed"</b>: to the category's approvers</sub></td>
+<td align="center" width="50%"><img src="docs/images/email-changes-requested.png" width="380" alt="Changes requested email"><br><sub><b>"Changes requested"</b>: to the editor, with every comment</sub></td>
+</tr>
+</table>
+
+### 4.1 Which emails, to whom
+
+| When                                  | Label (colour)            | To                                               | Cc                                 | Button opens                      |
+| ------------------------------------- | ------------------------- | ------------------------------------------------ | ---------------------------------- | --------------------------------- |
+| An editor **sends for approval**      | ACTION NEEDED (orange)    | The category's approvers (management if none)    | Management + the editor(s)         | **That product's review screen**  |
+| An approver **approves** a submission | APPROVED (green)          | The editor who sent it                           | Management + other editor(s)       | The product, to download          |
+| An approver **requests changes**      | CHANGES REQUESTED (red)   | The editor who sent it                           | Management + other editor(s)       | The product, with the comments    |
+| A submission is **withdrawn**         | WITHDRAWN (grey)          | The category's approvers                         | Management + the editor(s)         | Awaiting approval                 |
+
+- **"The editor(s)"** = whoever sent it, plus anyone else who edited that version since it was last approved
+  (from the audit log).
+- Duplicates are removed, and nobody is emailed about their own action (except the editor's own copy).
+- **No email** when an approver or management approves their **own** edits: nobody is waiting, and the audit log
+  records it.
+- The links work even when the reader isn't signed in: they sign in with Microsoft and land on the right page.
+
+### 4.2 How an email is delivered
+
+```mermaid
+flowchart LR
+    ACT["Send / approve /<br/>request changes / withdraw"] --> Q["Outbox<br/>work/mail_outbox.json"]
+    Q --> W["Background sender<br/>(in the backend process)"]
+    W -->|"MAIL_MODE=graph"| G["Microsoft Graph<br/>sendMail"]
+    G --> MB["Shared mailbox<br/>(copy in Sent Items)"]
+    MB --> IN["📥 Recipients' inboxes"]
+    W -->|"MAIL_MODE=console"| F["work/mail/*.html<br/>(saved, not sent)"]
+    W -->|"fails"| RT["Retry: 30 s, 2 min,<br/>10 min, 30 min"]
+    RT --> W
+    W --> AL["Audit log:<br/>Email sent / Email failed"]
+```
+
+- The action **finishes immediately**; the email is delivered within seconds by the background sender, and
+  waiting emails are sent after a restart too.
+- A failed delivery is retried **5 times**; then it is marked failed and an **"Email failed"** entry (with the reason)
+  appears in the audit log and on the Settings → Email card.
+
+### 4.3 The design
+
+Branded, table-based HTML that renders properly in Outlook desktop, Outlook on the web and phone mail apps: the
+**official Invendis logo** (sent inside the email as an inline image, so Outlook shows it without "Download
+pictures"), a coloured status label, the product in its own panel, a details list, the editor's note as a quote,
+the approver's comments in a red "What to change" panel, a rounded button (also in Outlook desktop), inbox preview
+text, and a footer saying why the reader received it. Every email also has a plain-text version.
+
+### 4.4 Modes and settings
+
+| `MAIL_MODE`             | Use                    | What happens                                                                         |
+| ----------------------- | ---------------------- | ------------------------------------------------------------------------------------ |
+| `console` _(default)_   | Your PC, testing       | Nothing is sent. Each email is saved as `backend/work/mail/*.html` with To/Cc shown at the top |
+| `graph`                 | Server, after IT setup | Sent through Microsoft 365 from the shared mailbox (`MAIL_SENDER`)                    |
+| `off`                   | If ever needed         | No emails                                                                            |
+
+**Testing safely on the server:** set `MAIL_REDIRECT_TO=<your email>`. Every email then goes **only** to you,
+subject `[TEST] …`, with a yellow banner showing who it would have gone to. Remove it to go live.
+
+**Settings → Email** (management only) shows the mode, sender, where links point, the last sent / failed email, and
+**Send a test email to me**.
+
+### 4.5 One-time Microsoft 365 setup (IT)
+
+The same setup as the Employee Portal:
+
+1. A **shared mailbox** (suggested `product.portal@invendis.com`, display name _Invendis Product Portal_; no licence
+   needed).
+2. On the Catalogue Builder **app registration**: Microsoft Graph **application** permission **Mail.Send**, with
+   admin consent.
+3. A **certificate** instead of a client secret. Make it on the server:
+   ```bash
+   sudo -u catalogue /opt/catalogue-builder/app/backend/.venv/bin/python \
+        /opt/catalogue-builder/app/backend/scripts/make_graph_cert.py --out-dir /etc/catalogue-builder
+   ```
+   This writes `graph-mail.pem` (private key + certificate: **stays on the server**, `GRAPH_CERT_PATH` points to it)
+   and `graph-mail.cer` (public: IT uploads it under _Certificates & secrets_; the script prints the thumbprint to
+   compare).
+4. **Limit the app to that mailbox only** (Exchange Online), for example:
+   `New-ApplicationAccessPolicy -AppId <app id> -PolicyScopeGroupId product.portal@invendis.com -AccessRight RestrictAccess -Description "Catalogue Builder sends only from its own mailbox"`
+
+Then set `MAIL_MODE=graph`, `MAIL_SENDER`, `GRAPH_CERT_PATH` (and first `MAIL_REDIRECT_TO`) in the server settings,
+restart, and use **Send a test email to me**.
+
+---
+
+## 5. Using the app
+
+### 5.1 The screens
 
 ```mermaid
 flowchart TD
     L["Sign in with Microsoft"] --> H["Products<br/>(sidebar + editor)"]
+    EM["✉️ Link in an email"] --> L
+    H --> AW["Awaiting approval<br/>(what waits for you)"]
+    AW --> RV["Review screen<br/>(one product)"]
+    EM -.->|"after sign-in"| RV
     H --> NP["New product<br/>(wizard)"]
     H --> MC["Master Catalogue"]
     H --> ST["Settings"]
@@ -198,50 +548,57 @@ flowchart TD
 ```
 
 ```
-┌──────────────────────────────────────────────────────────────────────────────────────┐
-│ Invendis Catalogue Builder        Master Catalogue · Settings · Audit log   [+ New] 👤 │
-├───────────────────────┬──────────────────────────────────────────────────────────────┤
-│ 🔍 Search             │  RVXX  · Industrial 4G Dual Modem Router       Draft saved ✓  │
-│ All·To do·Reopened·Done│ ┌──────────────────────────────┐  ┌───────────────────────┐ │
-│ ▓▓▓▓▓▓▓▓░░ 41/53      │  │ 1 Sources  2 Header  3 Tiles │  │                       │ │
-│                       │  │ 4 Hardware 5 Software ...    │  │    LIVE PREVIEW       │ │
-│ ROUTERS               │  │                              │  │  (the real A4 page,   │ │
-│  ● RVXX               │  │   form for the current step  │  │   updated as you      │ │
-│  ● RTXX               │  │                              │  │   type)               │ │
-│  ○ RU60               │  │       [◀ Back]   [Next ▶]    │  │                       │ │
-│ GATEWAYS              │  └──────────────────────────────┘  └───────────────────────┘ │
-│  ● IAXX-X   …         │  ☐ I have reviewed this page       [ Approve & build ]       │
-└───────────────────────┴──────────────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Invendis │ Products · Awaiting approval (2) · Master Catalogue · Settings · Audit log │ [+ New product] AR [Approver] Sign out │
+├───────────────────────┬───────────────────────────────────────────────────────────────────────┤
+│ 🔍 Search             │  RVXX [Draft]                                         Draft saved ✓   │
+│ All·To do·Awaiting·…  │ ┌──────────────────────────────┐  ┌──────────────────────────────────┐ │
+│ ▓▓▓▓▓▓▓▓░░ 41/53      │ │ 1 Sources  2 Header  3 Tiles │  │ Note for the approver [        ] │ │
+│                       │ │ 4 Hardware 5 Software ...    │  │ Approvers: …     [Send for approval] │
+│ ROUTER                │ │                              │  ├──────────────────────────────────┤ │
+│  ● RVXX               │ │   form for the current step  │  │        LIVE PREVIEW              │ │
+│  ● RTXX               │ │                              │  │  (the real A4 page, updated as   │ │
+│  ○ RU60               │ │       [◀ Back]   [Next ▶]    │  │   you type)                      │ │
+└───────────────────────┴─┴──────────────────────────────┴──┴──────────────────────────────────┴─┘
 ```
 
-### 3.2 Products sidebar
+### 5.2 Top bar
 
-- Search, and filter by **All · To do · Reopened · Completed**, with counts and a progress bar.
-- Products are grouped by category. ● completed · ● reopened · ● draft · ○ not started.
-- Products you created are listed at the top, tagged **NEW**.
-- The product you have open stays listed whatever the filter.
+- Tabs: **Products · Awaiting approval** (with a red count) **· Master Catalogue · Settings · Audit log**, then
+  **+ New product**, your avatar, your **role badge** and **Sign out**.
+- On narrower screens it tightens in stages so it never runs off the right edge: name and email move into the
+  avatar's tooltip (the role badge stays), spacing and text size shrink but **every tab keeps its name**, and only
+  below 1150 px do the other tabs collapse to icons.
 
-### 3.3 The editor: ten steps
+### 5.3 Products sidebar
 
-| # | Step | What you do there |
-|---|---|---|
-| 1 | **Sources** | See differences between the website JSON and the Master PDF and choose which value to keep. Pick the Master Catalogue pages and re-import. Set the product image. Discard your edits |
-| 2 | **Header** | Name, subtitle, category, description, page number (Master Catalogue only) |
-| 3 | **Tiles & highlights** | The five spec tiles and the highlight badges. Symbols are shown as pictures, and there is a logo library |
-| 4 | **Hardware** | Hardware specification table |
-| 5 | **Software** | Software & networking table |
-| 6 | **Ordering** | Ordering table and/or image. Load it from the JSON or the Master PDF |
-| 7 | **Physical & use cases** | Dimensions, enclosure, mounting… and the typical applications |
-| 8 | **Compliance** | CE, FCC, RoHS, WEEE, ISO 9001, Made in India… Ready-made marks, or reset to defaults |
-| 9 | **Footer** | Per-product overrides of the shared footer (✎) |
-| 10 | **Page layout** | Where each section sits on the page, and the text size |
+- Search, and filter by **All · To do** (new, draft, changes requested) **· Awaiting approval · Reopened ·
+  Completed**, with counts and a progress bar.
+- Grouped by category. Products you created are at the top, tagged **NEW**. The open product stays listed whatever
+  the filter. A legend explains the dot colours. The sidebar can be folded away for more room.
+
+### 5.4 The editor: ten steps
+
+| #   | Step                     | What you do there                                                                                                                                                                    |
+| --- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | **Sources**              | See differences between the website JSON and the Master PDF and choose which value to keep. Pick the Master Catalogue pages and re-import. Set the product image. Discard your edits |
+| 2   | **Header**               | Name, subtitle, category, description, page number (Master Catalogue only)                                                                                                           |
+| 3   | **Tiles & highlights**   | The five spec tiles and the highlight badges (including an SFP port symbol). Symbols are shown as pictures, and there is a logo library                                             |
+| 4   | **Hardware**             | Hardware specification table                                                                                                                                                         |
+| 5   | **Software**             | Software & networking table                                                                                                                                                          |
+| 6   | **Ordering**             | Ordering table and/or image. Load it from the JSON or the Master PDF                                                                                                                 |
+| 7   | **Physical & use cases** | Dimensions, enclosure, mounting… and the typical applications                                                                                                                        |
+| 8   | **Compliance**           | CE, FCC, RoHS, WEEE, ISO 9001, Made in India… Ready-made marks, or reset to defaults                                                                                                 |
+| 9   | **Footer**               | Per-product overrides of the shared footer (✎)                                                                                                                                       |
+| 10  | **Page layout**          | Where each section sits on the page, and the text size                                                                                                                               |
 
 - Every table: switch rows on or off, add, delete and **reorder rows with ↑ ↓**.
 - Edits are **autosaved** as a draft every few seconds ("Draft saved" next to the title).
-- Tick *I have reviewed this page*, then click **Approve & build**. If there are unresolved source differences,
-  the app asks you to settle them first.
+- At the top of the preview: **editors** get a note box and **Send for approval**; **approvers and management** get
+  _I have reviewed this catalogue_ and **Approve & build**. Unresolved source differences must be settled first.
+- Under the product name: the last change and a **History** link to that product's audit log.
 
-### 3.4 New product wizard
+### 5.5 New product wizard
 
 ```mermaid
 flowchart LR
@@ -252,49 +609,50 @@ flowchart LR
     B --> IMG
     C --> IMG
     IMG --> D["Opens in the editor as a Draft"]
+    D --> AP["…then the approval workflow"]
 ```
 
-From scratch, the tiles, highlights, hardware table and compliance marks are filled in automatically from the specs
-you type, just as for website products. New products are stored as JSON in `backend/data/json/custom/`, in the
-same format as the website JSONs. They can be deleted; website products can't.
+New products are stored as JSON in `backend/data/json/custom/`, in the same format as the website JSONs. They can be
+deleted; website products can't.
 
-### 3.5 Master Catalogue page
+### 5.6 Master Catalogue page
 
-1. **Logos & output folder**: which logos and which output folder to use.
-2. **Cover**: eyebrow, title, year, tagline, company and contact details.
-3. **Index**: heading, category order, and for each product its display name and category.
-4. **Preview cover & index**: generates both pages as images, using the current settings.
-5. **Approve & build**: merges everything, showing progress, and then offers **Download PDF**. The
-   *Latest Master Catalogue* card always offers the most recent build.
+1. **Latest Master Catalogue**: download the most recent build.
+2. **Logos & output folder** (shows how many **approved** datasheets were found).
+3. **Cover**: eyebrow, title, year, tagline, company and contact details.
+4. **Index**: heading, category order, and each product's display name and category. Folders left out because they
+   aren't approved are listed.
+5. **Preview cover & index**, then **Build Master Catalogue** (background, with progress) and **Download PDF**.
 
-### 3.6 Settings page
+### 5.7 Settings page
 
 - **Sources & folders** in use.
 - **Completed products**: scan the output folder again, or mark products completed by hand.
-- **Batch rebuild** of completed products, for example after a template or footer change. It runs in the
-  background with progress.
-- **Shared footer**: company details and QR code on every page, plus *rebuild completed products now*.
+- **Batch rebuild** of completed products (for example after a template or footer change), from their approved
+  records. Approvals are kept.
+- **Shared footer**: company details and QR code on every page, plus _rebuild completed products now_.
 - **Logo library**: upload or delete logos for tiles, badges and compliance marks.
+- **Email** (management only): see [§4.4](#44-modes-and-settings).
 
-### 3.7 Downloads
+### 5.8 Downloads
 
-| What | Where in the app |
-|---|---|
-| A product's PDF / Word | Product page: **Download PDF**, **Download Word**. A reopened product also offers the delivered version |
-| The Master Catalogue | Master Catalogue page: **Download PDF** |
-| The audit log | Audit log page: **Export to Excel (CSV)** |
+| What                   | Where in the app                                                                                         |
+| ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| A product's PDF / Word | Product page, **only when approved**. Reopened / waiting products offer the **last approved version**    |
+| The Master Catalogue   | Master Catalogue page: **Download PDF**                                                                  |
+| The audit log          | Audit log page: **Export to Excel (CSV)**                                                                |
 
 Downloads are never cached by the browser, so you always get the latest build.
 
 ---
 
-## 4. Architecture
+## 6. Architecture
 
-### 4.1 On the server (production)
+### 6.1 On the server (production)
 
 ```mermaid
 flowchart LR
-    U["👤 Editor's browser"] -->|"HTTPS :8444"| N
+    U["👤 Browser"] -->|"HTTPS :8444"| N
     U -.->|"HTTP :8082 → redirect"| N
     U <-->|"sign-in"| MS["Microsoft Entra ID<br/>(login.microsoftonline.com)"]
 
@@ -305,43 +663,45 @@ flowchart LR
         BE --> CH["Chromium<br/>(PDF printing)"]
         BE --> FS[("Files<br/>work/ output/ data/<br/>config.yaml")]
         BE --> DB[("SQLite<br/>audit_log.db")]
+        BE --> MW["Email sender thread<br/>(outbox)"]
+        ET["/etc/catalogue-builder<br/>settings, editors,<br/>approvers, certificate"] --> BE
     end
+    MW -->|"HTTPS"| GR["Microsoft Graph<br/>graph.microsoft.com"]
 ```
 
-- Users reach only **Nginx**. The backend listens on `127.0.0.1:8010` and can't be reached from outside the
-  server.
-- The backend runs as a **systemd service**, so it starts at boot and restarts if it crashes.
-- It runs **one worker** on purpose: drafts, the completed register and background jobs live in files and in that
-  one process.
+- Users reach only **Nginx**. The backend listens on `127.0.0.1:8010` and can't be reached from outside.
+- The backend runs as a **systemd service** (starts at boot, restarts if it crashes) with **one worker** on
+  purpose: drafts, the registers, background jobs and the email sender live in that one process, so emails are
+  never sent twice.
+- The server can reach `graph.microsoft.com:443` and `login.microsoftonline.com:443` (checked).
 - The Employee Portal on the same server (ports 80, 443, 8081, 8443, 8000) is not affected.
 
-### 4.2 On your PC (development)
+### 6.2 On your PC (development)
 
 ```mermaid
 flowchart LR
     U["Browser<br/>http://localhost:5173"] --> V["Vite dev server<br/>(frontend, port 5173)"]
     V -->|"/api/* forwarded to BACKEND_URL"| B["uvicorn<br/>(backend, port 8000)"]
     B --> F[("backend/work, output, data")]
+    B --> M["work/mail/*.html<br/>(console emails)"]
 ```
 
-The frontend dev server forwards `/api` to the backend (`BACKEND_URL` in `frontend/.env`), so the browser only
-ever talks to one address, just as on the server.
-
-### 4.3 What happens when you click *Approve & build*
+### 6.3 What happens when an approver clicks _Approve & build_
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor E as Editor
+    actor A as Approver
     participant UI as Frontend (React)
     participant API as Backend (FastAPI)
     participant R as render.py
     participant C as Chromium (subprocess)
     participant FS as Files
+    participant MQ as Email outbox
 
-    E->>UI: Approve & build
+    A->>UI: Approve & build
     UI->>API: POST /api/products/{id}/approve (record)
-    API->>API: check: signed in, editor, no open source differences, not locked
+    API->>API: signed in? may approve this product? no open differences? not locked?
     par download copy
         API->>R: build_pdf (no page number)
         R->>C: print HTML → A4 PDF
@@ -351,83 +711,97 @@ sequenceDiagram
         R->>C: print HTML → A4 PDF
     end
     API->>FS: write PDF, HTML, Word into output/NAME/
-    API->>FS: save approved record, mark completed (locked)
+    API->>FS: save approved record, mark completed (locked) + approval (who, when, requested by)
+    API->>FS: clear the approval request (work/reviews.json)
+    API->>MQ: queue "Approved" email (if someone sent it for approval)
     API->>FS: audit log: "Approved & built"
-    API-->>UI: done + next product to do
-    UI-->>E: delivered PDF, download buttons, "Next to do"
+    API-->>UI: done
+    UI-->>A: back to Awaiting approval (or the delivered page)
 ```
 
-### 4.4 Technology
+### 6.4 Technology
 
-| Layer | Technology | Used for |
-|---|---|---|
-| Frontend | React 18, TypeScript, Vite | The web UI |
-| Sign-in (browser) | MSAL.js (single-page app, redirect) | Microsoft sign-in, no client secret |
-| Backend | Python 3.10+, FastAPI, uvicorn | The API |
-| Page rendering | Jinja2 HTML template | The datasheet layout (preview and PDF) |
-| PDF printing | Playwright + headless Chromium | Pixel-exact A4 PDFs |
-| Word | python-docx | Editable `.docx` |
-| PDF reading / merging | PyMuPDF | Parsing the Master PDF, page images, merging the Master Catalogue |
-| Cover / index pages | ReportLab | Drawing the Master Catalogue cover and index |
-| Audit log | SQLite | Who did what, when |
-| Server | Ubuntu 24.04, systemd, Nginx | Running it permanently over HTTPS |
+| Layer                 | Technology                          | Used for                                                          |
+| --------------------- | ----------------------------------- | ----------------------------------------------------------------- |
+| Frontend              | React 18, TypeScript, Vite          | The web UI                                                        |
+| Sign-in (browser)     | MSAL.js (single-page app, redirect) | Microsoft sign-in, no client secret                               |
+| Backend               | Python 3.10+, FastAPI, uvicorn      | The API                                                           |
+| Page rendering        | Jinja2 HTML template                | The datasheet layout (preview, review and PDF)                    |
+| PDF printing          | Playwright + headless Chromium      | Pixel-exact A4 PDFs                                               |
+| Word                  | python-docx                         | Editable `.docx`                                                  |
+| PDF reading / merging | PyMuPDF                             | Parsing the Master PDF, page images, merging the Master Catalogue |
+| Cover / index pages   | ReportLab                           | Drawing the Master Catalogue cover and index                      |
+| Email                 | MSAL for Python + Microsoft Graph   | Sending from a shared mailbox with a certificate                  |
+| Audit log             | SQLite                              | Who did what, when                                                |
+| Server                | Ubuntu 24.04, systemd, Nginx        | Running it permanently over HTTPS                                 |
 
 ---
 
-## 5. Project structure
+## 7. Project structure
 
 ```
 Invendis-CatalogueBuilder/
 ├─ backend/                      Python · FastAPI — the API and the catalogue engine
 │  ├─ api/                       HTTP layer
-│  │  ├─ main.py                 app setup, routers, CORS, health check
-│  │  ├─ auth.py                 Microsoft sign-in, editor allow-list, session cookie
+│  │  ├─ main.py                 app setup, routers, CORS, health check, starts the email sender
+│  │  ├─ auth.py                 Microsoft sign-in, allow-list, session cookie, roles on every request, Act as
+│  │  ├─ roles.py                editor / approver (per category) / management, from approvers.txt
 │  │  ├─ audit.py                audit log (SQLite)
+│  │  ├─ mailer.py               email outbox, background sender, console / graph / off, test redirect
+│  │  ├─ notify.py               which email goes to whom, and the email templates
 │  │  ├─ jobs.py                 background jobs (batch rebuild, Master build) with progress
 │  │  ├─ state.py                shared state: products, records, statuses, locking
 │  │  └─ routers/
-│  │     ├─ products.py          list, editor record, autosave, approve, reopen, images, downloads, new products
+│  │     ├─ products.py          editor record, autosave, submit / withdraw / request changes / approve,
+│  │     │                       reopen, images, downloads, new products
+│  │     ├─ approvals.py         the Awaiting approval tab
+│  │     ├─ mail.py              Settings → Email (status, test email)
 │  │     ├─ records.py           live preview HTML, source-difference choices
 │  │     ├─ library.py           icons, logos, compliance presets, categories, Master PDF page images
-│  │     ├─ master.py            Master Catalogue settings, preview, build, download
-│  │     ├─ admin.py             completed register, batch rebuild, shared footer, jobs
+│  │     ├─ master.py            Master Catalogue settings, preview, build (approved only), download
+│  │     ├─ admin.py             completed register, batch rebuild, shared footer, jobs, images
 │  │     └─ audit_log.py         read and export the audit log
 │  ├─ core/                      the catalogue engine (no web code)
 │  │  ├─ sources.py              config, product JSONs, images, drafts/approved store, statuses
+│  │  ├─ reviews.py              approval requests (work/reviews.json)
+│  │  ├─ completed.py            completed register (locked products, approvals, approved folders)
+│  │  ├─ timeutil.py             timestamps with their time zone
 │  │  ├─ merge.py                website JSON + Master PDF → one record, finds differences
 │  │  ├─ master_pdf.py           indexes and parses the Master Catalogue PDF
 │  │  ├─ render.py               record → HTML → PDF, auto-fit to one page
 │  │  ├─ pdf_worker.py           Chromium printing in a subprocess
 │  │  ├─ docx_export.py          the Word version
 │  │  ├─ assemble.py             Master Catalogue: cover, index, merge
-│  │  ├─ completed.py            completed register (locked products)
 │  │  ├─ custom_products.py      products created in the app
-│  │  ├─ compliance.py, icons.py, footer.py, mc_state.py
+│  │  └─ compliance.py, icons.py, footer.py, mc_state.py
+│  ├─ scripts/make_graph_cert.py makes the email certificate (.pem stays, .cer goes to IT)
 │  ├─ templates/catalogue.html.j2   the datasheet page design
-│  ├─ assets/                    fonts, logos (assets/logos = logo library)
+│  ├─ assets/                    fonts, logos (assets/logos = logo library), email/invendis-logo.png
 │  ├─ config.yaml                folders, company, brand colours, categories, defaults
 │  ├─ data/                      SOURCES: json/ (website + custom/), images/, Master Catalogue.pdf
-│  ├─ work/                      STATE: drafts/, approved/, completed.json, mc_settings.json, audit_log.db …
+│  ├─ work/                      STATE: drafts/, approved/, completed.json, reviews.json, audit_log.db …
 │  ├─ output/                    RESULTS: one folder per product
-│  ├─ .env                       settings: Microsoft IDs etc. (copy of .env.example, not in git)
+│  ├─ .env                       settings (copy of .env.example, not in git)
 │  ├─ allowed_users.txt          the editors on your PC (not in git)
+│  ├─ approvers.txt              approvers + management on your PC (not in git; see approvers.example.txt)
 │  └─ requirements.txt
 ├─ frontend/                     React · TypeScript · Vite — the web UI
 │  ├─ src/
-│  │  ├─ App.tsx                 shell: top bar, sidebar, routing
-│  │  ├─ ProductPage.tsx         product editor / delivered view
+│  │  ├─ App.tsx                 shell: top bar, tabs, role badge, Act as, sidebar, routing
+│  │  ├─ ProductPage.tsx         editor, waiting-for-approval view, changes requested box, delivered view
+│  │  ├─ ApprovalsPage.tsx       Awaiting approval tab and the review screen
 │  │  ├─ editor/sections.tsx     the ten editor steps
 │  │  ├─ NewProductWizard.tsx    new product wizard
 │  │  ├─ MasterPage.tsx          Master Catalogue
-│  │  ├─ SettingsPage.tsx        Settings
+│  │  ├─ SettingsPage.tsx        Settings (incl. the Email card)
 │  │  ├─ AuditPage.tsx           Audit log
-│  │  ├─ auth.tsx, api.ts        sign-in and API calls
+│  │  ├─ auth.tsx, api.ts        sign-in (keeps the #/… address through sign-in), API calls, IST times
 │  │  └─ components/             preview, table editor, icon picker, logo library
 │  ├─ public/                    logo, favicons
 │  └─ .env                       BACKEND_URL (copy of .env.example)
 ├─ deploy/                       server deployment
 │  ├─ deploy.cmd                 ← double-click on your PC to install / update the server
-│  ├─ deploy-to-server.ps1       what deploy.cmd runs
+│  ├─ deploy-to-server.ps1       what deploy.cmd runs (refuses to run from a branch other than main)
 │  ├─ install.sh                 the installer (runs on the server)
 │  ├─ catalogue-deploy.sh        becomes the server command "catalogue-deploy"
 │  ├─ backup.sh                  becomes "catalogue-backup" (nightly backups)
@@ -441,12 +815,12 @@ Invendis-CatalogueBuilder/
 
 ---
 
-## 6. Data: what is stored where
+## 8. Data: what is stored where
 
 ```mermaid
 flowchart TB
     subgraph code["📦 Code: replaced on every deploy"]
-        C1["backend/api, core, templates"]
+        C1["backend/api, core, templates, scripts"]
         C2["frontend (rebuilt)"]
     end
     subgraph src["📥 Sources: updated from git when changed"]
@@ -455,42 +829,44 @@ flowchart TB
         S3["config.yaml (merged)"]
     end
     subgraph state["💾 State: never overwritten by a deploy"]
-        W1["work/ drafts, approved records,<br/>completed register, Master settings,<br/>audit log"]
+        W1["work/ drafts, approved records,<br/>completed register, approval requests,<br/>email outbox, Master settings, audit log"]
         W2["output/ built catalogues"]
         W3["master_catalogue.pdf"]
     end
+    subgraph secret["🔐 Settings & secrets: never in git"]
+        X1["/etc/catalogue-builder/<br/>catalogue.conf, allowed_users.txt,<br/>approvers.txt, graph-mail.pem"]
+    end
 ```
 
-| Folder / file | Holds | Changed by |
-|---|---|---|
-| `data/json/` | Website product JSONs, plus `custom/` for products created in the app | git, and *New product* |
-| `data/images/` | Product images | git, and uploads in the editor |
-| `data/Master Catalogue.pdf` | The existing Master Catalogue, used as a source | git |
-| `work/drafts/`, `work/approved/` | Each product's draft and approved record (JSON) | the editor |
-| `work/completed.json` | Which products are completed, and whether they're locked | approve / reopen / Settings |
-| `work/page_mappings.json` | Which Master PDF pages belong to which product | Sources step |
-| `work/mc_settings.json`, `work/mc_last_build.json` | Master Catalogue settings, and the last build | Master Catalogue page |
-| `work/use_case_library.json` | Reusable use-case texts | the editor |
-| `work/audit_log.db` | The audit log | every action |
-| `output/<NAME>/` | Built PDFs, Word and HTML files | Approve & build |
-| `assets/logos/` | Logo library | git, and Settings |
-| `config.yaml` | Folders, company, footer/QR, brand, categories, defaults | git, and *Shared footer* in Settings |
+| Folder / file                                      | Holds                                                                 | Changed by                           |
+| -------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------ |
+| `data/json/`                                       | Website product JSONs, plus `custom/` for products created in the app | git, and _New product_               |
+| `data/images/`                                     | Product images                                                        | git, and uploads in the editor       |
+| `data/Master Catalogue.pdf`                        | The existing Master Catalogue, used as a source                       | git                                  |
+| `work/drafts/`, `work/approved/`                   | Each product's draft and approved record (JSON)                       | the editor, Approve & build          |
+| `work/completed.json`                              | Completed products, locked or not, and **who approved, when, sent by** | approve / reopen / Settings          |
+| `work/reviews.json`                                | Products **awaiting approval** or **changes requested** (with comments) | send / withdraw / request changes / approve |
+| `work/mail_outbox.json`, `work/mail/`              | Emails waiting / sent / failed; console-mode copies                   | the email sender                     |
+| `work/page_mappings.json`                          | Which Master PDF pages belong to which product                        | Sources step                         |
+| `work/mc_settings.json`, `work/mc_last_build.json` | Master Catalogue settings, and the last build                         | Master Catalogue page                |
+| `work/use_case_library.json`                       | Reusable use-case texts                                               | the editor                           |
+| `work/audit_log.db`                                | The audit log                                                         | every action                         |
+| `output/<NAME>/`                                   | Built PDFs, Word and HTML files (approved versions)                   | Approve & build                      |
+| `assets/logos/`                                    | Logo library                                                          | git, and Settings                    |
+| `config.yaml`                                      | Folders, company, footer/QR, brand, categories, defaults              | git, and _Shared footer_ in Settings |
 
 > **The live server holds the real data** (since 2026-12-18). The copies of `work/`, `output/` and `data/` in this
 > repository are for development only. Deploying never overwrites the server's `work/` or `output/`. Changes to
 > `data/` and `assets/logos/` that are **made in git** are copied in, and `config.yaml` is merged. See
 > [docs/DEPLOY_LINUX.md §5](docs/DEPLOY_LINUX.md#5-data-what-an-update-changes-and-what-it-keeps).
-
-Initially, `data/`, `work/` and `output/` were a copy of CatalogueGenerator's (the earlier Streamlit app), taken on
-2026-12-17. The two apps don't share files. To use other folders, set `paths` in `backend/config.yaml`; absolute
-paths are fine.
+> Approval requests, the email outbox and console emails are not in git (`.gitignore`).
 
 ---
 
-## 7. Sign-in and access control
+## 9. Sign-in and access control
 
-Only people with a Microsoft work account **on the editors list** can use the app. Everyone else sees *Access
-denied*. No client secret is involved.
+Only people with a Microsoft work account who are **on the editors list or the approvers file** can use the app.
+Everyone else sees _Access denied_. No client secret is involved in sign-in.
 
 ```mermaid
 sequenceDiagram
@@ -500,81 +876,119 @@ sequenceDiagram
     participant MS as Microsoft Entra ID
     participant API as Backend
 
-    U->>B: open the app
+    U->>B: open the app (or an email link like #/review/rvxx)
+    B->>B: remember the #/… address
     B->>API: GET /api/auth/config
     API-->>B: tenant ID, client ID
     B->>MS: sign in (MSAL redirect to the Microsoft page)
     MS-->>B: ID token
     B->>API: POST /api/auth/login (ID token)
     API->>API: verify signature, tenant, client ID, expiry
-    API->>API: is the email in allowed_users.txt?
-    alt on the list
-        API-->>B: session cookie cs_session (HttpOnly, 12 h)
-        B-->>U: the app
-    else not on the list
+    API->>API: in allowed_users.txt or approvers.txt?
+    alt allowed
+        API-->>B: session cookie cs_session (HttpOnly, 12 h) + role
+        B->>B: go back to the remembered #/… address
+        B-->>U: the app, on the right page
+    else not allowed
         API-->>B: 403
         B-->>U: "Access denied"
     end
-    Note over API: Every /api request checks the cookie<br/>and the list again, so removing someone<br/>locks them out at their next click
+    Note over API: Every /api request checks the cookie, the lists<br/>and the role again: list changes apply at the next click
 ```
 
-### 7.1 The Azure app registration (done once)
+### 9.1 The Azure app registration (done once)
 
-| Setting | Value |
-|---|---|
-| Name | `Invendis Catalogue Builder` |
-| Supported account types | Accounts in this organizational directory only (single tenant) |
-| Platform | **Single-page application (SPA)** |
-| Redirect URIs | `http://localhost:5173/` (dev), `http://localhost:4173/` (preview), `https://172.16.1.159:8444/` (server) |
-| Permissions | the default *User.Read* is enough |
+| Setting                 | Value                                                                                                     |
+| ----------------------- | --------------------------------------------------------------------------------------------------------- |
+| Name                    | `Invendis Catalogue Builder`                                                                              |
+| Supported account types | Accounts in this organizational directory only (single tenant)                                            |
+| Platform                | **Single-page application (SPA)**                                                                         |
+| Redirect URIs           | `http://localhost:5173/` (dev), `http://localhost:4173/` (preview), `https://172.16.1.159:8444/` (server) |
+| Permissions             | _User.Read_ for sign-in; **Mail.Send (application)** for emails (see §4.5)                                |
+| Certificates            | `graph-mail.cer` for sending email (see §4.5)                                                             |
 
-The **Directory (tenant) ID** and **Application (client) ID** from the registration's Overview page go into
-`backend/.env` (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`). If the app is ever opened at a new address (for example a
-DNS name), add that address as a redirect URI too, ending in `/`. Apart from localhost, it must be https.
+The **Directory (tenant) ID** and **Application (client) ID** go into `backend/.env` (`AZURE_TENANT_ID`,
+`AZURE_CLIENT_ID`). They are deliberately kept out of this public repository. If the app is ever opened at a new
+address (for example a DNS name), add that address as a redirect URI too, ending in `/`.
 
-### 7.2 The editors list
+### 9.2 The lists
 
-| Where | File | Change it with |
-|---|---|---|
-| Your PC | `backend/allowed_users.txt` | any text editor |
-| Server | `/etc/catalogue-builder/allowed_users.txt` | `ssh portal-server`, then `sudo nano /etc/catalogue-builder/allowed_users.txt` |
+| List                       | Your PC                     | Server                                       | Format                           |
+| -------------------------- | --------------------------- | -------------------------------------------- | -------------------------------- |
+| Editors                    | `backend/allowed_users.txt` | `/etc/catalogue-builder/allowed_users.txt`   | one work email per line          |
+| Approvers + management     | `backend/approvers.txt`     | `/etc/catalogue-builder/approvers.txt`       | `Category: email, email` ([§3.3](#33-the-approvers-file)) |
 
-One work email per line. Changes apply immediately, with no restart.
+Changes apply immediately, with no restart. On the server: `ssh portal-server`, then
+`sudo nano /etc/catalogue-builder/allowed_users.txt` (or `approvers.txt`).
 
 Notes:
+
 - On your PC, open the UI as **`http://localhost:5173`**, not `127.0.0.1`. The address must match a redirect URI
   exactly.
 - A sign-in lasts 12 hours (`SESSION_HOURS`). **Sign out** is in the top-right corner.
-- `AUTH_DISABLED=1` in `backend/.env` turns sign-in off for local work without Azure. **Never on a server.**
-- Without a tenant/client ID (and without `AUTH_DISABLED`), the backend refuses every request and the UI says so.
+- `AUTH_DISABLED=1` in `backend/.env` turns sign-in off for local work without Azure (you act as management).
+  **Never on a server.**
 
 ---
 
-## 8. Audit log
+## 10. Audit log
 
-Every signed-in editor can open **Audit log** in the top bar to see who did what, and when.
+Every signed-in user can open **Audit log** in the top bar to see who did what, and when.
 
-| Recorded | Examples |
-|---|---|
-| Sign-in | sign-ins, refused sign-ins (people not on the list), sign-outs |
-| Products | created, edited (which sections), approved & built, reopened, kept delivered version, edits discarded, re-imported, images uploaded, deleted, downloaded |
-| Workspace | batch rebuilds, shared footer changes (old → new values), logos added/deleted, catalogues marked completed, failed background jobs |
-| Master Catalogue | settings saved, builds, downloads |
+```
+┌───────┬─────────────────────────┬──────────────┬─────────────────────┬──────────┬──────────────────────────────┐
+│ SL.NO │ WHEN                    │ WHO          │ ACTION              │ PRODUCT  │ DETAILS                      │
+├───────┼─────────────────────────┼──────────────┼─────────────────────┼──────────┼──────────────────────────────┤
+│     1 │ 24-12-2026 19:25:03 IST │ Rahul Menon  │ [Approved & built]  │ RVXX     │ Built RVXX_Catalogue.pdf …   │
+│     2 │ 24-12-2026 19:25:04 IST │ (email)      │ [Email sent]        │ RVXX     │ Approved: RVXX → priya@…     │
+│     3 │ 24-12-2026 15:42:10 IST │ Priya Nair   │ [Sent for approval] │ RVXX     │ To rahul@…                   │
+└───────┴─────────────────────────┴──────────────┴─────────────────────┴──────────┴──────────────────────────────┘
+ Showing 1–25 of 412 · newest first · times in IST   Rows per page [25 ▾]   « ‹ 1 2 [3] 4 5 … 17 › »   Go to [  ]
+```
 
-- Filter by person, action, product and dates. Search. Click a row for full details, or **Export to Excel (CSV)**.
-- Each product page shows its last change ("Approved & built by … · date") with a **History** link.
+| Recorded         | Examples                                                                                                                                                 |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-in          | sign-ins, refused sign-ins, sign-outs                                                                                                                    |
+| Products         | created, edited (which sections), **sent for approval**, **withdrawn**, **changes requested** (with the comments), **approved & built** (and who requested it), reopened, kept delivered version, edits discarded, re-imported, images uploaded, deleted, downloaded |
+| Email            | **email sent**, **email failed** (with the reason), test email                                                                                           |
+| Workspace        | batch rebuilds, shared footer changes (old → new values), logos added/deleted, catalogues marked completed, failed background jobs                       |
+| Master Catalogue | settings saved, builds, downloads                                                                                                                        |
+
+- **Columns:** Sl.No (1 = newest, continuing across pages), When (IST), Who, Action, Product (link, plus _only this
+  product_ to filter), Details. Click a row for everything else (first/last time, item id, IP address, full detail).
+- **Pagination:** first / previous / numbered pages / next / last, **rows per page** 25, 50 or 100 (remembered),
+  and **Go to page**.
+- **Filters:** search, person, action (single or group), product and dates. **Export to Excel (CSV)**.
 - Autosave runs every few seconds, so one person's edits to one product within 30 minutes are merged into one
-  "Edited" row: number of saves, first and last time, and sections changed.
-- Stored in `backend/work/audit_log.db` (SQLite, path set by `AUDIT_DB`). Entries can't be edited or deleted from
-  the app. Times are stored in UTC and shown in each viewer's local time.
+  "Edited" row (number of saves, first and last time, sections changed).
+- Stored in `backend/work/audit_log.db` (SQLite, path set by `AUDIT_DB`), times in UTC. Entries can't be edited or
+  deleted from the app.
 
 ---
 
-## 9. Running it on your PC
+## 11. Testing other people's roles on your PC (Act as)
+
+Testing the workflow needs several people: an editor sends, an approver approves, the editor sees the result. On
+your PC, an **Act as** drop-down in the top bar lets one person do all of it:
+
+1. Add `DEV_ACT_AS=1` to `backend/.env` and restart the backend.
+2. A dashed **Act as: myself** box appears left of your name, listing everyone in `allowed_users.txt` and
+   `approvers.txt`.
+3. Pick someone: the page reloads and the app treats you as them (name, role, categories). The box turns amber.
+   Actions are recorded in your **local** audit log under that person.
+4. Pick **Act as: myself** (or sign out) to go back.
+
+**It can never appear on the live server**, for three independent reasons: it needs `DEV_ACT_AS=1`; it is ignored
+whenever `COOKIE_SECURE=1` (always set on the server); and the installer deletes any `DEV_ACT_AS` line from the
+server's settings.
+
+---
+
+## 12. Running it on your PC
 
 Needs **Python 3.10+**, **Node.js 18+** and Git, on Windows (PowerShell).
 
-### 9.1 Setup (once)
+### 12.1 Setup (once)
 
 ```powershell
 # backend
@@ -582,19 +996,22 @@ cd backend
 py -3.10 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-playwright install chromium                     # headless browser used to print the PDFs
-copy .env.example .env                          # then fill in AZURE_TENANT_ID and AZURE_CLIENT_ID
-copy allowed_users.example.txt allowed_users.txt   # then add your work email
+playwright install chromium                       # headless browser used to print the PDFs
+copy .env.example .env                            # then fill in AZURE_TENANT_ID and AZURE_CLIENT_ID
+copy allowed_users.example.txt allowed_users.txt  # then add your work email
+copy approvers.example.txt approvers.txt          # then put in the real approvers and management
 cd ..
 
 # frontend
 cd frontend
 npm install
-copy .env.example .env                          # BACKEND_URL=http://127.0.0.1:8000
+copy .env.example .env                            # BACKEND_URL=http://127.0.0.1:8000
 cd ..
 ```
 
-### 9.2 Run (two terminals)
+Optional in `backend/.env` for testing: `DEV_ACT_AS=1` (§11). Emails default to `MAIL_MODE=console`.
+
+### 12.2 Run (two terminals)
 
 ```mermaid
 flowchart LR
@@ -602,54 +1019,56 @@ flowchart LR
     T2["Terminal 2<br/>cd frontend<br/>npm run dev"] --> OK2["open http://localhost:5173"]
 ```
 
-**Terminal 1, backend (start it first):**
-
 ```powershell
+# Terminal 1 (start it first)
 cd backend
 .venv\Scripts\activate
 uvicorn api.main:app --port 8000
 ```
 
-Check http://localhost:8000/api/health → `{"ok": true}`. Interactive API documentation is at
-http://localhost:8000/docs.
-
-**Terminal 2, frontend:**
-
 ```powershell
+# Terminal 2
 cd frontend
 npm run dev
 ```
 
-Open **http://localhost:5173**. Stop either one with **Ctrl+C**.
+Open **http://localhost:5173**. API documentation: http://localhost:8000/docs. Stop either one with **Ctrl+C**.
+The backend prints `Email: MAIL_MODE=console` at start.
 
-| You changed… | To see it |
-|---|---|
-| Frontend code (`frontend/src`) | Nothing: the page reloads by itself |
-| Backend code (`backend/api`, `core`) | Restart the backend (Ctrl+C, then run uvicorn again), or start it with `--reload` |
-| The page template (`templates/`) | Restart the backend, then rebuild the product |
-| `config.yaml` | Restart the backend |
+| You changed…                                   | To see it                                                                         |
+| ---------------------------------------------- | --------------------------------------------------------------------------------- |
+| Frontend code (`frontend/src`)                 | Nothing: the page reloads by itself                                               |
+| Backend code (`backend/api`, `core`)           | Restart the backend (Ctrl+C, then run uvicorn again), or start it with `--reload` |
+| The page template (`templates/`)               | Restart the backend, then rebuild the product                                     |
+| `config.yaml` or `backend/.env`                | Restart the backend                                                               |
+| `allowed_users.txt` or `approvers.txt`         | Nothing: refresh the page                                                         |
 
-To try the production build of the UI: `npm run build`, then `npm run preview` (http://localhost:4173, forwarding
-`/api` to the backend).
+### 12.3 Trying the workflow locally
 
-> On Windows, a PDF that's open in a viewer can't be replaced. If a build fails with *Permission denied*, close the
+1. Put a colleague in `allowed_users.txt` (editor), someone under `Router:` and yourself under `Management:` in
+   `approvers.txt`; set `DEV_ACT_AS=1`.
+2. **Act as** the editor → open a Router product → **Send for approval** with a note.
+3. **Act as** the Router approver → **Awaiting approval (1)** → **Review** → request changes or approve.
+4. Open the emails in `backend/work/mail/` in your browser to see what each person would receive.
+
+> On Windows, a PDF that's open in a viewer can't be replaced. If a build fails with _Permission denied_, close the
 > PDF and build again.
 
 ---
 
-## 10. The live server
+## 13. The live server
 
-| | |
-|---|---|
-| **Website** | **https://172.16.1.159:8444/** · `http://172.16.1.159:8082/` only redirects there |
-| Server | Ubuntu 24.04, SSH alias `portal-server` (shared with the Employee Portal) |
-| Backend | systemd service `catalogue-builder`, FastAPI on `127.0.0.1:8010` |
-| Web server | Nginx: HTTPS with a self-signed certificate (each browser warns once: **Advanced → Continue**) |
-| Program and data | `/opt/catalogue-builder/app/backend` |
-| Settings | `/etc/catalogue-builder/catalogue.conf`, `/etc/catalogue-builder/allowed_users.txt` |
-| Backups | `/var/backups/catalogue-builder`: nightly at 02:15 (14 kept), and before every update (5 kept) |
+|                  |                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------- |
+| **Website**      | **https://172.16.1.159:8444/** · `http://172.16.1.159:8082/` only redirects there                     |
+| Server           | Ubuntu 24.04, SSH alias `portal-server` (shared with the Employee Portal)                             |
+| Backend          | systemd service `catalogue-builder`, FastAPI on `127.0.0.1:8010`                                      |
+| Web server       | Nginx: HTTPS with a self-signed certificate (each browser warns once: **Advanced → Continue**)        |
+| Program and data | `/opt/catalogue-builder/app/backend`                                                                  |
+| Settings         | `/etc/catalogue-builder/`: `catalogue.conf`, `allowed_users.txt`, `approvers.txt`, `graph-mail.pem`   |
+| Backups          | `/var/backups/catalogue-builder`: nightly at 02:15 (14 kept), and before every update (5 kept)        |
 
-### 10.1 Layout on the server
+### 13.1 Layout on the server
 
 ```
 /opt/catalogue-builder/
@@ -665,64 +1084,86 @@ To try the production build of the UI: `npm run build`, then `npm run preview` (
 /etc/catalogue-builder/
 ├─ catalogue.conf          address, ports, branch, Microsoft IDs, session hours
 ├─ allowed_users.txt       the editors
+├─ approvers.txt           approvers per category + management   (at release)
+├─ graph-mail.pem          email certificate, private              (after IT setup)
 └─ tls/                    put a real certificate here (fullchain.pem, privkey.pem)
 
 /etc/ssl/catalogue-builder/        the certificate Nginx uses (self-signed until one is put in tls/)
-
 /usr/local/sbin/catalogue-deploy   install the latest (or a given) commit
 /usr/local/sbin/catalogue-backup   back up now
 /etc/cron.d/catalogue-builder      nightly backup at 02:15
 ```
 
-### 10.2 Day-to-day tasks on the server
+### 13.2 Day-to-day tasks on the server
 
 Connect with `ssh portal-server`, then:
 
-| Task | Command |
-|---|---|
-| Add or remove an editor | `sudo nano /etc/catalogue-builder/allowed_users.txt`. Applies at once |
-| Is it running? | `systemctl status catalogue-builder` |
-| Backend log | `sudo journalctl -u catalogue-builder -n 100` (add `-f` to follow) |
-| Restart the backend | `sudo systemctl restart catalogue-builder` |
-| Installed version | `sudo catalogue-deploy --status` |
-| Deployment history | `sudo catalogue-deploy --history` |
-| Install log | `sudo tail -n 100 /var/log/catalogue-builder-install.log` |
-| Back up now | `sudo catalogue-backup` |
-| Restore a backup | `sudo systemctl stop catalogue-builder`, then `sudo tar -xzf /var/backups/catalogue-builder/<file>.tar.gz -C /opt/catalogue-builder/app/backend`, then `sudo systemctl start catalogue-builder` |
+| Task                          | Command                                                                                                                                                                                         |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add or remove an editor       | `sudo nano /etc/catalogue-builder/allowed_users.txt`. Applies at once                                                                                                                           |
+| Change approvers / management | `sudo nano /etc/catalogue-builder/approvers.txt`. Applies at once                                                                                                                               |
+| Is it running?                | `systemctl status catalogue-builder`                                                                                                                                                            |
+| Backend log (incl. emails)    | `sudo journalctl -u catalogue-builder -n 100` (add `-f` to follow)                                                                                                                              |
+| Restart the backend           | `sudo systemctl restart catalogue-builder`                                                                                                                                                      |
+| Installed version             | `sudo catalogue-deploy --status`                                                                                                                                                                |
+| Deployment history            | `sudo catalogue-deploy --history`                                                                                                                                                               |
+| Install log                   | `sudo tail -n 100 /var/log/catalogue-builder-install.log`                                                                                                                                       |
+| Back up now                   | `sudo catalogue-backup`                                                                                                                                                                         |
+| Restore a backup              | `sudo systemctl stop catalogue-builder`, then `sudo tar -xzf /var/backups/catalogue-builder/<file>.tar.gz -C /opt/catalogue-builder/app/backend`, then `sudo systemctl start catalogue-builder` |
 
 The full server guide is [docs/DEPLOY_LINUX.md](docs/DEPLOY_LINUX.md).
 
 ---
 
-## 11. Deploying a new version
+## 14. Git branches and deploying
+
+### 14.1 Branches
+
+```mermaid
+gitGraph
+    commit id: "live app"
+    branch feature/approval-workflow
+    checkout feature/approval-workflow
+    commit id: "step 1 roles"
+    commit id: "steps 2-3 review"
+    checkout main
+    commit id: "fix (deployed)"
+    checkout feature/approval-workflow
+    merge main id: "bring fixes in"
+    commit id: "steps 4-6 emails"
+    checkout main
+    merge feature/approval-workflow id: "release"
+```
+
+| Branch                          | Purpose                                                                                      |
+| ------------------------------- | -------------------------------------------------------------------------------------------- |
+| `main`                          | **What the server runs.** Fixes to the live app go here and are deployed with `deploy.cmd`   |
+| `feature/approval-workflow`     | The approval workflow. `main` is merged into it now and then; it is merged into `main` at release |
+
+`deploy.cmd` refuses to run from any branch other than `main` (it says so and explains how to switch), so feature
+work is never deployed by accident.
+
+### 14.2 Deploying
 
 The server installs what is on **GitHub** (branch `main`), not what is on your PC.
 
 ```mermaid
 flowchart LR
     A["✏️ Change code<br/>on your PC"] --> B["▶️ Test locally<br/>localhost:5173"]
-    B --> C["💾 git commit<br/>+ git push"]
+    B --> C["💾 git commit<br/>+ git push (main)"]
     C --> D["🖱️ Double-click<br/>deploy\deploy.cmd"]
     D --> E["🔑 Type your sudo<br/>password"]
     E --> F["✅ Live on<br/>172.16.1.159:8444"]
 ```
 
-### 11.1 Step by step
-
-1. Commit and push:
-   ```powershell
-   git add -A
-   git commit -m "what changed"
-   git push
-   ```
-2. Double-click **`deploy\deploy.cmd`**, or run `powershell -ExecutionPolicy Bypass -File deploy\deploy-to-server.ps1`
-   from the repository folder.
-3. When `[sudo] password for …` appears, type your server password. Nothing is shown while you type.
+1. Commit and push `main`: `git add -A`, `git commit -m "what changed"`, `git push`.
+2. Double-click **`deploy\deploy.cmd`** (or `powershell -ExecutionPolicy Bypass -File deploy\deploy-to-server.ps1`).
+3. When `[sudo] password for …` appears, type your server password (nothing is shown while you type).
 4. An update takes a minute or two and ends with a **Summary**.
 
 Documentation-only changes, like this README, don't need a deploy.
 
-### 11.2 What happens
+### 14.3 What happens
 
 ```mermaid
 sequenceDiagram
@@ -733,7 +1174,7 @@ sequenceDiagram
     participant S as Server (catalogue-deploy)
 
     Y->>PS: double-click deploy.cmd
-    PS->>PS: everything committed and pushed? (else stop)
+    PS->>PS: on main? everything committed and pushed? (else stop)
     PS->>S: ssh portal-server: is it installed?
     alt installed
         PS->>S: sudo catalogue-deploy
@@ -744,76 +1185,83 @@ sequenceDiagram
     S->>S: 1. back up the data
     S->>S: 2. replace the code (pip only if requirements changed)
     S->>S: 3. apply git changes to data/ and logos, merge config.yaml
-    S->>S: 4. build the website (npm ci only if the lock file changed)
-    S->>S: 5. restart the backend, check /api/health, reload Nginx
+    S->>S: 4. settings: COOKIE_SECURE=1, PUBLIC_URL, remove AUTH_DISABLED / DEV_ACT_AS
+    S->>S: 5. build the website (npm ci only if the lock file changed)
+    S->>S: 6. restart the backend, check /api/health, reload Nginx
     S-->>Y: Summary: website address + anything to fix
 ```
 
-### 11.3 Options
+### 14.4 Options
 
-Run as `deploy\deploy.cmd -Status`, and so on:
-
-| Option | What it does |
-|---|---|
-| *(none)* | Install the latest commit on GitHub (or the first installation) |
-| `-Status` | Show the installed version and the latest commit on GitHub |
-| `-History` | List past deployments |
+| Option              | What it does                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------ |
+| _(none)_            | Install the latest commit on GitHub (or the first installation)                                  |
+| `-Status`           | Show the installed version and the latest commit on GitHub                                       |
+| `-History`          | List past deployments                                                                            |
 | `-Version <commit>` | Install a specific commit, for example to go back to an earlier version. The data stays as it is |
-| `-DryRun` | Show what would run on the server, without running it |
-| `-Force` | Deploy GitHub's version even though this PC has changes that aren't pushed |
+| `-DryRun`           | Show what would run on the server, without running it                                            |
+| `-Force`            | Deploy GitHub's version even though this PC has changes that aren't pushed                       |
 
-### 11.4 After deploying a change to the cover, template or footer
+### 14.5 After deploying a change to the cover, template or footer
 
 Built files don't change by themselves:
-- **Master Catalogue** (cover / index changes): open the Master Catalogue page and **Approve & build** again.
-- **Product pages** (template / footer changes): Settings → **Batch rebuild**, or *rebuild completed products now*
-  under the shared footer.
 
-### 11.5 Installing on another server
+- **Master Catalogue** (cover / index changes): open the Master Catalogue page and build again.
+- **Product pages** (template / footer changes): Settings → **Batch rebuild**, or _rebuild completed products now_
+  under the shared footer. Approvals are kept.
 
-The same script does a first installation when the app isn't there yet:
+### 14.6 Installing on another server
+
 1. Ask IT to open TCP ports **8082** and **8444**.
 2. Add `https://<server>:8444/` as a redirect URI in Azure.
 3. Run `deploy\deploy.cmd -Server <ssh alias>`. Add `-Site <dns name>` if it has a DNS name.
 
 ---
 
-## 12. Configuration reference
+## 15. Configuration reference
 
-### 12.1 `backend/.env` (or environment variables, which take precedence)
+### 15.1 `backend/.env` (or environment variables, which take precedence)
 
-| Setting | Meaning | Default |
-|---|---|---|
-| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` | The Azure app registration's IDs | *(required)* |
-| `ALLOWED_USERS_FILE` | The editors list | `allowed_users.txt` |
-| `SESSION_SECRET` | Signs the sign-in cookie | generated once into `backend/.session_secret` |
-| `SESSION_HOURS` | How long a sign-in lasts | `12` |
-| `COOKIE_SECURE` | `1` when the site is HTTPS (set on the server) | off |
-| `COOKIE_SAMESITE` | `lax`, or `none` only if the frontend and backend are on different sites | `lax` |
-| `CORS_ORIGINS` | Only if the frontend calls the backend on another URL | *(none)* |
-| `AUDIT_DB` | Where the audit log is stored | `work/audit_log.db` |
-| `AUTH_DISABLED` | `1` = no sign-in, **local only** | off |
+| Setting                              | Meaning                                                                    | Default                                       |
+| ------------------------------------ | -------------------------------------------------------------------------- | --------------------------------------------- |
+| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` | The Azure app registration's IDs                                           | _(required)_                                  |
+| `ALLOWED_USERS_FILE`                 | The editors list                                                           | `allowed_users.txt`                           |
+| `APPROVERS_FILE`                     | Approvers per category + management                                        | `approvers.txt`                               |
+| `SESSION_SECRET`                     | Signs the sign-in cookie                                                   | generated once into `backend/.session_secret` |
+| `SESSION_HOURS`                      | How long a sign-in lasts                                                   | `12`                                          |
+| `COOKIE_SECURE`                      | `1` when the site is HTTPS (set on the server; also disables Act as)       | off                                           |
+| `COOKIE_SAMESITE`                    | `lax`, or `none` only if the frontend and backend are on different sites   | `lax`                                         |
+| `CORS_ORIGINS`                       | Only if the frontend calls the backend on another URL                      | _(none)_                                      |
+| `AUDIT_DB`                           | Where the audit log is stored                                              | `work/audit_log.db`                           |
+| `AUTH_DISABLED`                      | `1` = no sign-in, **local only**                                           | off                                           |
+| `DEV_ACT_AS`                         | `1` = the Act as switch, **local only** (§11)                              | off                                           |
+| `MAIL_MODE`                          | `console`, `graph` or `off` (§4.4)                                         | `console`                                     |
+| `MAIL_SENDER`                        | The shared mailbox that sends (graph)                                      | _(none)_                                      |
+| `GRAPH_CERT_PATH`                    | PEM with the private key + certificate (graph)                             | _(none)_                                      |
+| `GRAPH_CLIENT_ID`                    | App registration holding Mail.Send                                         | `AZURE_CLIENT_ID`                             |
+| `PUBLIC_URL`                         | The site's address, for links in emails (the installer sets it)            | `http://localhost:5173`                       |
+| `MAIL_REDIRECT_TO`                   | Testing: send every email only to this address, marked `[TEST]`            | _(none)_                                      |
 
-### 12.2 `frontend/.env`
+### 15.2 `frontend/.env`
 
-| Setting | Meaning |
-|---|---|
-| `BACKEND_URL` | Where the dev server forwards `/api` (default `http://127.0.0.1:8000`) |
+| Setting        | Meaning                                                                                        |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| `BACKEND_URL`  | Where the dev server forwards `/api` (default `http://127.0.0.1:8000`)                         |
 | `VITE_API_URL` | Optional: the browser calls the backend directly at this URL instead (then set `CORS_ORIGINS`) |
 
-### 12.3 `backend/config.yaml`
+### 15.3 `backend/config.yaml`
 
-| Section | Controls |
-|---|---|
-| `paths` | Where the Master PDF, JSONs, images, output and work folders are |
-| `company`, `qr` | The shared footer on every page (also editable in Settings → Shared footer) |
-| `brand` | Datasheet colours (primary blue, accent red) |
-| `categories`, `default_tiles` | Category labels and which spec tiles each category shows |
-| `default_compliance`, `compliance_presets` | Compliance marks new products start with |
-| `hardware_default_hidden`, `software_default_hidden` | Table rows unticked by default |
-| `min_density` | How far a page may be compressed to fit on one A4 page (default `0.86`) |
+| Section                                              | Controls                                                                    |
+| ---------------------------------------------------- | --------------------------------------------------------------------------- |
+| `paths`                                              | Where the Master PDF, JSONs, images, output and work folders are            |
+| `company`, `qr`                                      | The shared footer on every page (also editable in Settings → Shared footer) |
+| `brand`                                              | Datasheet colours (primary blue, accent red)                                |
+| `categories`, `default_tiles`                        | Category labels and which spec tiles each category shows                    |
+| `default_compliance`, `compliance_presets`           | Compliance marks new products start with                                    |
+| `hardware_default_hidden`, `software_default_hidden` | Table rows unticked by default                                              |
+| `min_density`                                        | How far a page may be compressed to fit on one A4 page (default `0.86`)     |
 
-### 12.4 Server: `/etc/catalogue-builder/catalogue.conf`
+### 15.4 Server: `/etc/catalogue-builder/catalogue.conf`
 
 ```
 SITE=172.16.1.159        website address (DNS name or IP)
@@ -828,70 +1276,125 @@ SESSION_HOURS=12
 
 After editing it, run `sudo catalogue-deploy`. If `SITE` or `HTTPS_PORT` changes, add the new address in Azure.
 
-### 12.5 Branding
+### 15.5 Branding
 
 - **UI:** Invendis brand from the Employee Portal. Logo blue `#000099`, logo red `#FE0000` (accents only), Inter
-  font. Colours are CSS tokens at the top of `frontend/src/styles.css`.
+  font. Colours are CSS tokens at the top of `frontend/src/styles.css` (status and role colours included).
 - **Datasheets:** `brand` in `config.yaml` and the template `backend/templates/catalogue.html.j2`.
 - **Master Catalogue cover:** the `COVER_*` colours at the top of `backend/core/assemble.py`.
+- **Emails:** `backend/api/notify.py` (colours, layout) and `backend/assets/email/invendis-logo.png` (replace with a
+  larger official logo for sharper images on high-resolution screens).
 
 ---
 
-## 13. API reference
+## 16. API reference
 
-Every route is under `/api` and, apart from `/api/health` and `/api/auth/*`, requires a signed-in editor.
-Interactive documentation for all of them: `http://localhost:8000/docs` when running locally.
+Every route is under `/api` and, apart from `/api/health` and `/api/auth/*`, requires a signed-in user.
+Interactive documentation: `http://localhost:8000/docs` when running locally.
 
-| Area | Main routes |
-|---|---|
-| **Auth** | `GET /auth/config` · `POST /auth/login` · `GET /auth/me` · `POST /auth/logout` |
-| **Products** | `GET /products` · `GET /products/{id}` · `PUT /products/{id}/draft` (autosave) · `POST /products/{id}/approve` · `POST …/reopen` · `POST …/keep-delivered` · `POST …/discard` · `POST …/reimport` · `GET …/download/{pdf\|docx}` · `POST /products` (new) · `DELETE /products/{id}` |
-| **Images** | `GET /products/{id}/images` · `POST …/image` · `POST …/ordering-image` · `GET …/delivered.png` |
-| **Records** | `POST /records/preview` (live preview HTML) · `POST /records/apply-conflict` · `POST /records/normalize` |
-| **Library** | `GET /meta` · `GET /icons/{name}` · `GET/POST /logos` · `DELETE /logos/{name}` · `GET /master/page/{n}.png` · `POST /compliance/preset-row` · `POST /compliance/defaults` |
-| **Master Catalogue** | `GET /master-catalogue` · `PUT …/settings` · `POST …/preview` · `POST …/build` · `GET …/download` · `GET …/scan` |
-| **Admin** | `GET /completed` · `POST /completed/scan` · `POST /completed/mark` · `POST /jobs/rebuild` · `GET /jobs/{id}` · `GET/PUT /footer/shared` · `GET /file` |
-| **Audit log** | `GET /audit` · `GET /audit/export.csv` |
-| **Health** | `GET /health` → `{"ok": true}` |
+| Area                 | Main routes                                                                                                                                                                                                                                                                         |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Auth**             | `GET /auth/config` · `POST /auth/login` · `GET /auth/me` (incl. role, categories) · `POST /auth/logout` · `GET/POST /auth/act-as` (local only)                                                                                                                                      |
+| **Products**         | `GET /products` · `GET /products/{id}` · `PUT /products/{id}/draft` (autosave) · `POST …/approve` · `POST …/reopen` · `POST …/keep-delivered` · `POST …/discard` · `POST …/reimport` · `GET …/download/{pdf\|docx}` · `POST /products` (new) · `DELETE /products/{id}`              |
+| **Approval**         | `POST /products/{id}/submit` (send for approval) · `POST …/withdraw` · `POST …/request-changes` · `GET /approvals` (the Awaiting approval tab)                                                                                                                                       |
+| **Images**           | `GET /products/{id}/images` · `POST …/image` · `POST …/ordering-image` · `GET …/delivered.png` · `GET /file` (images only)                                                                                                                                                          |
+| **Records**          | `POST /records/preview` (live preview HTML) · `POST /records/apply-conflict` · `POST /records/normalize`                                                                                                                                                                            |
+| **Library**          | `GET /meta` · `GET /icons/{name}` · `GET/POST /logos` · `DELETE /logos/{name}` · `GET /master/page/{n}.png` · `POST /compliance/preset-row` · `POST /compliance/defaults`                                                                                                           |
+| **Master Catalogue** | `GET /master-catalogue` · `PUT …/settings` · `POST …/preview` · `POST …/build` · `GET …/download` · `GET …/scan` (approved datasheets + left-out folders)                                                                                                                            |
+| **Admin**            | `GET /completed` · `POST /completed/scan` · `POST /completed/mark` · `POST /jobs/rebuild` · `GET /jobs/{id}` · `GET/PUT /footer/shared`                                                                                                                                             |
+| **Email**            | `GET /mail/status` · `POST /mail/test` (management only)                                                                                                                                                                                                                            |
+| **Audit log**        | `GET /audit` (filters, `limit`, `offset`) · `GET /audit/export.csv`                                                                                                                                                                                                                 |
+| **Health**           | `GET /health` → `{"ok": true}`                                                                                                                                                                                                                                                      |
 
 ---
 
-## 14. Troubleshooting
+## 17. Troubleshooting
 
-| Symptom | Cause / fix |
-|---|---|
-| Sign-in fails with a *redirect URI* error | The address in the browser must match an Azure redirect URI exactly, including `https://`, the port and the final `/`. Locally, use `localhost`, not `127.0.0.1` |
-| *Access denied* after signing in | The email isn't in the editors list (PC: `backend/allowed_users.txt`, server: `/etc/catalogue-builder/allowed_users.txt`) |
-| *Approve & build* says to resolve source differences | Open step 1 **Sources** and choose a value for each difference |
-| Build fails with *Permission denied* (Windows) | The PDF is open in a viewer. Close it and build again |
-| A downloaded PDF looks old | Check you opened the newest file in Downloads, for example `master_catalogue (1).pdf` |
-| The Master Catalogue preview looks old | Click **Preview cover & index** again. The preview is only redrawn on request |
-| A code change doesn't show locally | Backend changes need a backend restart; frontend changes reload by themselves |
-| The website doesn't open from a PC | `Test-NetConnection 172.16.1.159 -Port 8444` must succeed. If not, IT needs to open the port |
-| Browser certificate warning | Expected with the self-signed certificate: **Advanced → Continue**. A real certificate removes it ([DEPLOY_LINUX.md §6](docs/DEPLOY_LINUX.md#6-settings-etccatalogue-buildercatalogueconf)) |
-| `deploy.cmd` says changes aren't committed / pushed | Commit and push first, or use `-Force` to deploy GitHub's version anyway |
-| Deploy stops with *The backend does not answer* | Its log is printed above the message. Fix and push, or go back with `deploy\deploy.cmd -Version <previous commit>` (`-History` lists them) |
-| *Fatal error in launcher* when starting the backend | The project folder was moved after `.venv` was created. Delete `backend\.venv` and repeat the backend setup (§9.1) |
+| Symptom                                                  | Cause / fix                                                                                                                                                                                 |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-in fails with a _redirect URI_ error                | The address in the browser must match an Azure redirect URI exactly, including `https://`, the port and the final `/`. Locally, use `localhost`, not `127.0.0.1`                            |
+| _Access denied_ after signing in                         | The email isn't in `allowed_users.txt` or `approvers.txt`                                                                                                                                   |
+| _Can't start · Backend error: Internal Server Error_     | The frontend can't get an answer from the backend: start it, or read the traceback in the backend terminal                                                                                  |
+| My badge says Editor, but I should approve               | Your email isn't in `approvers.txt` (or is misspelt). Fix the file and refresh                                                                                                              |
+| An editor sees no Approve & build                        | Expected: editors **send for approval**. Only approvers and management approve                                                                                                              |
+| A product can't be edited                                | It is **Awaiting approval**. The sender or management can **Withdraw** it                                                                                                                   |
+| The review screen says "only an approver for … can approve" | The product isn't in your categories. Management, or that category's approver, reviews it                                                                                                |
+| No download buttons                                      | The product has never been approved. Files appear after **Approve & build**                                                                                                                 |
+| A product is missing from the Master Catalogue           | It isn't approved, or its folder in `output/` doesn't belong to it (renamed product). The Master Catalogue page lists left-out folders                                                     |
+| No emails arrive                                         | Settings → Email: check the mode (`console` only saves files), any red problem message, and the last failure. The audit log shows _Email failed_ with the reason                           |
+| Emails only reach me, with `[TEST]`                      | `MAIL_REDIRECT_TO` is set. Remove it to go live                                                                                                                                             |
+| An email link opens Products instead of the review       | Make sure the link has `#/review/…`; sign-in keeps it. Check `PUBLIC_URL` points to the site                                                                                               |
+| _Approve & build_ says to resolve source differences     | Open step 1 **Sources** and choose a value for each difference                                                                                                                              |
+| Build fails with _Permission denied_ (Windows)           | The PDF is open in a viewer. Close it and build again                                                                                                                                       |
+| A code change doesn't show locally                       | Backend changes need a backend restart; frontend changes reload by themselves                                                                                                               |
+| The website doesn't open from a PC                       | `Test-NetConnection 172.16.1.159 -Port 8444` must succeed. If not, IT needs to open the port                                                                                                |
+| Browser certificate warning                              | Expected with the self-signed certificate: **Advanced → Continue**. A real certificate removes it ([DEPLOY_LINUX.md §6](docs/DEPLOY_LINUX.md#6-settings-etccatalogue-buildercatalogueconf)) |
+| `deploy.cmd` says you're on another branch               | The server installs `main`. `git switch main` (commit or stash first), or `-Version <commit>` on purpose                                                                                   |
+| `deploy.cmd` says changes aren't committed / pushed      | Commit and push first, or use `-Force` to deploy GitHub's version anyway                                                                                                                    |
+| Deploy stops with _The backend does not answer_          | Its log is printed above the message. Fix and push, or go back with `deploy\deploy.cmd -Version <previous commit>`                                                                         |
+| _Fatal error in launcher_ when starting the backend      | The project folder was moved after `.venv` was created. Delete `backend\.venv` and repeat the backend setup (§12.1)                                                                         |
+| `git push` from a tool says _could not read Username_    | Push from your own terminal, where your GitHub login is saved                                                                                                                               |
 
 More server-side cases: [docs/DEPLOY_LINUX.md §7](docs/DEPLOY_LINUX.md#7-when-something-goes-wrong).
 
 ---
 
-## 15. Glossary
+## 18. Glossary
 
-| Term | Meaning |
-|---|---|
-| **Datasheet / product catalogue** | The one-page A4 page for one product (PDF + Word) |
-| **Master Catalogue** | All datasheets merged into one PDF, with cover and index |
-| **Master Catalogue PDF (source)** | The existing catalogue in `data/Master Catalogue.pdf`, read as a source of specs and ordering tables |
-| **Brief / detailed page** | The two kinds of page in the source Master PDF: a summary page, and a full hardware/software grid |
-| **Website JSON** | One product's data from the website's product selector (`data/json/`) |
-| **Record** | The merged, editable JSON for one product: everything on its page |
-| **Draft** | Unapproved edits, autosaved |
-| **Approved / completed** | Built and delivered. Locked until reopened |
-| **Source difference (conflict)** | A value that differs between the website JSON and the Master PDF. The editor picks one |
-| **Density** | How compressed the page is. Lowered automatically, down to `min_density`, so that the content fits on one page |
-| **Shared footer** | Company details and QR code printed on every page, from `config.yaml` |
-| **Editor** | A person on the allow-list who can use the app |
-| `catalogue-deploy` | The server command that installs a commit from GitHub |
-| `deploy.cmd` | The double-click file on your PC that runs a deploy over SSH |
+| Term                              | Meaning                                                                                                        |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Datasheet / product catalogue** | The one-page A4 page for one product (PDF + Word)                                                              |
+| **Master Catalogue**              | All approved datasheets merged into one PDF, with cover and index                                              |
+| **Master Catalogue PDF (source)** | The existing catalogue in `data/Master Catalogue.pdf`, read as a source of specs and ordering tables           |
+| **Brief / detailed page**         | The two kinds of page in the source Master PDF: a summary page, and a full hardware/software grid              |
+| **Website JSON**                  | One product's data from the website's product selector (`data/json/`)                                          |
+| **Record**                        | The merged, editable JSON for one product: everything on its page                                              |
+| **Draft**                         | Unapproved edits, autosaved                                                                                    |
+| **Editor**                        | Marketing / sales person who edits datasheets and sends them for approval                                      |
+| **Approver**                      | Hardware / support person who reviews submissions for their product categories                                 |
+| **Management**                    | Can review everything; copied on every approval email                                                          |
+| **Send for approval / submission** | An editor's request for review; the product is locked while it waits                                          |
+| **Awaiting approval**             | Status while a submission waits for an approver                                                                |
+| **Changes requested**             | Status after an approver sends it back with comments                                                           |
+| **Withdraw**                      | Take a submission back before it is reviewed                                                                   |
+| **Approved / completed**          | Built and delivered, with "Approved by … on … IST". Locked until reopened                                      |
+| **Last approved version**         | The approved files that stay downloadable while a new version is being worked on                               |
+| **Source difference (conflict)**  | A value that differs between the website JSON and the Master PDF. The editor picks one                         |
+| **Density**                       | How compressed the page is. Lowered automatically, down to `min_density`, so that the content fits on one page |
+| **Shared footer**                 | Company details and QR code printed on every page, from `config.yaml`                                          |
+| **Outbox**                        | Emails waiting to be sent (`work/mail_outbox.json`)                                                            |
+| **Act as**                        | Local-only switch to test the app as another person                                                            |
+| **IST**                           | India Standard Time (UTC+05:30): how every time is shown                                                       |
+| `catalogue-deploy`                | The server command that installs a commit from GitHub                                                          |
+| `deploy.cmd`                      | The double-click file on your PC that runs a deploy over SSH                                                   |
+
+---
+
+## 19. Roadmap and pending work
+
+```mermaid
+flowchart LR
+    S1["✅ 1 Roles"] --> S2["✅ 2 Send for approval"] --> S3["✅ 3 Review &<br/>request changes"] --> S4["✅ 4 Approved-only<br/>downloads"] --> S5["✅ 5 Approved by (IST)"] --> S6["✅ 6 Emails"]
+    S6 --> S7["⏳ 7 Existing products<br/>→ awaiting approval"] --> S8["⏳ 8 Server setup<br/>& release"]
+```
+
+| Step                     | Status  | What                                                                                                                                                                 |
+| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1–6                      | Done    | On `feature/approval-workflow` (commits up to Step 6 + audit log pagination)                                                                                        |
+| 7. Existing products     | Pending | The 53 current products become _Awaiting approval_, with **one summary email per approver**. Decision pending: whether their current files stay downloadable until re-approved |
+| 8. Server and release    | Pending | `approvers.txt` and mail settings on the server, `APPROVERS_FILE` in the installer, IT's mailbox + Mail.Send + certificate, test with `MAIL_REDIRECT_TO`, merge into `main`, deploy |
+
+**Waiting on IT:** a shared mailbox, Graph **Mail.Send** (application) on the app registration, the certificate
+upload, and an access policy limiting the app to that mailbox (§4.5). Optional: an internal DNS name (suggested
+`productportal.invendis.com`) with a proper TLS certificate, which removes the browser warning (then add it as an
+Azure redirect URI and update `SITE`).
+
+**The bigger picture.** Catalogue Builder is intended to become the first module of a wider **product lifecycle
+portal**: management shares a block diagram with the hardware team for a new product → hardware design →
+design and development → manufacturing → datasheet prepared, sent for approval and approved, which closes the
+product's lifecycle. The roles, approval and email machinery built here are designed to be reused for those stages.
+
+```mermaid
+flowchart LR
+    BD["🏛️ Management<br/>block diagram"] --> HW["🔧 Hardware team"] --> DD["💻 Design &<br/>development"] --> MF["🏭 Manufacturing"] --> DS["📄 Datasheet<br/>(this app)"] --> AP["✅ Approved:<br/>lifecycle complete"]
+```
