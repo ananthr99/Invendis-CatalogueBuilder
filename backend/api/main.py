@@ -10,6 +10,7 @@ Environment (or backend/.env — see .env.example):
     CORS_ORIGINS   comma-separated frontend URLs allowed to call this API directly from the browser
                    (only needed when the frontend uses VITE_API_URL instead of forwarding /api)."""
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -19,17 +20,25 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")      # before anyth
 from fastapi import Depends, FastAPI, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
-from . import audit, auth  # noqa: E402
-from .routers import admin, approvals, audit_log, library, master, products, records  # noqa: E402
+from . import audit, auth, mailer  # noqa: E402
+from .routers import admin, approvals, audit_log, library, mail, master, products, records  # noqa: E402
 
-app = FastAPI(title="Invendis Catalogue Builder API", version="1.0")
+@asynccontextmanager
+async def lifespan(_app):
+    # approval emails: the background sender delivers whatever is waiting in the outbox (also after a restart)
+    mailer.start()
+    print(f"Email: MAIL_MODE={mailer.MODE}" + (f", redirected to {mailer.REDIRECT_TO}" if mailer.REDIRECT_TO else ""))
+    yield
+
+
+app = FastAPI(title="Invendis Catalogue Builder API", version="1.0", lifespan=lifespan)
 
 origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
 if origins:
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 app.include_router(auth.router)                                   # public: sign-in endpoints
-for r in (products, approvals, records, library, admin, master, audit_log):              # everything else needs an allowed, signed-in user
+for r in (products, approvals, records, library, admin, master, audit_log, mail):              # everything else needs an allowed, signed-in user
     app.include_router(r.router, dependencies=[Depends(auth.current_user)])
 
 if auth.DISABLED:

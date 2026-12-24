@@ -14,3 +14,8 @@ backend/allowed_users.txt
 backend/approvers.txt
 # approval requests in progress (data, like the audit log; the server keeps its own)
 backend/work/reviews.json
+# emails: the outbox, console-mode copies, and the Graph certificate (private key!)
+backend/work/mail_outbox.json
+backend/work/mail_outbox.tmp
+backend/work/mail/
+backend/var/

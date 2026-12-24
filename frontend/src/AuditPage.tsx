@@ -1,6 +1,6 @@
 // Audit log: who did what, and when. Read-only; every signed-in editor can open it.
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Loader2, RefreshCw, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Download, Loader2, RefreshCw, Search, X } from "lucide-react";
 import { api, apiUrl, fmtWhen } from "./api";
 import { Alert, Field } from "./ui";
 
@@ -11,7 +11,15 @@ interface Entry {
 }
 interface Result { items: Entry[]; total: number; users: { email: string; name: string }[]; actions: { key: string; label: string }[]; }
 
-const PAGE = 50;
+const SIZES = [25, 50, 100];
+
+/** Page numbers to show: first, last, and two either side of the current one; -1 = a gap (…). */
+function pageList(cur: number, pages: number): number[] {
+  const keep = new Set([0, pages - 1, cur - 2, cur - 1, cur, cur + 1, cur + 2].filter((p) => p >= 0 && p < pages));
+  const out: number[] = [];
+  [...keep].sort((a, b) => a - b).forEach((p, i, arr) => { if (i && p - arr[i - 1] > 1) out.push(-1); out.push(p); });
+  return out;
+}
 const GROUPS: [string, string][] = [
   ["product.", "All product actions"], ["auth.", "Sign-ins and sign-outs"], ["master.", "Master Catalogue"],
 ];
@@ -31,6 +39,8 @@ export function AuditPage({ product, names, onProduct, openProduct }: {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [page, setPage] = useState(0);
+  const [size, setSize] = useState(() => { try { const n = Number(localStorage.getItem("cb-audit-size")); return SIZES.includes(n) ? n : 50; } catch { return 50; } });
+  useEffect(() => { try { localStorage.setItem("cb-audit-size", String(size)); } catch { /* private window */ } }, [size]);
   const [data, setData] = useState<Result | null>(null);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
@@ -54,18 +64,18 @@ export function AuditPage({ product, names, onProduct, openProduct }: {
   useEffect(() => {
     let live = true;
     setLoading(true);
-    const p = new URLSearchParams(params); p.set("limit", String(PAGE)); p.set("offset", String(page * PAGE));
+    const p = new URLSearchParams(params); p.set("limit", String(size)); p.set("offset", String(page * size));
     api.get<Result>(`/api/audit?${p}`)
       .then((d) => { if (live) { setData(d); setErr(""); } })
       .catch((e) => live && setErr(e.message))
       .finally(() => live && setLoading(false));
     return () => { live = false; };
-  }, [params, page, tick]);
+  }, [params, page, size, tick]);
 
   const filtered = Boolean(qLive || user || action || from || to || product);
   const clear = () => { setQ(""); setQLive(""); setUser(""); setAction(""); setFrom(""); setTo(""); onProduct(null); };
   const total = data?.total ?? 0;
-  const pages = Math.max(1, Math.ceil(total / PAGE));
+  const pages = Math.max(1, Math.ceil(total / size));
 
   return (
     <div className="page-scroll">
@@ -118,24 +128,27 @@ export function AuditPage({ product, names, onProduct, openProduct }: {
             : data.items.length === 0 ? <div className="empty-state" style={{ height: 160 }}>{filtered ? "Nothing matches these filters." : "Nothing recorded yet. Actions appear here as people use Catalogue Builder."}</div>
             : (
               <table className="audit-tbl">
-                <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Item</th><th>Details</th><th className="ip">IP address</th></tr></thead>
+                <thead><tr><th className="sl">Sl.No</th><th>When</th><th>Who</th><th>Action</th><th>Product</th><th>Details</th></tr></thead>
                 <tbody>
-                  {data.items.map((e) => (
+                  {data.items.map((e, n) => (
                     <Fragment key={e.id}>
                       <tr className="arow" onClick={() => setOpen(open === e.id ? null : e.id)} title="Click for full details">
+                        <td className="sl">{page * size + n + 1}</td>
                         <td className="when">{fmtWhen(e.last_at)}
                           {e.count > 1 && <small>{e.count} saves since {fmtWhen(e.at)}</small>}</td>
                         <td className="who">{e.user_name}<small>{e.user_email}</small></td>
                         <td><span className={`act ${e.action.replace(".", "-")}`}>{e.action_label}</span></td>
-                        <td>{e.entity === "product" && e.entity_id
-                          ? <a href={`#/p/${encodeURIComponent(e.entity_id)}`} onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); openProduct(e.entity_id); }}>{e.entity_name || e.entity_id}</a>
-                          : e.entity_name}
-                          {e.entity === "product" && e.entity_id && !product && <div><button className="linkbtn small" onClick={(ev) => { ev.stopPropagation(); onProduct(e.entity_id); }}>only this product</button></div>}
+                        <td>{e.entity_id && (e.entity === "product" || e.entity === "mail") && names[e.entity_id]
+                          ? <>
+                              <a href={`#/p/${encodeURIComponent(e.entity_id)}`} onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); openProduct(e.entity_id); }}>{e.entity_name || names[e.entity_id]}</a>
+                              {!product && <div><button className="linkbtn small only-this" onClick={(ev) => { ev.stopPropagation(); onProduct(e.entity_id); }} title="Show only this product's history">only this product</button></div>}
+                            </>
+                          : e.entity === "product" && e.entity_name ? e.entity_name
+                          : <span className="muted">—</span>}
                         </td>
                         <td>{e.summary}
                           {Array.isArray(e.detail?.changed) && e.detail.changed.length > 0 && <div>{e.detail.changed.map((c: string) => <span key={c} className="chg">{c}</span>)}</div>}
                         </td>
-                        <td className="ip small muted">{e.ip}</td>
                       </tr>
                       {open === e.id && (
                         <tr className="detail"><td colSpan={6}>
@@ -154,15 +167,31 @@ export function AuditPage({ product, names, onProduct, openProduct }: {
 
         {total > 0 && (
           <div className="pager">
-            <span className="small muted">{page * PAGE + 1}–{Math.min(total, (page + 1) * PAGE)} of {total} entries · times shown in your local time</span>
-            <div className="row">
-              <button className="btn sm" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft size={15} />Newer</button>
-              <span className="small muted">Page {page + 1} of {pages}</span>
-              <button className="btn sm" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Older<ChevronRight size={15} /></button>
+            <div className="row" style={{ gap: 8 }}>
+              <span className="small muted">Showing <b>{page * size + 1}–{Math.min(total, (page + 1) * size)}</b> of <b>{total}</b> · newest first · times in IST</span>
+              <label className="small muted row" style={{ gap: 6 }}>Rows per page
+                <select className="select pg-size" value={size} onChange={(e) => { setSize(Number(e.target.value)); setPage(0); }}>
+                  {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </label>
             </div>
+            {pages > 1 && (
+              <div className="pg" role="navigation" aria-label="Audit log pages">
+                <button className="pg-btn" disabled={page === 0} onClick={() => setPage(0)} title="First page"><ChevronsLeft size={15} /></button>
+                <button className="pg-btn" disabled={page === 0} onClick={() => setPage(page - 1)} title="Previous page"><ChevronLeft size={15} /></button>
+                {pageList(page, pages).map((p, k) => p < 0
+                  ? <span key={`gap${k}`} className="pg-gap">…</span>
+                  : <button key={p} className={`pg-btn ${p === page ? "on" : ""}`} onClick={() => setPage(p)} aria-current={p === page ? "page" : undefined}>{p + 1}</button>)}
+                <button className="pg-btn" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)} title="Next page"><ChevronRight size={15} /></button>
+                <button className="pg-btn" disabled={page + 1 >= pages} onClick={() => setPage(pages - 1)} title="Last page"><ChevronsRight size={15} /></button>
+                <span className="small muted" style={{ marginLeft: 6 }}>Go to</span>
+                <input className="input pg-go" type="number" min={1} max={pages} placeholder={String(page + 1)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { const v = Number((e.target as HTMLInputElement).value); if (v >= 1 && v <= pages) { setPage(v - 1); (e.target as HTMLInputElement).value = ""; } } }}
+                  title={`Type a page number (1–${pages}) and press Enter`} />
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        )}      </div>
     </div>
   );
 }

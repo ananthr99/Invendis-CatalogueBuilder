@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, FolderOpen, Hammer, Loader2, Lock, Pencil, Save, ScanSearch, XCircle } from "lucide-react";
+import { CheckCircle2, FolderOpen, Hammer, Loader2, Lock, Mail, Pencil, Save, ScanSearch, Send, XCircle } from "lucide-react";
+import { useAuth } from "./auth";
 import { api, fmtWhen, Job, Meta, waitJob } from "./api";
 import { LogoLibrary } from "./components/LogoLibrary";
 import { Alert, Card, Field, useUI } from "./ui";
@@ -7,6 +8,7 @@ import { Alert, Card, Field, useUI } from "./ui";
 /** Workspace tools that sat in the Streamlit sidebar: folders, completed register, batch rebuild, shared footer, logos. */
 export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refreshMeta: () => void; onStatus: () => void }) {
   const { toast } = useUI();
+  const { user } = useAuth();
   const [reg, setReg] = useState<{ completed: any[]; not_completed: { id: string; name: string }[] } | null>(null);
   const [mark, setMark] = useState<string[]>([]);
   const [earlier, setEarlier] = useState(false);
@@ -103,7 +105,54 @@ export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refr
       </Card>
 
       <LogoLibrary logos={meta.logos} onChanged={refreshMeta} startOpen />
+      {user.role === "management" && <EmailCard />}
     </div></div>
+  );
+}
+
+type MailStatus = {
+  mode: "console" | "graph" | "off"; sender: string; redirect_to: string; public_url: string; problem: string;
+  queued: number; waiting_error: string;
+  last_sent: { subject: string; to: string[]; at: string } | null;
+  last_failed: { subject: string; to: string[]; at: string; error: string } | null;
+};
+const MODE_TEXT = {
+  console: "Console (testing): nothing is sent; each email is saved as a file in backend/work/mail/ on the server.",
+  graph: "Microsoft 365: emails are sent from the shared mailbox.",
+  off: "Off: no emails are sent.",
+};
+
+/** Settings > Email (management): how email is set up, the last sent / failed email, and a test email. */
+function EmailCard() {
+  const { toast } = useUI();
+  const [s, setS] = useState<MailStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api.get<MailStatus>("/api/mail/status").then(setS).catch(() => setS(null));
+  useEffect(() => { load(); }, []);
+  if (!s) return null;
+  const test = async () => {
+    setBusy(true);
+    try {
+      await api.post("/api/mail/test");
+      toast(s.mode === "console" ? "Test email saved in backend/work/mail/ (console mode)." : "Test email sent to you: check your inbox in a minute.");
+      setTimeout(load, 4000);
+    } catch (e: any) { toast(e.message, true); } finally { setBusy(false); }
+  };
+  return (
+    <Card title={<span className="row" style={{ gap: 7 }}><Mail size={16} />Email</span>}
+      sub="Approval emails: sent for approval, approved, changes requested, withdrawn. Set in the backend settings (MAIL_MODE, MAIL_SENDER, ...)."
+      right={<button className="btn" disabled={busy || s.mode === "off"} onClick={test}>{busy ? <Loader2 size={15} className="spin" /> : <Send size={15} />}Send a test email to me</button>}>
+      <div className="stack" style={{ gap: 8 }}>
+        <div className="small"><b>Mode:</b> {MODE_TEXT[s.mode]}</div>
+        {s.mode === "graph" && <div className="small"><b>From:</b> {s.sender || "(not set)"}</div>}
+        <div className="small"><b>Links in emails open:</b> <span className="kbd">{s.public_url}</span></div>
+        {s.redirect_to && <Alert kind="warn">Testing: every email goes only to <b>{s.redirect_to}</b> (MAIL_REDIRECT_TO), marked [TEST].</Alert>}
+        {s.problem && <Alert kind="err">Email can't be sent: {s.problem}</Alert>}
+        {s.queued > 0 && <Alert kind={s.waiting_error ? "warn" : "info"}>{s.queued} email(s) waiting to be sent{s.waiting_error ? ` · last try failed: ${s.waiting_error}` : ""}.</Alert>}
+        <div className="small muted">Last sent: {s.last_sent ? <>{s.last_sent.subject} → {s.last_sent.to.join(", ")} · {fmtWhen(s.last_sent.at)}</> : "none yet"}</div>
+        {s.last_failed && <div className="small" style={{ color: "var(--err)" }}>Last failed: {s.last_failed.subject} → {s.last_failed.to.join(", ")} · {fmtWhen(s.last_failed.at)} · {s.last_failed.error}</div>}
+      </div>
+    </Card>
   );
 }
 

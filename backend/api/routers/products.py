@@ -11,7 +11,7 @@ from core.render import build_catalogue, safe_name
 from core.sources import content_key, find_images
 from core.timeutil import now_iso
 
-from .. import audit, auth, roles
+from .. import audit, auth, notify, roles
 from ..state import (LOCK, S, SOURCE_TEXT, deep, fresh_record, get_master, get_product, is_locked, next_to_review,
                      pdf_page_png, products, working_record)
 
@@ -155,6 +155,8 @@ def approve(pid: str, request: Request, rec: dict = Body(...)):
                     "at": rec["approved_at"], "requested_by": rv["by"] if rv else None}
         completed.mark(S.work, pid, rec["name"], info["pdf"], info["docx"], "app", approval=approval)
         reviews.clear(S.work, pid)
+    if rv:                  # someone sent it for approval: tell them (before the log entry, which resets "editors since approval")
+        notify.safely(notify.approved, pid, rec["name"], approval, rv)
     audit.log("product.approve", "product", pid, rec["name"], f"Built {Path(info['pdf']).name} and Word",
               {"pdf": Path(info["pdf"]).name, "docx": Path(info["docx"]).name,
                "density": info.get("density", 1), "overflow_px": info.get("overflow_px", 0),
@@ -188,6 +190,7 @@ def submit(pid: str, request: Request, body: dict = Body(...)):
     audit.log("product.submit", "product", pid, rv["name"],
               f"To {', '.join(approvers)}" if approvers else "No approvers listed (approvers.txt)",
               {"category": cat, "approvers": approvers, "note": rv["note"]})
+    notify.safely(notify.submitted, pid, rv["name"], cat, rv)
     return {"status": S.store.status(pid)}
 
 
@@ -204,6 +207,7 @@ def withdraw(pid: str, request: Request):
     with LOCK:
         reviews.clear(S.work, pid)
     audit.log("product.withdraw", "product", pid, j.get("name", pid), f"Sent by {rv['by']['name']}")
+    notify.safely(notify.withdrawn, pid, rv.get("name") or j.get("name", pid), j.get("cat", ""), rv, me)
     return {"status": S.store.status(pid)}
 
 
@@ -228,6 +232,7 @@ def request_changes(pid: str, request: Request, body: dict = Body(...)):
     audit.log("product.changes", "product", pid, j.get("name", pid),
               f"Sent back to {rv['by']['name']}: {', '.join(parts)}",
               {"comments": comments, "general": general, "requested_by": rv["by"]["email"]})
+    notify.safely(notify.changes_requested, pid, rv.get("name") or j.get("name", pid), rv)
     return {"status": S.store.status(pid)}
 
 

@@ -248,6 +248,7 @@ set_env ALLOWED_USERS_FILE "$USERS_FILE"
 set_env SESSION_HOURS "$HOURS"
 set_env COOKIE_SECURE 1                     # the website is HTTPS
 set_env COOKIE_SAMESITE lax
+set_env PUBLIC_URL "$APP_URL"                # the links in approval emails
 sed -i -E '/^AUTH_DISABLED=/d' "$ENV"       # never on a server
 sed -i -E '/^DEV_ACT_AS=/d' "$ENV"          # the local "Act as" testing switch: never on a server
 chown "$USR:$USR" "$ENV"; chmod 600 "$ENV"

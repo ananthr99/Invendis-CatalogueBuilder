@@ -17,3 +17,5 @@ python-multipart==0.0.20
 # Microsoft sign-in (verifies the ID token) + backend/.env
 PyJWT[crypto]==2.10.1
 python-dotenv==1.0.1
+# Approval emails through Microsoft 365 (Graph), as in the Employee Portal
+msal==1.39.0
