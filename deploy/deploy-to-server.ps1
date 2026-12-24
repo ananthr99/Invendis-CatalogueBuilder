@@ -54,6 +54,15 @@ if ($Status -or $History) {
 # ------------------------------------------------------------------------------------------------ 1. GitHub up to date?
 Write-Host "==> Checking that your work is on GitHub"
 $branch = "main"
+# The server installs main. On another branch (e.g. feature work), stop with a clear message instead of
+# "commits not pushed": the fixes to deploy are on main.
+$current = (& git rev-parse --abbrev-ref HEAD).Trim()
+if ($current -ne $branch -and -not $Version) {
+    Write-Host "    You are on branch '$current', but the server installs '$branch'." -ForegroundColor Yellow
+    Write-Host "    To deploy fixes:  git switch $branch   (commit or stash your work on '$current' first), then run this again." -ForegroundColor Yellow
+    Write-Host "    To install another commit on purpose:  -Version <commit>" -ForegroundColor Yellow
+    exit 1
+}
 $dirty = & git status --porcelain
 & git fetch -q origin $branch
 if ($LASTEXITCODE) { throw "Could not reach GitHub (git fetch failed)." }
