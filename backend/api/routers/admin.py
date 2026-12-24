@@ -101,9 +101,16 @@ def put_footer(values: dict = Body(...)):
     return shared_footer(S.cfg)
 
 
+IMAGE_TYPES = {".webp", ".png", ".jpg", ".jpeg", ".gif", ".svg"}
+
+
 @router.get("/file")
 def file(path: str, download: bool = True):
+    """Product and ordering images for the editor. Catalogue PDF/Word files are NOT served here: they are
+    downloaded through /api/products/<id>/download, which only offers approved files."""
     p = safe_path(path)
+    if p.suffix.lower() not in IMAGE_TYPES:
+        raise HTTPException(404, "File not found")
     if download:
         audit.log("product.download", "file", "", p.name, f"File: {p.name}")
     return FileResponse(p, filename=p.name if download else None)

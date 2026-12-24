@@ -236,9 +236,10 @@ export default function App() {
           <button
             className={route.view === "products" ? "on" : ""}
             onClick={() => go("products", pid)}
+            title="Products"
           >
             <LayoutGrid size={16} />
-            Products
+            <span className="nav-label">Products</span>
           </button>
           <button
             className={
@@ -248,7 +249,7 @@ export default function App() {
             title="Products waiting for your approval, and the ones you sent"
           >
             <Inbox size={16} />
-            Awaiting approval
+            <span className="nav-label">Awaiting approval</span>
             {todoApprovals > 0 && (
               <span className="nav-count">{todoApprovals}</span>
             )}
@@ -256,33 +257,40 @@ export default function App() {
           <button
             className={route.view === "master" ? "on" : ""}
             onClick={() => go("master")}
+            title="Master Catalogue"
           >
             <BookOpen size={16} />
-            Master Catalogue
+            <span className="nav-label">Master Catalogue</span>
           </button>
           <button
             className={route.view === "settings" ? "on" : ""}
             onClick={() => go("settings")}
+            title="Settings"
           >
             <Settings size={16} />
-            Settings
+            <span className="nav-label">Settings</span>
           </button>
           <button
             className={route.view === "audit" ? "on" : ""}
             onClick={() => go("audit")}
+            title="Audit log"
           >
             <History size={16} />
-            Audit log
+            <span className="nav-label">Audit log</span>
           </button>
         </nav>
         <div className="spacer" />
-        <button className="btn primary" onClick={() => setWizard(true)}>
+        <button
+          className="btn primary new-product"
+          onClick={() => setWizard(true)}
+          title="New product"
+        >
           <Plus size={16} />
-          New product
+          <span className="nav-label">New product</span>
         </button>
         {authOn && <ActAs user={user} />}
         {authOn && (
-          <div className="user-box" title={user.email}>
+          <div className="user-box" title={`${user.name} · ${user.email}`}>
             <span className="avatar">
               {(user.name || user.email)
                 .split(/\s+/)

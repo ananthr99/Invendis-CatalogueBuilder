@@ -18,6 +18,7 @@ export function MasterPage() {
   const [s, setS] = useState<Record<string, any> | null>(null);
   const [inv, setInv] = useState(""); const [sil, setSil] = useState(""); const [outDir, setOutDir] = useState("");
   const [scanned, setScanned] = useState<Scanned[]>([]);
+  const [skipped, setSkipped] = useState<string[]>([]);   // folders left out: not an approved catalogue
   const [prev, setPrev] = useState<{ cover: string; index: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [ok, setOk] = useState(false);
@@ -36,7 +37,7 @@ export function MasterPage() {
     const t = setTimeout(() => {
       setScanning(true);
       api.get(`/api/master-catalogue/scan?output_dir=${encodeURIComponent(outDir)}`)
-        .then((d) => live && setScanned(d.products)).finally(() => live && setScanning(false));
+        .then((d) => { if (live) { setScanned(d.products); setSkipped(d.skipped || []); } }).finally(() => live && setScanning(false));
     }, 400);
     return () => { live = false; clearTimeout(t); };
   }, [outDir]);
@@ -71,7 +72,7 @@ export function MasterPage() {
   return (
     <div className="page-scroll"><div className="page-inner">
       <div><h1 className="page-title">Master Catalogue</h1>
-        <div className="muted">Design the cover and index pages, preview them, then merge every product datasheet into one PDF.</div></div>
+        <div className="muted">Design the cover and index pages, preview them, then merge every <b>approved</b> product datasheet into one PDF.</div></div>
 
       {last && <Card title="Latest Master Catalogue">
         <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
@@ -89,7 +90,7 @@ export function MasterPage() {
         <div className="grid3">
           <Field label="Invendis logo path"><input className="input" value={inv} onChange={(e) => setInv(e.target.value)} /></Field>
           <Field label="SILBO logo path"><input className="input" value={sil} onChange={(e) => setSil(e.target.value)} /></Field>
-          <Field label="Output folder" hint={scanning ? "Scanning the output folder…" : `${scanned.length} product PDFs found`}><input className="input" value={outDir} onChange={(e) => setOutDir(e.target.value)} /></Field>
+          <Field label="Output folder" hint={scanning ? "Scanning the output folder…" : `${scanned.length} approved datasheets found`}><input className="input" value={outDir} onChange={(e) => setOutDir(e.target.value)} /></Field>
         </div>
       </Card>
 
@@ -114,7 +115,8 @@ export function MasterPage() {
                   {knownCats.map((c) => <option key={c}>{c}</option>)}</select></td></tr>
             ))}</tbody></table></div>
             : scanning ? <div className="small muted row" style={{ gap: 6 }}><Loader2 size={14} className="spin" />Reading the product PDFs in the output folder…</div>
-            : <div className="small muted">(Output folder not found or empty — set it above to load products.)</div>}
+            : <div className="small muted">(No approved datasheets in this folder yet — approve products first, or check the output folder above.)</div>}
+          {skipped.length > 0 && <Alert kind="info">Left out because they aren't approved (never approved, renamed or deleted products, or files copied in by hand): {skipped.join(", ")}</Alert>}
         </div>
       </Card>
 

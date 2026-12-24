@@ -500,6 +500,31 @@ export function ProductPage({
                 files are produced when it is approved.
               </div>
             )}
+            {data.entry && (data.entry.pdf_exists || data.entry.docx_exists) && (
+              <div className="row" style={{ gap: 6 }}>
+                <span className="small muted">
+                  Last approved version (until this one is approved):
+                </span>
+                {data.entry.pdf_exists && (
+                  <a
+                    className="btn sm"
+                    href={apiUrl(`/api/products/${pid}/download/pdf`)}
+                  >
+                    <Download size={13} />
+                    PDF
+                  </a>
+                )}
+                {data.entry.docx_exists && (
+                  <a
+                    className="btn sm"
+                    href={apiUrl(`/api/products/${pid}/download/docx`)}
+                  >
+                    <FileDown size={13} />
+                    Word
+                  </a>
+                )}
+              </div>
+            )}
             {(mine || user.role === "management") && (
               <div className="row">
                 <button className="btn" onClick={withdraw}>
@@ -646,7 +671,7 @@ export function ProductPage({
                 {data.can_approve
                   ? "approve again"
                   : "send it for approval again"}{" "}
-                to replace the delivered files, or keep them as they are.
+                to replace the approved files, or keep them as they are.
               </span>
               <button
                 className="btn sm"
@@ -665,7 +690,7 @@ export function ProductPage({
           )}
           {reopened && (data.entry!.pdf_exists || data.entry!.docx_exists) && (
             <div className="row" style={{ gap: 6 }}>
-              <span className="small muted">Delivered version:</span>
+              <span className="small muted">Last approved version:</span>
               {data.entry!.pdf_exists && (
                 <a
                   className="btn sm"
@@ -757,6 +782,12 @@ export function ProductPage({
                       : "Send for approval"}
                 </button>
               </div>
+            </div>
+          )}
+          {!data.entry && (
+            <div className="small muted">
+              <Lock size={12} style={{ verticalAlign: -1 }} /> PDF and Word
+              downloads become available once it's approved.
             </div>
           )}
           {(unresolved.length > 0 || !rec.image || missingUc > 0) && (

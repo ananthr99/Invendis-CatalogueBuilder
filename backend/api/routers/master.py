@@ -10,7 +10,7 @@ import pymupdf
 from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import FileResponse
 
-from core import mc_state
+from core import completed, mc_state
 from core.assemble import _prepare_logos, build_cover_pdf, build_index_pdf, build_master_catalogue, scan_output_dir
 from core.sources import ROOT, relocate
 
@@ -52,12 +52,24 @@ def _abs(p):
 
 
 def _scan(output_dir):
+    """The approved datasheets in the output folder (the Master Catalogue is built from these only)."""
     try:
         d = _abs(output_dir)
-        rows = scan_output_dir(d) if d and Path(d).exists() else []
+        rows = scan_output_dir(d, completed.approved_folders(S.work)) if d and Path(d).exists() else []
     except Exception:
         rows = []
     return [{"page": pg, "pdf": pdf, "product": name, "category": cat} for pg, pdf, name, cat in sorted(rows)]
+
+
+def _skipped(output_dir):
+    """Folders in the output folder that are left out because they aren't an approved catalogue
+    (never approved, deleted or renamed products, files copied in by hand)."""
+    d = _abs(output_dir)
+    if not d or not Path(d).is_dir():
+        return []
+    ok = completed.approved_folders(S.work)
+    return sorted(f.name for f in Path(d).iterdir()
+                  if f.is_dir() and str(f.resolve()) not in ok and (any(f.glob("*.pdf")) or any(f.glob("master/*.pdf"))))
 
 
 @router.get("")
@@ -86,7 +98,7 @@ def download():
 
 @router.get("/scan")
 def scan(output_dir: str):
-    return {"products": _scan(output_dir)}
+    return {"products": _scan(output_dir), "skipped": _skipped(output_dir)}
 
 
 @router.put("/settings")
@@ -127,7 +139,8 @@ def _build(progress, body):
     out_pdf = str(Path(out_dir).parent / _safe_filename(body.get("filename")))
     res = build_master_catalogue(output_dir=out_dir, out_pdf=out_pdf, invendis_logo=_abs(body.get("inv_logo")),
                                  silbo_logo=_abs(body.get("sil_logo")), work_dir=str(S.work),
-                                 progress_callback=progress, settings=body["settings"])
+                                 progress_callback=progress, settings=body["settings"],
+                                 only=completed.approved_folders(S.work))     # approved datasheets only
     res["pdf_name"] = Path(res["pdf"]).name
     res["built_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     keep = {k: res.get(k) for k in ("pdf", "pdf_name", "built_at", "page_count", "product_count", "categories")}

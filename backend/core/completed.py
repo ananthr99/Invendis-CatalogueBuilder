@@ -34,11 +34,27 @@ def save(work_dir, reg):
     _path(work_dir).write_text(json.dumps(reg, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def mark(work_dir, pid, name, pdf="", docx="", source="app", when=None):
+def mark(work_dir, pid, name, pdf="", docx="", source="app", when=None, approval=None):
+    """approval = {"by": {email, name}, "at": ISO time, "requested_by": {email, name} | None} when someone approved
+    it in the app; a rebuild (approval=None) keeps the previous approval, since the content was approved then."""
     reg = load(work_dir)
+    prev = reg.get(pid) or {}
     reg[pid] = {"name": name, "pdf": str(pdf or ""), "docx": str(docx or ""), "source": source,
                 "generated_at": when or datetime.now().isoformat(timespec="seconds"), "locked": True}
+    if approval or prev.get("approval"):
+        reg[pid]["approval"] = approval or prev["approval"]
     save(work_dir, reg)
+
+
+def approved_folders(work_dir):
+    """Folders holding an approved (delivered) catalogue: output/<NAME>/ of every register entry whose PDF exists.
+    The Master Catalogue is built from these only."""
+    out = set()
+    for e in load(work_dir).values():
+        pdf = Path(e.get("pdf") or "")
+        if e.get("pdf") and pdf.is_file():
+            out.add(str(pdf.resolve().parent))
+    return out
 
 
 def set_locked(work_dir, pid, locked):

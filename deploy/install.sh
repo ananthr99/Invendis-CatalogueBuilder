@@ -249,6 +249,7 @@ set_env SESSION_HOURS "$HOURS"
 set_env COOKIE_SECURE 1                     # the website is HTTPS
 set_env COOKIE_SAMESITE lax
 sed -i -E '/^AUTH_DISABLED=/d' "$ENV"       # never on a server
+sed -i -E '/^DEV_ACT_AS=/d' "$ENV"          # the local "Act as" testing switch: never on a server
 chown "$USR:$USR" "$ENV"; chmod 600 "$ENV"
 [[ -n $TENANT && -n $CLIENT ]] ||
   TODO+=("Microsoft sign-in is not set up, so nobody can sign in: put AZURE_TENANT_ID and AZURE_CLIENT_ID in $CONF, then run: sudo catalogue-deploy")

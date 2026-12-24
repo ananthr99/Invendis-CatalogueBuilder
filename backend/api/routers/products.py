@@ -126,12 +126,15 @@ def approve(pid: str, request: Request, rec: dict = Body(...)):
     out_dir = Path(S.P["output_dir"]) / safe_name(rec)
     info = build_catalogue(rec, S.cfg, out_dir)
     info["docx"] = build_docx(rec, S.cfg, out_dir, info)
+    me = _me(request)
     with LOCK:
         rec["status"] = "approved"
         rec["approved_at"] = rec["updated"] = datetime.now().isoformat(timespec="seconds")
         S.store.save_approved(rec)
-        completed.mark(S.work, pid, rec["name"], info["pdf"], info["docx"], "app")
         rv = reviews.get(S.work, pid)
+        approval = {"by": {"email": me.get("email", ""), "name": me.get("name") or me.get("email", "")},
+                    "at": rec["approved_at"], "requested_by": rv["by"] if rv else None}
+        completed.mark(S.work, pid, rec["name"], info["pdf"], info["docx"], "app", approval=approval)
         reviews.clear(S.work, pid)
     audit.log("product.approve", "product", pid, rec["name"], f"Built {Path(info['pdf']).name} and Word",
               {"pdf": Path(info["pdf"]).name, "docx": Path(info["docx"]).name,

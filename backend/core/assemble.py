@@ -132,8 +132,9 @@ def extract_page_number(pdf_path: str) -> int:
 # ---------------------------------------------------------------------------
 # 2. Scan output directory → sorted list of (page_no, pdf_path, name, category)
 # ---------------------------------------------------------------------------
-def scan_output_dir(output_dir: str) -> list[tuple[int, str, str, str]]:
-    """Return a list of tuples sorted by page number."""
+def scan_output_dir(output_dir: str, only: Optional[set] = None) -> list[tuple[int, str, str, str]]:
+    """Return a list of tuples sorted by page number.
+    only: the folders to use (resolved paths, e.g. the approved catalogues); None = every folder."""
     if pymupdf is None:
         raise RuntimeError("pymupdf is not installed — run: pip install pymupdf")
 
@@ -142,6 +143,8 @@ def scan_output_dir(output_dir: str) -> list[tuple[int, str, str, str]]:
 
     for folder in base.iterdir():
         if not folder.is_dir():
+            continue
+        if only is not None and str(folder.resolve()) not in only:
             continue
         # prefer the copy with the page number (master/<NAME>_Catalogue_master.pdf); catalogues built before the
         # single-product downloads dropped their page number have only the one PDF, which still has it
@@ -628,16 +631,17 @@ def build_master_catalogue(
     work_dir: str = "work",
     progress_callback=None,
     settings: Optional[dict] = None,
+    only: Optional[set] = None,
 ) -> dict:
-    """Build the complete master catalogue PDF."""
+    """Build the complete master catalogue PDF (only: the product folders to include, see scan_output_dir)."""
     tmp = tempfile.mkdtemp()
 
     if progress_callback:
         progress_callback(0.05, "Scanning product PDFs…")
 
-    products = scan_output_dir(output_dir)
+    products = scan_output_dir(output_dir, only)
     if not products:
-        raise ValueError(f"No product PDFs found in {output_dir}")
+        raise ValueError(f"No approved product PDFs found in {output_dir}")
 
     if progress_callback:
         progress_callback(0.15, f"Found {len(products)} products — preparing logos…")
