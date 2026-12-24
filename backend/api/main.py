@@ -20,7 +20,7 @@ from fastapi import Depends, FastAPI, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
 from . import audit, auth  # noqa: E402
-from .routers import admin, audit_log, library, master, products, records  # noqa: E402
+from .routers import admin, approvals, audit_log, library, master, products, records  # noqa: E402
 
 app = FastAPI(title="Invendis Catalogue Builder API", version="1.0")
 
@@ -29,7 +29,7 @@ if origins:
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 app.include_router(auth.router)                                   # public: sign-in endpoints
-for r in (products, records, library, admin, master, audit_log):              # everything else needs an allowed, signed-in user
+for r in (products, approvals, records, library, admin, master, audit_log):              # everything else needs an allowed, signed-in user
     app.include_router(r.router, dependencies=[Depends(auth.current_user)])
 
 if auth.DISABLED:
@@ -42,6 +42,8 @@ elif not auth.CONFIGURED:
 async def who_is_asking(request: Request, call_next):
     """Remember who makes this request (and from where) so the audit log can record it."""
     user = auth.DEV_USER if auth.DISABLED else auth.read_session(request.cookies.get(auth.COOKIE))
+    if user:
+        user = auth._act_as(request, user)     # local testing: record the person being acted as (DEV_ACT_AS)
     ip = (request.headers.get("x-forwarded-for", "").split(",")[0].strip()
           or (request.client.host if request.client else ""))
     token = audit.CTX.set({"user": user, "ip": ip})

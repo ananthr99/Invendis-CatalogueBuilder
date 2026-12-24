@@ -3,15 +3,15 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from core import completed, custom_products
+from core import completed, custom_products, reviews
 from core.docx_export import build_docx
 from core.render import build_catalogue, safe_name
 from core.sources import content_key, find_images
 
-from .. import audit
+from .. import audit, auth, roles
 from ..state import (LOCK, S, SOURCE_TEXT, deep, fresh_record, get_master, get_product, is_locked, next_to_review,
                      pdf_page_png, products, working_record)
 
@@ -23,6 +23,25 @@ _VOLATILE = {"updated", "status", "approved_at", "created", "conflicts", "_built
 def _name(pid):
     j = products().get(pid) or {}
     return j.get("name", pid)
+
+
+def _me(request: Request) -> dict:
+    """The signed-in user with role (set by auth.current_user; the local user when sign-in is off)."""
+    return getattr(request.state, "user", None) or auth.DEV_USER
+
+
+def _can_approve(me: dict, cat: str) -> bool:
+    return me.get("role") == "management" or roles.can_approve(me.get("email", ""), cat)
+
+
+def _check_editable(pid):
+    """No changes while the product waits for approval (after "changes requested" it is editable again)."""
+    if reviews.is_pending(S.work, pid):
+        raise HTTPException(409, "This product is waiting for approval. Withdraw it to make changes.")
+
+
+# sections an approver can comment on (the editor's step names; "general" is separate)
+REVIEW_SECTIONS = ("header", "tiles", "hardware", "software", "ordering", "physical", "compliance", "footer", "layout")
 
 
 def _changed_sections(new, old):
@@ -42,12 +61,12 @@ def _summary(pid, j, status):
 def list_products():
     prods = products()
     items = [_summary(pid, j, S.store.status(pid)) for pid, j in prods.items()]
-    counts = {k: sum(i["status"] == k for i in items) for k in ("approved", "edited", "draft", "new")}
+    counts = {k: sum(i["status"] == k for i in items) for k in ("pending", "changes", "approved", "edited", "draft", "new")}
     return {"products": items, "counts": counts}
 
 
 @router.get("/{pid}")
-def open_product(pid: str):
+def open_product(pid: str, request: Request):
     """Everything the product page needs: locked view (delivered files) or the editable record."""
     j = get_product(pid)
     entry = completed.load(S.work).get(pid)
@@ -62,6 +81,11 @@ def open_product(pid: str):
     out["locked"] = bool(entry and entry.get("locked", True))
     if not out["locked"]:
         out["record"] = working_record(pid)
+    out["can_approve"] = _can_approve(_me(request), j.get("cat", ""))
+    out["approvers"] = roles.approvers_for(j.get("cat", ""))
+    rv = reviews.get(S.work, pid)
+    if rv:
+        out["review"] = rv
     return out
 
 
@@ -74,6 +98,7 @@ def save_draft(pid: str, rec: dict = Body(...)):
     with LOCK:
         if is_locked(pid):
             raise HTTPException(409, "This product is completed and locked. Reopen it to edit.")
+        _check_editable(pid)
         cur = S.store.draft(pid) or S.store.approved(pid)
         changed = cur is None or content_key(rec) != content_key(cur) or rec.get("density") != cur.get("density")
         if changed:
@@ -87,9 +112,13 @@ def save_draft(pid: str, rec: dict = Body(...)):
 
 
 @router.post("/{pid}/approve")
-def approve(pid: str, rec: dict = Body(...)):
-    """Approve & build: PDF + HTML + Word into output/<NAME>/, then lock the product as completed."""
-    get_product(pid)
+def approve(pid: str, request: Request, rec: dict = Body(...)):
+    """Approve & build: PDF + HTML + Word into output/<NAME>/, then lock the product as completed.
+    Only an approver for the product's category or management; editors send it for approval instead."""
+    j = get_product(pid)
+    if not _can_approve(_me(request), j.get("cat", "")):
+        raise HTTPException(403, "Only an approver for this category or management can approve. "
+                                 "Send it for approval instead.")
     if [c for c in rec.get("conflicts") or [] if not c.get("choice")]:
         raise HTTPException(400, "Resolve the source differences first (Sources).")
     if is_locked(pid):
@@ -102,12 +131,82 @@ def approve(pid: str, rec: dict = Body(...)):
         rec["approved_at"] = rec["updated"] = datetime.now().isoformat(timespec="seconds")
         S.store.save_approved(rec)
         completed.mark(S.work, pid, rec["name"], info["pdf"], info["docx"], "app")
+        rv = reviews.get(S.work, pid)
+        reviews.clear(S.work, pid)
     audit.log("product.approve", "product", pid, rec["name"], f"Built {Path(info['pdf']).name} and Word",
               {"pdf": Path(info["pdf"]).name, "docx": Path(info["docx"]).name,
-               "density": info.get("density", 1), "overflow_px": info.get("overflow_px", 0)})
+               "density": info.get("density", 1), "overflow_px": info.get("overflow_px", 0),
+               "requested_by": rv["by"]["email"] if rv else None})
     return {"info": {"density": info.get("density", 1), "overflow_px": info.get("overflow_px", 0),
                      "pdf_name": Path(info["pdf"]).name, "docx_name": Path(info["docx"]).name},
             "status": S.store.status(pid), "next_to_review": next_to_review(pid)}
+
+@router.post("/{pid}/submit")
+def submit(pid: str, request: Request, body: dict = Body(...)):
+    """Send for approval: {"record": {...}, "note": "..."}. The record is saved as the draft and editing is
+    locked until it is approved or withdrawn."""
+    j = get_product(pid)
+    rec = body.get("record") or {}
+    if rec.get("id") != pid:
+        raise HTTPException(400, "Record id does not match the product.")
+    if [c for c in rec.get("conflicts") or [] if not c.get("choice")]:
+        raise HTTPException(400, "Resolve the source differences first (Sources).")
+    cat = j.get("cat", "")
+    with LOCK:
+        if is_locked(pid):
+            raise HTTPException(409, "This product is completed and locked. Reopen it to make changes.")
+        if reviews.is_pending(S.work, pid):
+            raise HTTPException(409, "This product is already waiting for approval.")
+        rec["updated"] = datetime.now().isoformat(timespec="seconds")
+        rec["status"] = "draft"
+        S.store.save_draft(rec)
+        approvers = roles.approvers_for(cat)
+        rv = reviews.submit(S.work, pid, rec.get("name") or j.get("name", pid), cat, _me(request),
+                            str(body.get("note") or ""), approvers)
+    audit.log("product.submit", "product", pid, rv["name"],
+              f"To {', '.join(approvers)}" if approvers else "No approvers listed (approvers.txt)",
+              {"category": cat, "approvers": approvers, "note": rv["note"]})
+    return {"status": S.store.status(pid)}
+
+
+@router.post("/{pid}/withdraw")
+def withdraw(pid: str, request: Request):
+    """Take a product back from approval so it can be edited again: the person who sent it, or management."""
+    j = get_product(pid)
+    rv = reviews.get(S.work, pid)
+    if not rv or rv.get("state", "pending") != "pending":
+        raise HTTPException(409, "This product isn't waiting for approval.")
+    me = _me(request)
+    if me.get("email", "").lower() != rv["by"]["email"].lower() and me.get("role") != "management":
+        raise HTTPException(403, f"Only {rv['by']['name']} (who sent it) or management can withdraw it.")
+    with LOCK:
+        reviews.clear(S.work, pid)
+    audit.log("product.withdraw", "product", pid, j.get("name", pid), f"Sent by {rv['by']['name']}")
+    return {"status": S.store.status(pid)}
+
+
+@router.post("/{pid}/request-changes")
+def request_changes(pid: str, request: Request, body: dict = Body(...)):
+    """The approver sends it back: {"comments": {section: text}, "general": "..."} (at least one comment).
+    The product becomes editable again, with the comments shown to the editor."""
+    j = get_product(pid)
+    me = _me(request)
+    if not _can_approve(me, j.get("cat", "")):
+        raise HTTPException(403, "Only an approver for this category or management can request changes.")
+    raw = body.get("comments") or {}
+    comments = {k: str(raw[k]).strip()[:2000] for k in REVIEW_SECTIONS if str(raw.get(k) or "").strip()}
+    general = str(body.get("general") or "").strip()[:4000]
+    if not comments and not general:
+        raise HTTPException(400, "Write at least one comment so the editor knows what to change.")
+    with LOCK:
+        if not reviews.is_pending(S.work, pid):
+            raise HTTPException(409, "This product isn't waiting for approval.")
+        rv = reviews.request_changes(S.work, pid, me, comments, general)
+    parts = list(comments) + (["general"] if general else [])
+    audit.log("product.changes", "product", pid, j.get("name", pid),
+              f"Sent back to {rv['by']['name']}: {', '.join(parts)}",
+              {"comments": comments, "general": general, "requested_by": rv["by"]["email"]})
+    return {"status": S.store.status(pid)}
 
 
 @router.post("/{pid}/reopen")
@@ -121,6 +220,7 @@ def reopen(pid: str):
 @router.post("/{pid}/keep-delivered")
 def keep_delivered(pid: str):
     """Lock again without building anything; edits stay saved as a draft."""
+    _check_editable(pid)
     with LOCK:
         completed.set_locked(S.work, pid, True)
     audit.log("product.keep_delivered", "product", pid, _name(pid), "Locked again without rebuilding")
@@ -131,6 +231,7 @@ def keep_delivered(pid: str):
 def discard(pid: str):
     """Discard my edits and rebuild from sources."""
     j = get_product(pid)
+    _check_editable(pid)
     with LOCK:
         S.store.discard_draft(pid)
     audit.log("product.discard", "product", pid, j.get("name", pid), "Edits discarded, rebuilt from sources")
@@ -141,6 +242,7 @@ def discard(pid: str):
 def reimport(pid: str, body: dict = Body(...)):
     """Rebuild the record from the chosen Master Catalogue pages (edits are discarded)."""
     j = get_product(pid)
+    _check_editable(pid)
     mc = get_master()
     if not mc:
         raise HTTPException(400, "Master Catalogue PDF not found.")
@@ -177,6 +279,7 @@ def _save_upload(up: UploadFile, stem: str, replace_glob: str | None = None):
 @router.post("/{pid}/image")
 def upload_image(pid: str, file: UploadFile = File(...)):
     get_product(pid)
+    _check_editable(pid)
     path = _save_upload(file, pid)
     audit.log("product.image", "product", pid, _name(pid), Path(path).name)
     return {"path": path}
@@ -185,6 +288,7 @@ def upload_image(pid: str, file: UploadFile = File(...)):
 @router.post("/{pid}/ordering-image")
 def upload_ordering_image(pid: str, file: UploadFile = File(...)):
     get_product(pid)
+    _check_editable(pid)
     path = _save_upload(file, f"{pid}_ordering", f"{pid}_ordering.*")
     audit.log("product.ordering_image", "product", pid, _name(pid), Path(path).name)
     return {"path": path}
@@ -292,6 +396,7 @@ def delete_product(pid: str):
         S.store.discard_draft(pid)
         (Path(S.work) / "approved" / f"{pid}.json").unlink(missing_ok=True)
         completed.remove(S.work, pid)
+        reviews.clear(S.work, pid)
         m = S.store.mappings()
         if m.pop(pid, None) is not None:
             S.store._write(S.store.map_file, m)

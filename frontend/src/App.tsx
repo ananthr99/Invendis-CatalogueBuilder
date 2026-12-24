@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   History,
+  Inbox,
   LayoutGrid,
   Loader2,
   PanelLeftClose,
@@ -10,7 +11,8 @@ import {
   Search,
   Settings,
 } from "lucide-react";
-import { api, Meta, ProductSummary, Status } from "./api";
+import { api, Approvals, Meta, ProductSummary, Status } from "./api";
+import { ApprovalsPage, ReviewScreen } from "./ApprovalsPage";
 import { ProductPage } from "./ProductPage";
 import { NewProductWizard } from "./NewProductWizard";
 import { SettingsPage } from "./SettingsPage";
@@ -31,17 +33,26 @@ const roleHint = (u: User) =>
       ? `Approver for: ${(u.categories || []).join(", ")}`
       : "Editor: edits catalogues and sends them for approval";
 
-type View = "products" | "master" | "settings" | "audit";
+type View =
+  | "products"
+  | "approvals"
+  | "review"
+  | "master"
+  | "settings"
+  | "audit";
 const FILTERS: [string, string, (s: Status) => boolean][] = [
   ["all", "All", () => true],
-  ["todo", "To do", (s) => s === "new" || s === "draft"],
+  ["todo", "To do", (s) => s === "new" || s === "draft" || s === "changes"],
+  ["pending", "Awaiting approval", (s) => s === "pending"],
   ["edited", "Reopened", (s) => s === "edited"],
   ["approved", "Completed", (s) => s === "approved"],
 ];
 
 function readHash(): { view: View; pid: string | null } {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
-  if (h === "master" || h === "settings") return { view: h, pid: null };
+  if (h === "master" || h === "settings" || h === "approvals")
+    return { view: h, pid: null };
+  if (h.startsWith("review/")) return { view: "review", pid: h.slice(7) }; // #/review/<product id>
   if (h === "audit" || h.startsWith("audit/"))
     return { view: "audit", pid: h.slice(6) || null }; // #/audit/<product id>
   return { view: "products", pid: h.startsWith("p/") ? h.slice(2) : null };
@@ -84,6 +95,18 @@ export default function App() {
     async () => setMeta(await api.get<Meta>("/api/meta")),
     [],
   );
+  // what waits for this person (Awaiting approval tab and its count)
+  const [approvals, setApprovals] = useState<Approvals | null>(null);
+  const refreshApprovals = useCallback(async () => {
+    try {
+      setApprovals(await api.get<Approvals>("/api/approvals"));
+    } catch {
+      /* the tab shows its own loading state */
+    }
+  }, []);
+  const refreshAll = useCallback(async () => {
+    await Promise.all([refreshList(), refreshApprovals()]);
+  }, [refreshList, refreshApprovals]);
   useEffect(() => {
     (async () => {
       try {
@@ -93,7 +116,7 @@ export default function App() {
           toast(
             `Found ${found.length} catalogue(s) already generated — marked as completed and locked.`,
           );
-        await Promise.all([refreshMeta(), refreshList()]);
+        await Promise.all([refreshMeta(), refreshList(), refreshApprovals()]);
       } catch (e: any) {
         setErr(e.message);
       }
@@ -111,8 +134,8 @@ export default function App() {
         ? pid
           ? `/p/${pid}`
           : "/"
-        : view === "audit" && pid
-          ? `/audit/${pid}`
+        : (view === "audit" || view === "review") && pid
+          ? `/${view}/${pid}`
           : `/${view}`;
   };
   const pid =
@@ -170,6 +193,11 @@ export default function App() {
     [list],
   );
   const done = list.filter((p) => p.status === "approved").length;
+  // needs this person's action: products to approve, and their own products sent back with changes
+  const todoApprovals = approvals
+    ? approvals.to_review.length +
+      approvals.mine.filter((m) => m.state === "changes").length
+    : 0;
 
   if (err)
     return (
@@ -213,6 +241,19 @@ export default function App() {
             Products
           </button>
           <button
+            className={
+              route.view === "approvals" || route.view === "review" ? "on" : ""
+            }
+            onClick={() => go("approvals")}
+            title="Products waiting for your approval, and the ones you sent"
+          >
+            <Inbox size={16} />
+            Awaiting approval
+            {todoApprovals > 0 && (
+              <span className="nav-count">{todoApprovals}</span>
+            )}
+          </button>
+          <button
             className={route.view === "master" ? "on" : ""}
             onClick={() => go("master")}
           >
@@ -239,6 +280,7 @@ export default function App() {
           <Plus size={16} />
           New product
         </button>
+        {authOn && <ActAs user={user} />}
         {authOn && (
           <div className="user-box" title={user.email}>
             <span className="avatar">
@@ -376,6 +418,14 @@ export default function App() {
             </div>
             <div className="legend">
               <span>
+                <i className="dot pending" />
+                awaiting approval
+              </span>
+              <span>
+                <i className="dot changes" />
+                changes requested
+              </span>
+              <span>
                 <i className="dot approved" />
                 completed (locked)
               </span>
@@ -403,7 +453,7 @@ export default function App() {
                 meta={meta}
                 names={names}
                 nav={{ prev: ordered[i - 1]?.id, next: ordered[i + 1]?.id }}
-                onStatus={refreshList}
+                onStatus={refreshAll}
                 goTo={(id) => go("products", id)}
                 refreshMeta={refreshMeta}
                 onDeleted={async () => {
@@ -417,6 +467,27 @@ export default function App() {
                 create a new product.
               </div>
             ))}
+          {route.view === "approvals" && (
+            <ApprovalsPage
+              data={approvals}
+              refresh={refreshApprovals}
+              review={(id) => go("review", id)}
+              openProduct={(id) => go("products", id)}
+            />
+          )}
+          {route.view === "review" && route.pid && (
+            <ReviewScreen
+              key={route.pid}
+              pid={route.pid}
+              name={names[route.pid] || route.pid}
+              onBack={() => go("approvals")}
+              onDone={async () => {
+                await refreshAll();
+                go("approvals");
+              }}
+              openProduct={(id) => go("products", id)}
+            />
+          )}
           {route.view === "master" && <MasterPage />}
           {route.view === "settings" && (
             <SettingsPage
@@ -450,5 +521,36 @@ export default function App() {
         />
       )}
     </div>
+  );
+}
+
+/** Local testing (backend DEV_ACT_AS=1): act as another listed person. Hidden when the backend says 404. */
+function ActAs({ user }: { user: User }) {
+  const [people, setPeople] = useState<string[] | null>(null);
+  useEffect(() => {
+    api
+      .get<{ people: string[] }>("/api/auth/act-as")
+      .then((d) => setPeople(d.people))
+      .catch(() => setPeople(null));
+  }, []);
+  if (!people) return null;
+  const pick = async (email: string) => {
+    await api.post("/api/auth/act-as", { email });
+    location.reload();
+  };
+  return (
+    <select
+      className={`act-as ${user.real_email ? "on" : ""}`}
+      value={user.real_email ? user.email : ""}
+      onChange={(e) => pick(e.target.value)}
+      title="Local testing only: see the app as another person"
+    >
+      <option value="">Act as: myself</option>
+      {people.map((p) => (
+        <option key={p} value={p}>
+          Act as: {p}
+        </option>
+      ))}
+    </select>
   );
 }

@@ -131,8 +131,12 @@ class Store:
         (self.dir / "drafts" / f"{pid}.json").unlink(missing_ok=True)
 
     def status(self, pid):
-        """approved = completed & locked (catalogue delivered; not rebuilt) · edited = reopened for changes, or
-        approved with unapproved changes · draft = work in progress, never approved · new = not started."""
+        """pending = sent for approval, waiting (work/reviews.json) · approved = completed & locked (catalogue
+        delivered; not rebuilt) · edited = reopened for changes, or approved with unapproved changes ·
+        draft = work in progress, never approved · new = not started."""
+        rv = self._read(self.dir / "reviews.json", {}).get(pid)
+        if rv:
+            return rv.get("state", "pending")
         reg = self._read(self.dir / "completed.json", {})
         e = reg.get(pid)
         if e:

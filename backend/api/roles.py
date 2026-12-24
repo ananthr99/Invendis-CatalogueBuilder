@@ -104,3 +104,8 @@ def is_listed(email: str) -> bool:
 def describe(email: str) -> dict:
     """What the frontend shows next to the user's name."""
     return {"role": role_of(email), "categories": approver_categories(email)}
+
+
+def everyone() -> list[str]:
+    """Every email in the approvers file (approvers and management)."""
+    return sorted({e for lst in _load()["people"].values() for e in lst})

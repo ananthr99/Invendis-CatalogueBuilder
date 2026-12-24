@@ -26,6 +26,7 @@ export interface User {
   name: string;
   role?: Role;
   categories?: string[];
+  real_email?: string; // set while using the local "Act as" switch
 }
 
 interface AuthCtx {
@@ -44,6 +45,28 @@ type State =
   | { kind: "error"; message: string };
 
 const SCOPES = ["openid", "profile", "email"];
+
+// The Microsoft sign-in page returns to the site's root, which drops the "#/..." part of the address
+// (e.g. the approval email's link to #/approvals). Remember it before leaving and put it back on return.
+const RETURN_KEY = "cb-return-to";
+function rememberPlace() {
+  try {
+    if (location.hash && location.hash !== "#/")
+      sessionStorage.setItem(RETURN_KEY, location.hash);
+  } catch {
+    /* private window */
+  }
+}
+function restorePlace() {
+  try {
+    const h = sessionStorage.getItem(RETURN_KEY);
+    sessionStorage.removeItem(RETURN_KEY);
+    if (h?.startsWith("#/"))
+      history.replaceState(null, "", location.pathname + location.search + h);
+  } catch {
+    /* private window */
+  }
+}
 
 async function call(method: string, path: string, body?: unknown) {
   const r = await fetch(apiUrl(path), {
@@ -130,7 +153,10 @@ async function start(): Promise<{ state: State; enabled: boolean }> {
     const r = await call("POST", "/api/auth/login", {
       id_token: result.idToken,
     });
-    if (r.ok) return { enabled, state: { kind: "in", user: r.data.user } };
+    if (r.ok) {
+      restorePlace();
+      return { enabled, state: { kind: "in", user: r.data.user } };
+    }
     return {
       enabled,
       state:
@@ -188,6 +214,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setBusy(true);
     try {
       if (pickAccount) await msal.clearCache();
+      rememberPlace();
       await msal.loginRedirect({ scopes: SCOPES, prompt: "select_account" }); // leaves the page
     } catch (e: any) {
       setBusy(false);

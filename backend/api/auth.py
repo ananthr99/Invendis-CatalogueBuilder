@@ -17,7 +17,9 @@ Settings (environment variables, or backend/.env — see .env.example):
   SESSION_HOURS       how long a sign-in lasts (default 12)
   COOKIE_SECURE       1 = cookie only over HTTPS (set this in production behind HTTPS)
   COOKIE_SAMESITE     lax (default) | none (only when the frontend calls the backend on another site via VITE_API_URL)
-  AUTH_DISABLED       1 = no sign-in at all (local development only; everyone is allowed)"""
+  AUTH_DISABLED       1 = no sign-in at all (local development only; everyone is allowed)
+  DEV_ACT_AS          1 = "Act as" switch in the top bar to test other people's roles (local only; off with COOKIE_SECURE)"""
+
 import base64
 import hashlib
 import hmac
@@ -46,6 +48,9 @@ COOKIE_SAMESITE = os.environ.get("COOKIE_SAMESITE", "lax").strip().lower() or "l
 ALLOWED_FILE = Path(os.environ.get("ALLOWED_USERS_FILE") or BACKEND / "allowed_users.txt")
 if not ALLOWED_FILE.is_absolute():
     ALLOWED_FILE = BACKEND / ALLOWED_FILE
+# Local testing only. The server sets COOKIE_SECURE=1, which always turns this off.
+DEV_ACT_AS = os.environ.get("DEV_ACT_AS", "").strip().lower() in ("1", "true", "yes") and not COOKIE_SECURE
+ACT_COOKIE = "cs_act_as"
 
 
 def _secret() -> bytes:
@@ -143,6 +148,21 @@ def _set_cookie(resp: Response, value: str):
 
 DEV_USER = {"email": "local@dev", "name": "Local user (sign-in disabled)", "role": "management", "categories": []}
 
+
+def _test_people() -> list[str]:
+    """Everyone the "Act as" switch offers: editors (allowed_users.txt), approvers and management."""
+    return sorted(allowed_emails() | set(roles.everyone()))
+
+
+def _act_as(request: Request, user: dict) -> dict:
+    """DEV_ACT_AS=1: act as another listed person, picked in the top bar. The real user stays in real_email."""
+    email = (request.cookies.get(ACT_COOKIE) or "").strip().lower() if DEV_ACT_AS else ""
+    if not email or email == user["email"].lower() or email not in _test_people():
+        return user
+    name = email.split("@")[0].replace(".", " ").replace("_", " ").title()
+    return {"email": email, "name": name, **roles.describe(email), "real_email": user["email"]}
+
+
 def current_user(request: Request) -> dict:
     """FastAPI dependency for every protected route."""
     if DISABLED:
@@ -155,6 +175,7 @@ def current_user(request: Request) -> dict:
     if not is_allowed(user["email"]):
         raise HTTPException(403, f"{user['email']} is not allowed to use Invendis Catalogue Builder.")
     user = {**user, **roles.describe(user["email"])}     # role read fresh each time: approvers.txt edits apply at once
+    user = _act_as(request, user)
     request.state.user = user
     return user
 
@@ -194,6 +215,31 @@ def me(request: Request):
     return {"user": current_user(request)}
 
 
+@router.get("/act-as")
+def act_as_people(request: Request):
+    """The people the "Act as" switch offers (404 when DEV_ACT_AS is off)."""
+    if not DEV_ACT_AS:
+        raise HTTPException(404, "Not available")
+    current_user(request)                                    # must be signed in
+    return {"people": _test_people()}
+
+
+@router.post("/act-as")
+def act_as_set(request: Request, response: Response, body: dict = Body(...)):
+    """{"email": "..."} acts as that person; {"email": ""} goes back to yourself."""
+    if not DEV_ACT_AS:
+        raise HTTPException(404, "Not available")
+    current_user(request)
+    email = str(body.get("email") or "").strip().lower()
+    if not email:
+        response.delete_cookie(ACT_COOKIE, path="/")
+    elif email in _test_people():
+        response.set_cookie(ACT_COOKIE, email, httponly=True, path="/", samesite="lax")
+    else:
+        raise HTTPException(400, f"{email} is not in allowed_users.txt or approvers.txt")
+    return {"ok": True}
+
+
 @router.post("/logout")
 def logout(request: Request, response: Response):
     user = read_session(request.cookies.get(COOKIE))
@@ -201,4 +247,5 @@ def logout(request: Request, response: Response):
         audit.log("auth.signout", "auth", user["email"], user["name"], user=user)
     response.delete_cookie(COOKIE, path="/", secure=COOKIE_SECURE or COOKIE_SAMESITE == "none",
                            samesite=COOKIE_SAMESITE)
+    response.delete_cookie(ACT_COOKIE, path="/")
     return {"ok": True}

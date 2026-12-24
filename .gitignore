@@ -12,3 +12,5 @@ backend/.env
 backend/.session_secret
 backend/allowed_users.txt
 backend/approvers.txt
+# approval requests in progress (data, like the audit log; the server keeps its own)
+backend/work/reviews.json
