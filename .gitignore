@@ -11,3 +11,4 @@ frontend/.env
 backend/.env
 backend/.session_secret
 backend/allowed_users.txt
+backend/approvers.txt

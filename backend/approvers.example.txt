@@ -1,0 +1,15 @@
+# Approval workflow: who approves which product category, and the management team.
+# Copy this file to approvers.txt (same folder) and put the real emails there. approvers.txt is not in git.
+# On the server the real file is /etc/catalogue-builder/approvers.txt.
+#
+# One line per category:   Category: email, email, ...
+# Categories are the product categories in the app (capital letters don't matter):
+#   Router, Gateway, Switch, Intel Based Devices, Energy Meter, Outdoor Unit, PCB, Other
+# A category with no line here is approved by Management.
+# Management can approve every product and is copied (Cc) on every approval email.
+# Changes apply at once, without a restart. Lines starting with # are ignored.
+
+Router:              
+Intel Based Devices: 
+Energy Meter:        
+Management:          

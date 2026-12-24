@@ -12,6 +12,7 @@ Settings (environment variables, or backend/.env — see .env.example):
   AZURE_TENANT_ID     Directory (tenant) ID of the app registration
   AZURE_CLIENT_ID     Application (client) ID of the app registration
   ALLOWED_USERS_FILE  allow-list file (default backend/allowed_users.txt): one email per line, # comments
+  APPROVERS_FILE      approvers per product category + management (default backend/approvers.txt), see api/roles.py
   SESSION_SECRET      random string used to sign the session cookie (default: generated once into .session_secret)
   SESSION_HOURS       how long a sign-in lasts (default 12)
   COOKIE_SECURE       1 = cookie only over HTTPS (set this in production behind HTTPS)
@@ -30,7 +31,7 @@ from pathlib import Path
 import jwt
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 
-from . import audit
+from . import audit, roles
 
 BACKEND = Path(__file__).resolve().parent.parent
 COOKIE = "cs_session"
@@ -79,7 +80,8 @@ def allowed_emails() -> frozenset:
 
 
 def is_allowed(email: str) -> bool:
-    return bool(email) and email.lower() in allowed_emails()
+    """On the editors list (allowed_users.txt), or an approver / management member (approvers.txt)."""
+    return bool(email) and (email.lower() in allowed_emails() or email.lower() in roles.is_listed(email))
 
 
 # ---------------------------------------------------------------- Microsoft ID token
@@ -139,8 +141,7 @@ def _set_cookie(resp: Response, value: str):
                     secure=COOKIE_SECURE or COOKIE_SAMESITE == "none", samesite=COOKIE_SAMESITE)
 
 
-DEV_USER = {"email": "local@dev", "name": "Local user (sign-in disabled)"}
-
+DEV_USER = {"email": "local@dev", "name": "Local user (sign-in disabled)", "role": "management", "categories": []}
 
 def current_user(request: Request) -> dict:
     """FastAPI dependency for every protected route."""
@@ -153,6 +154,7 @@ def current_user(request: Request) -> dict:
         raise HTTPException(401, "Please sign in.")
     if not is_allowed(user["email"]):
         raise HTTPException(403, f"{user['email']} is not allowed to use Invendis Catalogue Builder.")
+    user = {**user, **roles.describe(user["email"])}     # role read fresh each time: approvers.txt edits apply at once
     request.state.user = user
     return user
 
@@ -184,7 +186,7 @@ def login(response: Response, body: dict = Body(...)):
     user = {"email": match, "name": user["name"]}
     _set_cookie(response, make_session(user))
     audit.log("auth.signin", "auth", user["email"], user["name"], user=user)
-    return {"user": user}
+    return {"user": {**user, **roles.describe(user["email"])}}
 
 
 @router.get("/me")
