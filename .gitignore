@@ -27,3 +27,5 @@ backend/work/mail_outbox.json
 backend/work/mail_outbox.tmp
 backend/work/mail/
 backend/var/
+# delivered/approved register (who approved, emails; the server keeps its own; the app rebuilds it from output/)
+backend/work/completed.json
