@@ -39,6 +39,7 @@ ACTIONS = {
     "mail.sent": "Email sent",
     "mail.failed": "Email failed",
     "mail.test": "Sent a test email",
+    "approvers.update": "Changed the users and approvers",
     "product.reopen": "Reopened for editing",
     "product.keep_delivered": "Kept delivered version",
     "product.discard": "Discarded edits",

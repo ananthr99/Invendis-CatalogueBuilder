@@ -3,7 +3,7 @@
 How it works
   1. The frontend signs the user in with Microsoft (MSAL, single-page app, no client secret) and receives an ID token.
   2. It sends that token to POST /api/auth/login. We verify it (Microsoft signature, our tenant, our client id,
-     not expired) and check the user's email against backend/allowed_users.txt.
+     not expired) and check the user's email against the editors list (work/allowed_users.txt) and the approvers.
   3. If allowed we set an HttpOnly session cookie (signed with SESSION_SECRET). Every other /api route requires
      that cookie, so images and downloads (<img>, links) work too, not just fetch() calls.
   4. The allow-list is re-checked on every request, so removing someone from the file locks them out at once.
@@ -11,8 +11,10 @@ How it works
 Settings (environment variables, or backend/.env — see .env.example):
   AZURE_TENANT_ID     Directory (tenant) ID of the app registration
   AZURE_CLIENT_ID     Application (client) ID of the app registration
-  ALLOWED_USERS_FILE  allow-list file (default backend/allowed_users.txt): one email per line, # comments
-  APPROVERS_FILE      approvers per product category + management (default backend/approvers.txt), see api/roles.py
+  ALLOWED_USERS_FILE  editors list (default backend/work/allowed_users.txt): one email per line, # comments;
+                      edited in Settings > Users and approvers
+  APPROVERS_FILE      approvers per product category + management (default backend/work/approvers.txt), see api/roles.py
+  ADMIN_EMAILS        admins (comma-separated): may always sign in and edit the editors and approvers in Settings
   SESSION_SECRET      random string used to sign the session cookie (default: generated once into .session_secret)
   SESSION_HOURS       how long a sign-in lasts (default 12)
   COOKIE_SECURE       1 = cookie only over HTTPS (set this in production behind HTTPS)
@@ -26,6 +28,7 @@ import hmac
 import json
 import os
 import secrets
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -45,9 +48,13 @@ CONFIGURED = bool(TENANT and CLIENT)
 SESSION_SECONDS = int(float(os.environ.get("SESSION_HOURS", "12")) * 3600)
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes")
 COOKIE_SAMESITE = os.environ.get("COOKIE_SAMESITE", "lax").strip().lower() or "lax"
-ALLOWED_FILE = Path(os.environ.get("ALLOWED_USERS_FILE") or BACKEND / "allowed_users.txt")
+ALLOWED_FILE = Path(os.environ.get("ALLOWED_USERS_FILE") or BACKEND / "work" / "allowed_users.txt")
 if not ALLOWED_FILE.is_absolute():
     ALLOWED_FILE = BACKEND / ALLOWED_FILE
+_OLD_ALLOWED = BACKEND / "allowed_users.txt"   # where it used to be: copied over once
+if not os.environ.get("ALLOWED_USERS_FILE") and not ALLOWED_FILE.exists() and _OLD_ALLOWED.exists():
+    ALLOWED_FILE.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(_OLD_ALLOWED, ALLOWED_FILE)
 # Local testing only. The server sets COOKIE_SECURE=1, which always turns this off.
 DEV_ACT_AS = os.environ.get("DEV_ACT_AS", "").strip().lower() in ("1", "true", "yes") and not COOKIE_SECURE
 ACT_COOKIE = "cs_act_as"
@@ -84,9 +91,26 @@ def allowed_emails() -> frozenset:
         return _allow_cache["emails"]
 
 
+def editors() -> list[str]:
+    return sorted(allowed_emails())
+
+
+def save_editors(emails: list[str]):
+    """Write the editors list (atomically). Edited in Settings > Users and approvers."""
+    lines = ["# Editors: who may sign in to Datasheet Builder and edit datasheets, one Microsoft work email per line.",
+             "# Edited in Settings > Users and approvers (admin and management), or by hand. Approvers, management and",
+             "# the admin may sign in without being listed here. Changes apply at once.", "", *emails, ""]
+    ALLOWED_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ALLOWED_FILE.with_suffix(".tmp")
+    tmp.write_text("\n".join(lines), encoding="utf-8")
+    tmp.replace(ALLOWED_FILE)
+    with _allow_lock:
+        _allow_cache["mtime"] = None
+
+
 def is_allowed(email: str) -> bool:
-    """On the editors list (allowed_users.txt), or an approver / management member (approvers.txt)."""
-    return bool(email) and (email.lower() in allowed_emails() or email.lower() in roles.is_listed(email))
+    """An editor (work/allowed_users.txt), an approver / management member (work/approvers.txt), or the admin."""
+    return bool(email) and (email.lower() in allowed_emails() or roles.is_listed(email))
 
 
 # ---------------------------------------------------------------- Microsoft ID token
@@ -146,7 +170,7 @@ def _set_cookie(resp: Response, value: str):
                     secure=COOKIE_SECURE or COOKIE_SAMESITE == "none", samesite=COOKIE_SAMESITE)
 
 
-DEV_USER = {"email": "local@dev", "name": "Local user (sign-in disabled)", "role": "management", "categories": []}
+DEV_USER = {"email": "local@dev", "name": "Local user (sign-in disabled)", "role": "management", "categories": [], "admin": True}
 
 
 def _test_people() -> list[str]:
@@ -236,7 +260,7 @@ def act_as_set(request: Request, response: Response, body: dict = Body(...)):
     elif email in _test_people():
         response.set_cookie(ACT_COOKIE, email, httponly=True, path="/", samesite="lax")
     else:
-        raise HTTPException(400, f"{email} is not in allowed_users.txt or approvers.txt")
+        raise HTTPException(400, f"{email} is not an editor, approver or management member")
     return {"ok": True}
 
 

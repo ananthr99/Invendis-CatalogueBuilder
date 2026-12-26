@@ -11,7 +11,7 @@ GitHub, one command on the server installs the new version.
 | Web server | Nginx serves the website and forwards `/api` to the backend. The Employee Portal (8081, 8443, 8000) and the other application (80, 443) are left alone |
 | Update | `sudo catalogue-deploy`: fetches the latest commit from GitHub and installs it |
 | Data | `/opt/catalogue-builder/app/backend/{work,output,data,assets/logos,config.yaml}`: kept across updates, backed up nightly and before every update |
-| Settings | `/etc/catalogue-builder/catalogue.conf` (address, ports, Microsoft IDs) and `/etc/catalogue-builder/allowed_users.txt` (editors) |
+| Settings | `/etc/catalogue-builder/catalogue.conf` (address, ports, Microsoft IDs, admin). The editors and approvers are edited in the app (Settings > Users and approvers) and kept in `backend/work/` |
 
 All the deployment files are in [`deploy/`](../deploy): `install.sh` does the work, `catalogue-deploy.sh` becomes the
 `catalogue-deploy` command, and there are the service, Nginx site and backup script.
@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File deploy\deploy-to-server.ps1
 
 It checks that your work is pushed, connects to `portal-server`, and sees the app isn't installed yet. It then
 runs the installation with the Microsoft IDs from your `backend\.env`, the editors from
-`backend\allowed_users.txt`, and the server's SSH address as the website address (`-Site <name>` to change it).
+`backend\work\allowed_users.txt` (or the older `backend\allowed_users.txt`), and the server's SSH address as the website address (`-Site <name>` to change it).
 You type only your sudo password. Add `-DryRun` to see what it would run without running it.
 
 **Or by hand on the server** (`ssh portal-server`):
@@ -54,7 +54,7 @@ rm -rf ~/cb-setup
 
 It takes several minutes the first time (packages, Python libraries, Chromium for the PDFs, website build). It ends
 with a **Summary**: the website address and anything that still needs attention. The values given with
-`sudo env …` are saved in `/etc/catalogue-builder/catalogue.conf` and `allowed_users.txt`, so they're never needed
+`sudo env …` are saved in `/etc/catalogue-builder/catalogue.conf` and the editors list, so they're never needed
 again.
 
 The first installation starts with the data in the repository: drafts, approvals, built catalogues, the audit log,
@@ -97,7 +97,7 @@ Going back replaces only the program. The data stays as it is.
 
 | Task | How |
 |---|---|
-| Add or remove an editor | `sudo nano /etc/catalogue-builder/allowed_users.txt`, one email per line. Applies at once, no restart |
+| Add or remove an editor | In the app: Settings > Users and approvers (admin and management), tick **Editor**. Applies at once, no restart |
 | Backend log | `sudo journalctl -u catalogue-builder -n 100` (add `-f` to follow) |
 | Restart the backend | `sudo systemctl restart catalogue-builder` |
 | Installation log | `sudo tail -n 100 /var/log/catalogue-builder-install.log` |
@@ -147,6 +147,6 @@ certificate is for, and run `sudo catalogue-deploy`. The browser warning is then
 | `Port 8082/8444 is already used` | Something else has it. Choose other ports in `catalogue.conf`. The installer changes nothing before this check |
 | The website doesn't open from your PC | Network firewall: `Test-NetConnection <server> -Port 8444` in PowerShell must succeed. Ask IT to open 8082/8444 |
 | Sign-in fails with a redirect URI error | The address in the browser must match a redirect URI in Azure exactly, including `https://`, the port and the final `/` |
-| "Access denied" after signing in | The email isn't in `/etc/catalogue-builder/allowed_users.txt` |
+| "Access denied" after signing in | Nothing is ticked for that email in Settings > Users and approvers, and it isn't in `ADMIN_EMAILS` |
 | *Approve & build* fails | `sudo journalctl -u catalogue-builder -n 100`. The installer prints a test PDF each time and says so in the Summary if Chromium can't |
 | `The backend does not answer` during an update | Its log is printed above the message. Fix it and push, or go back: `sudo catalogue-deploy <previous commit>` (`--history` lists them) |

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, FolderOpen, Hammer, Loader2, Lock, Mail, Pencil, Save, ScanSearch, Send, XCircle } from "lucide-react";
 import { useAuth } from "./auth";
 import { api, fmtWhen, Job, Meta, waitJob } from "./api";
+import { ApproversCard } from "./components/ApproversCard";
 import { LogoLibrary } from "./components/LogoLibrary";
 import { Alert, Card, Field, useUI } from "./ui";
 
@@ -108,6 +109,7 @@ export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refr
       </Card>
 
       <LogoLibrary logos={meta.logos} onChanged={refreshMeta} startOpen />
+      {(user.admin || user.role === "management") && <ApproversCard />}
       {user.role === "management" && <EmailCard />}
     </div></div>
   );

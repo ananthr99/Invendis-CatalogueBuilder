@@ -10,7 +10,8 @@
 # What it sets up (first time) or updates (later):
 #   /opt/catalogue-builder/repo       the GitHub checkout being installed (owned by the "catalogue" user)
 #   /opt/catalogue-builder/app        the running app: backend/ (code, .venv, data) and frontend/dist (website)
-#   /etc/catalogue-builder/           catalogue.conf (address, ports, Microsoft IDs), allowed_users.txt (editors)
+#   /etc/catalogue-builder/           catalogue.conf (address, ports, Microsoft IDs)
+#   app/backend/work/                 also the editors (allowed_users.txt) and approvers lists, edited in the app
 #   catalogue-builder.service         the backend, always running, restarted on failure and at boot
 #   Nginx site on HTTP_PORT/HTTPS_PORT the website; ports 80/443 and other Nginx sites are left alone
 #   /var/backups/catalogue-builder    nightly backups, and one before every update
@@ -30,7 +31,8 @@ BUILD=$APP/build
 BROWSERS=$APP/ms-playwright
 ETC=/etc/catalogue-builder
 CONF=$ETC/catalogue.conf
-USERS_FILE=$ETC/allowed_users.txt
+USERS_FILE=$LIVE/backend/work/allowed_users.txt   # the editors: edited in Settings > Users and approvers
+OLD_USERS_FILE=$ETC/allowed_users.txt             # where it was before: moved into work/ once
 TLS=/etc/ssl/catalogue-builder
 LOG=/var/log/catalogue-builder-install.log
 SVC=catalogue-builder
@@ -95,21 +97,15 @@ API_PORT=$(conf API_PORT);         API_PORT=${API_PORT:-8010}
 TENANT=$(conf AZURE_TENANT_ID)
 CLIENT=$(conf AZURE_CLIENT_ID)
 HOURS=$(conf SESSION_HOURS);       HOURS=${HOURS:-12}
+ADMINS=$(conf ADMIN_EMAILS | tr -d ' ')
+[[ -z $ADMINS || $ADMINS =~ ^[A-Za-z0-9._%+@,-]+$ ]] || { echo "Not a valid ADMIN_EMAILS in $CONF: '$ADMINS'" >&2; exit 1; }
 [[ $SITE =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Not a valid website address (SITE in $CONF): '$SITE'" >&2; exit 1; }
 for p in "$HTTP_PORT" "$HTTPS_PORT" "$API_PORT"; do
   [[ $p =~ ^[0-9]+$ ]] || { echo "Not a valid port in $CONF: '$p'" >&2; exit 1; }
 done
 [[ $HTTP_PORT != 80 && $HTTPS_PORT != 443 ]] || { echo "Ports 80/443 belong to another application here." >&2; exit 1; }
 APP_URL="https://$SITE:$HTTPS_PORT"
-# the editors list: outside the app folder, so deployments never touch it
-if [[ ! -f $USERS_FILE ]]; then
-  {
-    echo "# Who may use Invendis Catalogue Builder: one Microsoft work email per line. Changes apply at once."
-    [[ -z ${EDITORS:-} ]] || tr ', ' '\n\n' <<<"$EDITORS" | grep -E '@' || true
-  } > "$USERS_FILE"
-fi
 id "$USR" >/dev/null 2>&1 || adduser --system --group --home "$APP" --shell /bin/bash "$USR"
-chown root:"$USR" "$USERS_FILE"; chmod 640 "$USERS_FILE"
 note "website $APP_URL, API on 127.0.0.1:$API_PORT"
 
 step "2. Ports $HTTP_PORT, $HTTPS_PORT and $API_PORT"
@@ -207,6 +203,22 @@ else
 fi
 for d in "${STATE_DIRS[@]}"; do as_cat 'mkdir -p "$1"' "$LIVE/backend/$d"; done
 
+# the editors list lives in work/ (the app edits it; deployments never replace it; in the nightly backup)
+if [[ ! -f $USERS_FILE ]]; then
+  if [[ -f $OLD_USERS_FILE ]]; then
+    install -o "$USR" -g "$USR" -m 640 "$OLD_USERS_FILE" "$USERS_FILE"
+    # kept (older versions read it), marked as no longer used
+    sed -i "1i # NOT USED ANY MORE: the editors list is now $USERS_FILE, edited in Settings > Users and approvers." "$OLD_USERS_FILE"
+    note "editors list moved from $OLD_USERS_FILE to $USERS_FILE (edit it in Settings > Users and approvers)"
+  else
+    {
+      echo "# Editors: who may sign in to Datasheet Builder, one Microsoft work email per line. Edited in Settings."
+      [[ -z ${EDITORS:-} ]] || tr ', ' '\n\n' <<<"$EDITORS" | grep -E '@' || true
+    } > "$USERS_FILE"
+    chown "$USR:$USR" "$USERS_FILE"; chmod 640 "$USERS_FILE"
+  fi
+fi
+
 step "8. Python packages and the PDF engine (Chromium)"
 as_cat '
   cd "$1"
@@ -249,13 +261,16 @@ set_env SESSION_HOURS "$HOURS"
 set_env COOKIE_SECURE 1                     # the website is HTTPS
 set_env COOKIE_SAMESITE lax
 set_env PUBLIC_URL "$APP_URL"                # the links in approval emails
+set_env ADMIN_EMAILS "$ADMINS"               # may always sign in and edit the editors and approvers in Settings
 sed -i -E '/^AUTH_DISABLED=/d' "$ENV"       # never on a server
 sed -i -E '/^DEV_ACT_AS=/d' "$ENV"          # the local "Act as" testing switch: never on a server
 chown "$USR:$USR" "$ENV"; chmod 600 "$ENV"
 [[ -n $TENANT && -n $CLIENT ]] ||
   TODO+=("Microsoft sign-in is not set up, so nobody can sign in: put AZURE_TENANT_ID and AZURE_CLIENT_ID in $CONF, then run: sudo catalogue-deploy")
+[[ -n $ADMINS ]] ||
+  TODO+=("No admin: put ADMIN_EMAILS=<your work email> in $CONF, then run: sudo catalogue-deploy. The admin sets up the editors and approvers in Settings > Users and approvers.")
 grep -qE '^[^#[:space:]]+@' "$USERS_FILE" ||
-  TODO+=("No editors yet: add their Microsoft work emails to $USERS_FILE (sudo nano $USERS_FILE). It applies at once.")
+  TODO+=("No editors yet: the admin adds them in Settings > Users and approvers (tick Editor). It applies at once.")
 note "sign-in: $([[ -n $TENANT && -n $CLIENT ]] && echo "Microsoft IDs set" || echo "NOT SET"); editors: $(grep -cE '^[^#[:space:]]+@' "$USERS_FILE" || true)"
 
 step "10. Website (frontend build)"

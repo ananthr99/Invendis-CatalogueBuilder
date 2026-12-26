@@ -1,6 +1,6 @@
 # Approval workflow: who approves which product category, and the management team.
-# Copy this file to approvers.txt (same folder) and put the real emails there. approvers.txt is not in git.
-# On the server the real file is /etc/catalogue-builder/approvers.txt.
+# Normally you don't need this file: the admin and management edit the lists in Settings > Users and approvers, which saves
+# them to work/approvers.txt (not in git, also on the server). This shows the format, for editing it by hand.
 #
 # One line per category:   Category: email, email, ...
 # Categories are the product categories in the app (capital letters don't matter):

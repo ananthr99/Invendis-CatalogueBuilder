@@ -341,12 +341,16 @@ flowchart LR
 
 | Role           | Who                                                     | Listed in                                              | Badge (top bar) |
 | -------------- | ------------------------------------------------------- | ------------------------------------------------------ | --------------- |
-| **Editor**     | Marketing / sales: prepare and update datasheets       | `allowed_users.txt` (and not in `approvers.txt`)       | teal            |
-| **Approver**   | Hardware engineers / support: check technical accuracy | `approvers.txt`, under one or more **product categories** | purple          |
-| **Management** | Supervises the whole flow                               | `approvers.txt`, under `Management:`                   | navy            |
+| **Editor**     | Marketing / sales: prepare and update datasheets       | Settings → **Users and approvers**, **Editor** ticked (and not an approver) | teal            |
+| **Approver**   | Hardware engineers / support: check technical accuracy | Settings → **Users and approvers**, under one or more **product categories** | purple          |
+| **Management** | Supervises the whole flow                               | Settings → **Users and approvers**, under **Management**         | navy            |
 
 Hover the badge for details, for example _"Approver: reviews what editors send for Router; approves own edits in
-any category"_. Approvers and management can sign in even if they aren't in `allowed_users.txt`.
+any category"_. Approvers and management can sign in even if **Editor** isn't ticked for them.
+
+**Admin** is not an approval role: it's whoever is in the `ADMIN_EMAILS` server setting. The admin can always sign
+in and edit the editors, approvers and management in **Settings → Users and approvers**, whatever the lists say, so nobody can lock
+everyone out ([§3.3](#33-users-approvers-and-the-admin)).
 
 ### 3.2 Who can do what
 
@@ -359,18 +363,43 @@ any category"_. Approvers and management can sign in even if they aren't in `all
 | **Withdraw** a submission                       | ✅ own | ❌                           | ✅         |
 | Download approved PDF / Word                    | ✅     | ✅                           | ✅         |
 | Build / download the Master Catalogue           | ✅     | ✅                           | ✅         |
+| Settings → **Users and approvers** (edit the lists) | ❌ | ❌                           | ✅ (and the admin) |
 | Settings → **Email** card                       | ❌     | ❌                           | ✅         |
 
 The server enforces every rule (a button that isn't shown can't be called directly either).
 
-### 3.3 The approvers file
+### 3.3 Users, approvers and the admin
 
-The lists live in a **settings file, not in the code**, because the GitHub repository is public:
+**Settings → Users and approvers** (admin and management only) is a table with one row per person (email) and
+these columns:
 
-| Where   | File                                       |
-| ------- | ------------------------------------------ |
-| Your PC | `backend/approvers.txt` (not in git; copy `backend/approvers.example.txt`) |
-| Server  | `/etc/catalogue-builder/approvers.txt` (set up at release, see §19) |
+| Column           | A tick means                                                                       | Saved in                 |
+| ---------------- | ---------------------------------------------------------------------------------- | ------------------------ |
+| Admin            | the admin. **Read-only**: set on the server by `ADMIN_EMAILS`                       | `catalogue.conf`         |
+| Editor           | may sign in, edit datasheets and send them for approval                            | `work/allowed_users.txt` |
+| Management       | approves any product, copied on every approval email                               | `work/approvers.txt`     |
+| one per category | approves that category's products (nobody ticked: management approves)             | `work/approvers.txt`     |
+
+To add someone, type their email in **Add a person** (Enter or the button), then tick what they do. To take
+someone's access away, untick everything or click the bin at the end of their row: a person with no tick can't sign
+in. The bottom row counts each column (_mgmt_ means nobody is ticked, so management approves it). Then **Save**. It
+applies at once (people see their new role when they refresh), and every change is in the audit log as _Changed
+the users and approvers_ with what was added and removed. Two safeguards:
+
+- A management member can't remove **themselves** from Management (they would lose the page). Another member or
+  the admin can.
+- The **admin** (`ADMIN_EMAILS`) always has access, even if Management is emptied by mistake.
+
+| Setting        | Your PC                                              | Server                                                       |
+| -------------- | ---------------------------------------------------- | ------------------------------------------------------------ |
+| Admin          | `ADMIN_EMAILS=` in `backend/.env`                    | `ADMIN_EMAILS=` in `/etc/catalogue-builder/catalogue.conf`, then `sudo catalogue-deploy` |
+| The lists      | `backend/work/allowed_users.txt` and `backend/work/approvers.txt` (not in git) | the same files in `/opt/catalogue-builder/app/backend/work/` (never replaced by a deploy; in the nightly backup) |
+
+They all stay out of git because the repository is public. Files from before are copied over once: locally
+`backend/allowed_users.txt` and `backend/approvers.txt` the first time the backend starts; on the server
+`/etc/catalogue-builder/allowed_users.txt` by the next deploy (the old file is kept, marked _NOT USED ANY MORE_).
+The files can still be edited by hand. The editors file is one email per line; the approvers file is saved in this
+format:
 
 ```text
 # Category: email, email, ...     (category = the product's category in the app; capitals don't matter)
@@ -383,6 +412,7 @@ Management:          first.manager@example.com, second.manager@example.com
 - Categories in the app: **Gateway, Router, Switch, Intel Based Devices, Energy Meter, Outdoor Unit, PCB, Other**.
 - A person can be listed under several categories. A category with **nobody listed is approved by management**.
 - **One approval is enough.** Changes apply immediately, with no restart (the file is re-read when it changes).
+- The rows on the page are the categories from `config.yaml` and the products, so a new category appears by itself.
 
 ### 3.4 The whole flow, end to end
 
@@ -906,7 +936,7 @@ Invendis-CatalogueBuilder/
 │  ├─ api/                       HTTP layer
 │  │  ├─ main.py                 app setup, routers, CORS, health check, starts the email sender
 │  │  ├─ auth.py                 Microsoft sign-in, allow-list, session cookie, roles on every request, Act as
-│  │  ├─ roles.py                editor / approver (per category) / management, from approvers.txt
+│  │  ├─ roles.py                editor / approver (per category) / management (work/approvers.txt), admin
 │  │  ├─ audit.py                audit log (SQLite)
 │  │  ├─ mailer.py               email outbox, background sender, console / graph / off, test redirect
 │  │  ├─ notify.py               which email goes to whom, and the email templates
@@ -942,11 +972,9 @@ Invendis-CatalogueBuilder/
 │  ├─ assets/                    fonts, logos (assets/logos = logo library), email/invendis-logo.png
 │  ├─ config.yaml                folders, company, brand colours, categories, defaults
 │  ├─ data/                      SOURCES: json/ (website + custom/), images/, Master Catalogue.pdf
-│  ├─ work/                      STATE: drafts/, approved/, completed.json, reviews.json, variants.json, audit_log.db …
+│  ├─ work/                      STATE: drafts/, approved/, completed.json, reviews.json, variants.json, allowed_users.txt, approvers.txt, audit_log.db …
 │  ├─ output/                    RESULTS: one folder per product (variant datasheets in <NAME>/variants/<PART>/)
 │  ├─ .env                       settings (copy of .env.example, not in git)
-│  ├─ allowed_users.txt          the editors on your PC (not in git)
-│  ├─ approvers.txt              approvers + management on your PC (not in git; see approvers.example.txt)
 │  └─ requirements.txt
 ├─ frontend/                     React · TypeScript · Vite — the web UI
 │  ├─ src/
@@ -999,7 +1027,7 @@ flowchart TB
         W3["master_catalogue.pdf"]
     end
     subgraph secret["🔐 Settings & secrets: never in git"]
-        X1["/etc/catalogue-builder/<br/>catalogue.conf, allowed_users.txt,<br/>approvers.txt, graph-mail.pem"]
+        X1["/etc/catalogue-builder/<br/>catalogue.conf,<br/>graph-mail.pem"]
     end
 ```
 
@@ -1013,6 +1041,8 @@ flowchart TB
 | `work/reviews.json`                                | Products **awaiting approval** or **changes requested** (with comments) | send / withdraw / request changes / approve |
 | `work/review_groups.json`                          | **Group requests**: which datasheets were sent together, and each one's outcome | send together / approve / request changes / withdraw |
 | `work/variants.json`                               | Which **variant datasheets** exist (main product, part number, the variant's row) | Variants panel |
+| `work/allowed_users.txt`                           | The editors (not in git)                                              | Settings → Users and approvers       |
+| `work/approvers.txt`                               | Approvers per category + management (not in git)                      | Settings → Users and approvers       |
 | `work/mail_outbox.json`, `work/mail/`              | Emails waiting / sent / failed; console-mode copies                   | the email sender                     |
 | `work/page_mappings.json`                          | Which Master PDF pages belong to which product                        | Sources step                         |
 | `work/mc_settings.json`, `work/mc_last_build.json` | Master Catalogue settings, and the last build                         | Master Catalogue page                |
@@ -1052,7 +1082,7 @@ sequenceDiagram
     MS-->>B: ID token
     B->>API: POST /api/auth/login (ID token)
     API->>API: verify signature, tenant, client ID, expiry
-    API->>API: in allowed_users.txt or approvers.txt?
+    API->>API: an editor, approver, management or admin?
     alt allowed
         API-->>B: session cookie cs_session (HttpOnly, 12 h) + role
         B->>B: go back to the remembered #/… address
@@ -1083,11 +1113,10 @@ address (for example a DNS name), add that address as a redirect URI too, ending
 
 | List                       | Your PC                     | Server                                       | Format                           |
 | -------------------------- | --------------------------- | -------------------------------------------- | -------------------------------- |
-| Editors                    | `backend/allowed_users.txt` | `/etc/catalogue-builder/allowed_users.txt`   | one work email per line          |
-| Approvers + management     | `backend/approvers.txt`     | `/etc/catalogue-builder/approvers.txt`       | `Category: email, email` ([§3.3](#33-the-approvers-file)) |
+| Editors                    | Settings → **Users and approvers** | the same                              | saved in `work/allowed_users.txt` |
+| Approvers + management     | Settings → **Users and approvers** | the same                              | saved in `work/approvers.txt` ([§3.3](#33-users-approvers-and-the-admin)) |
 
-Changes apply immediately, with no restart. On the server: `ssh portal-server`, then
-`sudo nano /etc/catalogue-builder/allowed_users.txt` (or `approvers.txt`).
+Changes apply immediately, with no restart, and nothing has to be edited on the server.
 
 Notes:
 
@@ -1141,8 +1170,8 @@ Testing the workflow needs several people: an editor sends, an approver approves
 your PC, an **Act as** drop-down in the top bar lets one person do all of it:
 
 1. Add `DEV_ACT_AS=1` to `backend/.env` and restart the backend.
-2. A dashed **Act as: myself** box appears left of your name, listing everyone in `allowed_users.txt` and
-   `approvers.txt`.
+2. A dashed **Act as: myself** box appears left of your name, listing everyone in Settings → **Users and
+   approvers**.
 3. Pick someone: the page reloads and the app treats you as them (name, role, categories). The box turns amber.
    Actions are recorded in your **local** audit log under that person.
 4. Pick **Act as: myself** (or sign out) to go back.
@@ -1166,9 +1195,8 @@ py -3.10 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 playwright install chromium                       # headless browser used to print the PDFs
-copy .env.example .env                            # then fill in AZURE_TENANT_ID and AZURE_CLIENT_ID
-copy allowed_users.example.txt allowed_users.txt  # then add your work email
-copy approvers.example.txt approvers.txt          # then put in the real approvers and management
+copy .env.example .env                            # then fill in AZURE_TENANT_ID, AZURE_CLIENT_ID and ADMIN_EMAILS
+copy allowed_users.example.txt work\allowed_users.txt  # then add your work email (later: Settings → Users and approvers)
 cd ..
 
 # frontend
@@ -1210,12 +1238,12 @@ The backend prints `Email: MAIL_MODE=console` at start.
 | Backend code (`backend/api`, `core`)           | Restart the backend (Ctrl+C, then run uvicorn again), or start it with `--reload` |
 | The page template (`templates/`)               | Restart the backend, then rebuild the product                                     |
 | `config.yaml` or `backend/.env`                | Restart the backend                                                               |
-| `allowed_users.txt` or `approvers.txt`         | Nothing: refresh the page                                                         |
+| The editors or approvers                       | Nothing: refresh the page                                                         |
 
 ### 12.3 Trying the workflow locally
 
-1. Put a colleague in `allowed_users.txt` (editor), someone under `Router:` and yourself under `Management:` in
-   `approvers.txt`; set `DEV_ACT_AS=1`.
+1. Set `ADMIN_EMAILS` to your email and `DEV_ACT_AS=1`. In Settings → **Users and approvers**, tick **Editor** for
+   a colleague, **Router** for someone else, and **Management** for yourself.
 2. **Act as** the editor → open a Router product → **Send for approval** with a note.
 3. **Act as** the Router approver → **Awaiting approval (1)** → **Review** → request changes or approve.
 4. Open the emails in `backend/work/mail/` in your browser to see what each person would receive.
@@ -1234,7 +1262,7 @@ The backend prints `Email: MAIL_MODE=console` at start.
 | Backend          | systemd service `catalogue-builder`, FastAPI on `127.0.0.1:8010`                                      |
 | Web server       | Nginx: HTTPS with a self-signed certificate (each browser warns once: **Advanced → Continue**)        |
 | Program and data | `/opt/catalogue-builder/app/backend`                                                                  |
-| Settings         | `/etc/catalogue-builder/`: `catalogue.conf`, `allowed_users.txt`, `approvers.txt`, `graph-mail.pem`   |
+| Settings         | `/etc/catalogue-builder/`: `catalogue.conf`, `graph-mail.pem`. Editors and approvers: in the app      |
 | Backups          | `/var/backups/catalogue-builder`: nightly at 02:15 (14 kept), and before every update (5 kept)        |
 
 ### 13.1 Layout on the server
@@ -1251,9 +1279,7 @@ The backend prints `Email: MAIL_MODE=console` at start.
 └─ deploy-history.log      every deployment: when, which commit, who
 
 /etc/catalogue-builder/
-├─ catalogue.conf          address, ports, branch, Microsoft IDs, session hours
-├─ allowed_users.txt       the editors
-├─ approvers.txt           approvers per category + management   (at release)
+├─ catalogue.conf          address, ports, branch, Microsoft IDs, admin, session hours
 ├─ graph-mail.pem          email certificate, private              (after IT setup)
 └─ tls/                    put a real certificate here (fullchain.pem, privkey.pem)
 
@@ -1269,8 +1295,7 @@ Connect with `ssh portal-server`, then:
 
 | Task                          | Command                                                                                                                                                                                         |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Add or remove an editor       | `sudo nano /etc/catalogue-builder/allowed_users.txt`. Applies at once                                                                                                                           |
-| Change approvers / management | `sudo nano /etc/catalogue-builder/approvers.txt`. Applies at once                                                                                                                               |
+| Editors, approvers, management | In the app: **Settings → Users and approvers** (admin and management). Applies at once                                                                                                                   |
 | Is it running?                | `systemctl status catalogue-builder`                                                                                                                                                            |
 | Backend log (incl. emails)    | `sudo journalctl -u catalogue-builder -n 100` (add `-f` to follow)                                                                                                                              |
 | Restart the backend           | `sudo systemctl restart catalogue-builder`                                                                                                                                                      |
@@ -1323,7 +1348,7 @@ sequenceDiagram
     alt installed
         PS->>S: sudo catalogue-deploy
     else first time
-        PS->>S: clone repo, sudo install.sh<br/>(Microsoft IDs from backend\.env,<br/>editors from allowed_users.txt)
+        PS->>S: clone repo, sudo install.sh<br/>(Microsoft IDs from backend\.env,<br/>editors from work\allowed_users.txt)
     end
     S->>GH: fetch main
     S->>S: 1. back up the data
@@ -1369,8 +1394,9 @@ Built files don't change by themselves:
 | Setting                              | Meaning                                                                    | Default                                       |
 | ------------------------------------ | -------------------------------------------------------------------------- | --------------------------------------------- |
 | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` | The Azure app registration's IDs                                           | _(required)_                                  |
-| `ALLOWED_USERS_FILE`                 | The editors list                                                           | `allowed_users.txt`                           |
-| `APPROVERS_FILE`                     | Approvers per category + management                                        | `approvers.txt`                               |
+| `ALLOWED_USERS_FILE`                 | The editors list (edited in Settings → Users and approvers)                | `work/allowed_users.txt`                      |
+| `APPROVERS_FILE`                     | Approvers per category + management (edited in Settings → Users and approvers)        | `work/approvers.txt`                          |
+| `ADMIN_EMAILS`                       | Admin(s), comma-separated: always sign in, edit the editors and approvers   | _(none)_; on the server from `catalogue.conf` |
 | `SESSION_SECRET`                     | Signs the sign-in cookie                                                   | generated once into `backend/.session_secret` |
 | `SESSION_HOURS`                      | How long a sign-in lasts                                                   | `12`                                          |
 | `COOKIE_SECURE`                      | `1` when the site is HTTPS (set on the server; also disables Act as)       | off                                           |
@@ -1448,6 +1474,7 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | **Master Catalogue** | `GET /master-catalogue` · `PUT …/settings` · `POST …/preview` · `POST …/build` · `GET …/download` · `GET …/scan` (approved datasheets + left-out folders)                                                                                                                            |
 | **Admin**            | `GET /completed` · `POST /completed/scan` · `POST /completed/mark` · `POST /jobs/rebuild` · `GET /jobs/{id}` · `GET/PUT /footer/shared`                                                                                                                                             |
 | **Email**            | `GET /mail/status` · `POST /mail/test` (management only)                                                                                                                                                                                                                            |
+| **Users and approvers** | `GET /settings/approvers` · `PUT /settings/approvers` `{editors, management, categories: [{name, emails}]}` (admin and management only; without `editors` the editors are left as they are) |
 | **Audit log**        | `GET /audit` (filters, `limit`, `offset`) · `GET /audit/export.csv`                                                                                                                                                                                                                 |
 | **Health**           | `GET /health` → `{"ok": true}`                                                                                                                                                                                                                                                      |
 
@@ -1458,9 +1485,9 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | Symptom                                                  | Cause / fix                                                                                                                                                                                 |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Sign-in fails with a _redirect URI_ error                | The address in the browser must match an Azure redirect URI exactly, including `https://`, the port and the final `/`. Locally, use `localhost`, not `127.0.0.1`                            |
-| _Access denied_ after signing in                         | The email isn't in `allowed_users.txt` or `approvers.txt`                                                                                                                                   |
+| _Access denied_ after signing in                         | Nothing is ticked for that email in Settings → Users and approvers (and it isn't in `ADMIN_EMAILS`)                                                                                                                           |
 | _Can't start · Backend error: Internal Server Error_     | The frontend can't get an answer from the backend: start it, or read the traceback in the backend terminal                                                                                  |
-| My badge says Editor, but I should approve               | Your email isn't in `approvers.txt` (or is misspelt). Fix the file and refresh                                                                                                              |
+| My badge says Editor, but I should approve               | You aren't in Settings → Users and approvers (or it's misspelt). Fix it and refresh                                                                                                                   |
 | An editor sees no Approve & build                        | Expected: editors **send for approval**. Only approvers and management approve                                                                                                              |
 | A product can't be edited                                | It is **Awaiting approval**. The sender or management can **Withdraw** it                                                                                                                   |
 | The review screen says "only an approver for … can approve" | The product isn't in your categories. Management, or that category's approver, reviews it                                                                                                |
@@ -1538,7 +1565,7 @@ flowchart LR
 | 1–6                      | Done    | Roles · send for approval · review & request changes · approved-only downloads · approved by (IST) · emails · audit log pagination                                   |
 | Variant datasheets       | Done    | V1 variants in the app · V2 inheritance markers · V3 pre-fill · no ordering on variants · V4 individual approval · V5 group approval · V6 main product changed → needs update · V7 batch rebuild + docs. Also: preview zoom, full-width pages |
 | 7. Existing products     | Pending | The 53 current products become _Awaiting approval_, with **one summary email per approver**. Decision pending: whether their current files stay downloadable until re-approved |
-| 8. Server and release    | Pending | `approvers.txt` and mail settings on the server, `APPROVERS_FILE` in the installer, IT's mailbox + Mail.Send + certificate, test with `MAIL_REDIRECT_TO`, deploy |
+| 8. Server and release    | Pending | `ADMIN_EMAILS` in `catalogue.conf`, approvers in Settings → Users and approvers, mail settings on the server, IT's mailbox + Mail.Send + certificate, test with `MAIL_REDIRECT_TO`, deploy |
 
 **Waiting on IT:** a shared mailbox, Graph **Mail.Send** (application) on the app registration, the certificate
 upload, and an access policy limiting the app to that mailbox (§4.5). Optional: an internal DNS name (suggested

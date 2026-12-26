@@ -11,7 +11,7 @@
 #   2. connects to the server over SSH (host alias "portal-server" in ~\.ssh\config, as for the Employee Portal);
 #   3. FIRST TIME: copies the repository from GitHub to the server and runs deploy/install.sh with
 #        - the Microsoft IDs from backend\.env  (AZURE_TENANT_ID, AZURE_CLIENT_ID)
-#        - the editors from backend\allowed_users.txt
+#        - the editors from backend\work\allowed_users.txt (or the older backend\allowed_users.txt)
 #        - the website address = the server's address in your SSH settings (or -Site)
 #      and removes the copy afterwards;
 #      LATER: runs "sudo catalogue-deploy" there (fetches the latest commit from GitHub and installs it).
@@ -111,11 +111,12 @@ if ($installed -eq "yes") {
         throw "backend\.env needs AZURE_TENANT_ID and AZURE_CLIENT_ID (the IDs from the Azure app registration's Overview page)."
     }
     $editors = @()
-    if (Test-Path "backend\allowed_users.txt") {
-        $editors = Get-Content "backend\allowed_users.txt" | ForEach-Object { ($_ -split "#")[0].Trim() } |
+    $editorsFile = @("backend\work\allowed_users.txt", "backend\allowed_users.txt") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($editorsFile) {
+        $editors = Get-Content $editorsFile | ForEach-Object { ($_ -split "#")[0].Trim() } |
             Where-Object { $_ -match '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' }
     }
-    if (-not $editors) { throw "backend\allowed_users.txt has no editor emails: add at least yours." }
+    if (-not $editors) { throw "backend\work\allowed_users.txt has no editor emails: add at least yours." }
     if (-not $Site) {
         $Site = ((& ssh -G $Server | Where-Object { $_ -like "hostname *" } | Select-Object -First 1) -replace "^hostname\s+", "").Trim()
     }
@@ -126,7 +127,7 @@ if ($installed -eq "yes") {
 
     Write-Host "    Website:   https://${Site}:8444/"
     Write-Host "    Sign-in:   tenant $($tenant.Substring(0, 8))..., client $($client.Substring(0, 8))... (from backend\.env)"
-    Write-Host "    Editors:   $($editors -join ', ') (from backend\allowed_users.txt)"
+    Write-Host "    Editors:   $($editors -join ', ') (from $editorsFile)"
     Write-Host ""
     Write-Host "    Before the first sign-in, Azure needs this redirect URI (app registration > Authentication >"
     Write-Host "    Single-page application): https://${Site}:8444/" -ForegroundColor Cyan

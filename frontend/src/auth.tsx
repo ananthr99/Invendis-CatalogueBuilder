@@ -26,6 +26,7 @@ export interface User {
   name: string;
   role?: Role;
   categories?: string[];
+  admin?: boolean; // ADMIN_EMAILS on the server: may edit the approvers in Settings
   real_email?: string; // set while using the local "Act as" switch
 }
 

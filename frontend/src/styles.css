@@ -2427,3 +2427,41 @@ a.btn.primary {
   text-overflow: ellipsis;
   max-height: 60vh;
 }
+
+/* Settings > Approvers: a person per row, a tick per category column */
+.aprm-wrap { border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+.aprm { width: 100%; border-collapse: collapse; font-size: 13px; }
+.aprm th, .aprm td { padding: 7px 6px; border-top: 1px solid var(--line); text-align: center; vertical-align: middle; }
+.aprm thead th { border-top: 0; background: #f7f9fc; font-size: 12px; font-weight: 600; color: var(--muted);
+  line-height: 1.25; min-width: 62px; }
+.aprm .aprm-person { text-align: left; padding-left: 12px; min-width: 210px; }
+.aprm-who { display: flex; flex-direction: column; gap: 1px; }
+.aprm-email { overflow-wrap: anywhere; color: var(--text); }
+.aprm .aprm-mgmt { background: var(--brand-soft); }
+.aprm thead .aprm-mgmt { color: var(--brand); }
+.aprm .aprm-act { width: 36px; padding-right: 10px; }
+.aprm tbody tr:hover td { background: #f7f9fc; }
+.aprm tbody tr:hover td.aprm-mgmt { background: #e0e0f5; }
+.aprm-unticked .aprm-email { color: var(--muted); font-style: italic; }
+.aprm-none { padding: 14px !important; }
+.aprm tfoot td { background: #fafbfd; }
+.aprm-warn { color: var(--err); font-weight: 600; }
+.aprm-tick { width: 22px; height: 22px; border-radius: 5px; border: 1.5px solid var(--line-strong); background: #fff;
+  display: inline-grid; place-items: center; cursor: pointer; padding: 0; color: #fff; }
+.aprm-tick:hover:not(:disabled) { border-color: var(--brand); }
+.aprm-tick.on { background: var(--brand); border-color: var(--brand); }
+.aprm-tick:disabled { cursor: not-allowed; opacity: 0.55; }
+.aprm-tick:focus-visible, .aprm-del:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
+.aprm-del { border: 0; background: none; cursor: pointer; padding: 4px; display: inline-flex; color: var(--muted); border-radius: 6px; }
+.aprm-del:hover:not(:disabled) { color: var(--err); background: var(--err-bg); }
+.aprm-del:disabled { opacity: 0.3; cursor: not-allowed; }
+.aprm-add { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.aprm-add .input { width: 300px; max-width: 100%; }
+.aprm .aprm-admin { background: #f1f2f6; }
+.aprm thead .aprm-admin { color: var(--charcoal); }
+.aprm tbody tr:hover td.aprm-admin { background: #e9eaf0; }
+.aprm-tick.locked { cursor: default; background: #fff; border-style: dashed; }
+.aprm-tick.locked.on { background: var(--charcoal); border-color: var(--charcoal); border-style: solid; }
+.aprm .aprm-ed { background: var(--role-editor-bg); }
+.aprm thead .aprm-ed { color: var(--role-editor); }
+.aprm tbody tr:hover td.aprm-ed { background: #c9ece6; }

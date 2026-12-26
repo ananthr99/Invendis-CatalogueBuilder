@@ -19,5 +19,9 @@ BRANCH=main
 AZURE_TENANT_ID=
 AZURE_CLIENT_ID=
 
+# Admin: work email(s), comma-separated. May always sign in and edit the editors, approvers and management in
+# Settings > Users and approvers (so no list ever has to be edited on the server).
+ADMIN_EMAILS=
+
 # How long a sign-in lasts.
 SESSION_HOURS=12

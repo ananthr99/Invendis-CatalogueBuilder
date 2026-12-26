@@ -1,5 +1,6 @@
-# People allowed to edit and build catalogues: one Microsoft work email per line (not case-sensitive).
+# Editors: people allowed to sign in, edit and build datasheets. One Microsoft work email per line (not case-sensitive).
+# Normally you don't need this file: the admin and management tick "Editor" in Settings > Users and approvers,
+# which saves the list to work/allowed_users.txt (not in git, also on the server). This shows the format.
 # Changes take effect immediately - no restart needed. Lines starting with # are ignored.
-# Copy this file to allowed_users.txt.
 #
 # jane.doe@yourcompany.com

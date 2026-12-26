@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
 from . import audit, auth, mailer  # noqa: E402
-from .routers import admin, approvals, audit_log, library, mail, master, products, records  # noqa: E402
+from .routers import admin, approvals, approver_lists, audit_log, library, mail, master, products, records  # noqa: E402
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -38,7 +38,7 @@ if origins:
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 app.include_router(auth.router)                                   # public: sign-in endpoints
-for r in (products, approvals, records, library, admin, master, audit_log, mail):              # everything else needs an allowed, signed-in user
+for r in (products, approvals, records, library, admin, master, audit_log, mail, approver_lists):              # everything else needs an allowed, signed-in user
     app.include_router(r.router, dependencies=[Depends(auth.current_user)])
 
 if auth.DISABLED:
