@@ -23,9 +23,8 @@ a clickable index.
 </table>
 
 > **Release status.** The live server runs branch `main`. The approval workflow (roles, send for approval, review,
-> emails, approved-only downloads) is being built on branch **`feature/approval-workflow`** and goes live when that
-> branch is merged into `main` (see [§19 Roadmap](#19-roadmap-and-pending-work)). This README describes the app
-> **with** the workflow.
+> emails, approved-only downloads) and variant datasheets are in `main` and go live with the next deploy (see
+> [§19 Roadmap](#19-roadmap-and-pending-work)). This README describes the app **with** the workflow.
 
 ---
 
@@ -44,7 +43,7 @@ a clickable index.
 11. [Testing other people's roles on your PC (Act as)](#11-testing-other-peoples-roles-on-your-pc-act-as)
 12. [Running it on your PC](#12-running-it-on-your-pc)
 13. [The live server](#13-the-live-server)
-14. [Git branches and deploying](#14-git-branches-and-deploying)
+14. [Deploying](#14-deploying)
 15. [Configuration reference](#15-configuration-reference)
 16. [API reference](#16-api-reference)
 17. [Troubleshooting](#17-troubleshooting)
@@ -1285,37 +1284,12 @@ The full server guide is [docs/DEPLOY_LINUX.md](docs/DEPLOY_LINUX.md).
 
 ---
 
-## 14. Git branches and deploying
+## 14. Deploying
 
-### 14.1 Branches
+### 14.1 How to deploy
 
-```mermaid
-gitGraph
-    commit id: "live app"
-    branch feature/approval-workflow
-    checkout feature/approval-workflow
-    commit id: "step 1 roles"
-    commit id: "steps 2-3 review"
-    checkout main
-    commit id: "fix (deployed)"
-    checkout feature/approval-workflow
-    merge main id: "bring fixes in"
-    commit id: "steps 4-6 emails"
-    checkout main
-    merge feature/approval-workflow id: "release"
-```
-
-| Branch                          | Purpose                                                                                      |
-| ------------------------------- | -------------------------------------------------------------------------------------------- |
-| `main`                          | **What the server runs.** Fixes to the live app go here and are deployed with `deploy.cmd`   |
-| `feature/approval-workflow`     | The approval workflow. `main` is merged into it now and then; it is merged into `main` at release |
-
-`deploy.cmd` refuses to run from any branch other than `main` (it says so and explains how to switch), so feature
-work is never deployed by accident.
-
-### 14.2 Deploying
-
-The server installs what is on **GitHub** (branch `main`), not what is on your PC.
+The server installs what is on **GitHub** (branch `main`), not what is on your PC. `deploy.cmd` refuses to run from
+any other branch (it says so and explains how to switch).
 
 ```mermaid
 flowchart LR
@@ -1333,7 +1307,7 @@ flowchart LR
 
 Documentation-only changes, like this README, don't need a deploy.
 
-### 14.3 What happens
+### 14.2 What happens
 
 ```mermaid
 sequenceDiagram
@@ -1361,7 +1335,7 @@ sequenceDiagram
     S-->>Y: Summary: website address + anything to fix
 ```
 
-### 14.4 Options
+### 14.3 Options
 
 | Option              | What it does                                                                                     |
 | ------------------- | ------------------------------------------------------------------------------------------------ |
@@ -1372,7 +1346,7 @@ sequenceDiagram
 | `-DryRun`           | Show what would run on the server, without running it                                            |
 | `-Force`            | Deploy GitHub's version even though this PC has changes that aren't pushed                       |
 
-### 14.5 After deploying a change to the cover, template or footer
+### 14.4 After deploying a change to the cover, template or footer
 
 Built files don't change by themselves:
 
@@ -1380,7 +1354,7 @@ Built files don't change by themselves:
 - **Product pages** (template / footer changes): Settings → **Batch rebuild**, or _rebuild completed products now_
   under the shared footer. Approvals are kept.
 
-### 14.6 Installing on another server
+### 14.5 Installing on another server
 
 1. Ask IT to open TCP ports **8082** and **8444**.
 2. Add `https://<server>:8444/` as a redirect URI in Azure.
@@ -1561,10 +1535,10 @@ flowchart LR
 
 | Step                     | Status  | What                                                                                                                                                                 |
 | ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1–6                      | Done    | On `feature/approval-workflow` (commits up to Step 6 + audit log pagination)                                                                                        |
+| 1–6                      | Done    | Roles · send for approval · review & request changes · approved-only downloads · approved by (IST) · emails · audit log pagination                                   |
 | Variant datasheets       | Done    | V1 variants in the app · V2 inheritance markers · V3 pre-fill · no ordering on variants · V4 individual approval · V5 group approval · V6 main product changed → needs update · V7 batch rebuild + docs. Also: preview zoom, full-width pages |
 | 7. Existing products     | Pending | The 53 current products become _Awaiting approval_, with **one summary email per approver**. Decision pending: whether their current files stay downloadable until re-approved |
-| 8. Server and release    | Pending | `approvers.txt` and mail settings on the server, `APPROVERS_FILE` in the installer, IT's mailbox + Mail.Send + certificate, test with `MAIL_REDIRECT_TO`, merge into `main`, deploy |
+| 8. Server and release    | Pending | `approvers.txt` and mail settings on the server, `APPROVERS_FILE` in the installer, IT's mailbox + Mail.Send + certificate, test with `MAIL_REDIRECT_TO`, deploy |
 
 **Waiting on IT:** a shared mailbox, Graph **Mail.Send** (application) on the app registration, the certificate
 upload, and an access policy limiting the app to that mailbox (§4.5). Optional: an internal DNS name (suggested
