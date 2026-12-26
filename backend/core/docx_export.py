@@ -15,7 +15,7 @@ import segno
 from . import compliance
 from .footer import company_ctx, effective_footer
 from .icons import icon_png, is_logo
-from .render import layout, safe_name
+from .render import FILE_WORD, OLD_FILE_WORD, layout, safe_name
 from .sources import prepared_image
 
 PAGE_W = 186  # usable width in mm (A4 210 - 2 x 12)
@@ -329,8 +329,9 @@ def build_docx(r, cfg, out_dir, fit=None, page_number=False):
     pPr.append(sp)
     _top_border_table(ft)
 
-    out = Path(out_dir) / f"{safe_name(r)}_Catalogue.docx"
+    out = Path(out_dir) / f"{safe_name(r)}_{FILE_WORD}.docx"
     doc.save(out)
+    (Path(out_dir) / f"{safe_name(r)}_{OLD_FILE_WORD}.docx").unlink(missing_ok=True)   # from before the rename
     return str(out)
 
 

@@ -14,6 +14,8 @@ no images (often blocked), and a VML button so Outlook desktop shows it with rou
 from datetime import datetime, timedelta, timezone
 from html import escape
 
+from core import variants
+
 from . import audit, mailer, roles
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -51,6 +53,15 @@ def _editors(pid: str) -> list[str]:
             if "@" in e and e not in out:
                 out.append(e)
     return out
+
+
+def _variant_of(pid: str) -> list:
+    """[("Variant of", "RTSXX")] for a variant datasheet, else [] (a row for the email's details)."""
+    if not variants.is_variant(pid):
+        return []
+    from .state import products
+    parent = products().get(variants.parent_of(pid)) or {}
+    return [("Variant of", parent.get("name", variants.parent_of(pid)))]
 
 
 def _without(addrs, *people) -> list[str]:
@@ -106,7 +117,7 @@ def _page(*, tone: str, label: str, heading: str, intro: str, product: str, cate
 <tr><td style="padding:16px 32px 14px;border-bottom:1px solid {LINE}">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
 <td style="vertical-align:middle"><img src="cid:invendis-logo" width="114" height="40" alt="Invendis - Invent, Discover." style="display:block;border:0;outline:none;width:114px;height:40px;font-family:Georgia,'Times New Roman',serif;font-size:22px;font-weight:700;color:{NAVY}"></td>
-<td align="right" style="vertical-align:middle;font-family:{FONT};font-size:11px;font-weight:700;color:{MUTED};letter-spacing:.12em;text-transform:uppercase">Catalogue&nbsp;Builder</td>
+<td align="right" style="vertical-align:middle;font-family:{FONT};font-size:11px;font-weight:700;color:{MUTED};letter-spacing:.12em;text-transform:uppercase">Datasheet&nbsp;Builder</td>
 </tr></table></td></tr>
 
 <tr><td style="padding:26px 32px 0">
@@ -135,7 +146,7 @@ Button not working? Copy this address into your browser:<br><a href="{escape(url
 </td></tr>
 
 <tr><td style="background:#f6f7fb;border-top:1px solid {LINE};border-radius:0 0 12px 12px;padding:18px 32px;font-family:{FONT};font-size:12px;line-height:1.6;color:{MUTED}">
-{escape(why) + '<br>' if why else ''}This email was sent automatically by Invendis Catalogue Builder. Please don't reply to it.<br>
+{escape(why) + '<br>' if why else ''}This email was sent automatically by Invendis Datasheet Builder. Please don't reply to it.<br>
 <span style="color:#8a90a6">Invendis Technologies India Pvt. Ltd.</span>
 </td></tr>
 </table>
@@ -147,7 +158,7 @@ Button not working? Copy this address into your browser:<br><a href="{escape(url
         lines += ["", f'Note from {note_by}: "{note}"']
     if extra_text:
         lines += [extra_text]
-    lines += ["", f"{button}: {url}", "", why, "Sent automatically by Invendis Catalogue Builder. Please don't reply."]
+    lines += ["", f"{button}: {url}", "", why, "Sent automatically by Invendis Datasheet Builder. Please don't reply."]
     return html, "\n".join(x for x in lines if x is not None)
 
 
@@ -182,7 +193,7 @@ def submitted(pid: str, name: str, cat: str, rv: dict):
         intro=f"{by['name']} has sent {name} for approval. Open it to check the finished datasheet, then approve "
               "it or request changes.",
         product=name, category=cat,
-        rows=[("Sent by", by["name"]), ("Sent on", fmt_ist(rv["at"]))],
+        rows=_variant_of(pid) + [("Sent by", by["name"]), ("Sent on", fmt_ist(rv["at"]))],
         note=rv.get("note"), note_by=by["name"],
         button="Review the datasheet", url=mailer.link(f"/review/{pid}"),
         preheader=f"{by['name']} sent {name} for approval.",
@@ -197,7 +208,7 @@ def approved(pid: str, name: str, approval: dict, rv: dict):
         tone="ok", label="Approved", heading=f"{name} is approved",
         intro=f"{by['name']} approved the datasheet you sent. The PDF and Word files are ready to download.",
         product=name,
-        rows=[("Approved by", by["name"]), ("Approved on", fmt_ist(approval["at"])), ("Sent by", editor["name"]),
+        rows=_variant_of(pid) + [("Approved by", by["name"]), ("Approved on", fmt_ist(approval["at"])), ("Sent by", editor["name"]),
               ("Sent on", fmt_ist(rv.get("at", "")))],
         button="Open and download", url=mailer.link(f"/p/{pid}"),
         preheader=f"{by['name']} approved {name}. PDF and Word are ready.",
@@ -216,7 +227,7 @@ def changes_requested(pid: str, name: str, rv: dict):
         intro=f"{by['name']} reviewed the datasheet and asked for the changes below. Make them, then send it for "
               "approval again.",
         product=name,
-        rows=[("Requested by", by["name"]), ("Requested on", fmt_ist(review["at"]))],
+        rows=_variant_of(pid) + [("Requested by", by["name"]), ("Requested on", fmt_ist(review["at"]))],
         extra_html=block_html, extra_text=block_text,
         button="Make the changes", url=mailer.link(f"/p/{pid}"),
         preheader=f"{by['name']} asked for {n} change{'s' if n != 1 else ''} to {name}.",
@@ -235,23 +246,126 @@ def withdrawn(pid: str, name: str, cat: str, rv: dict, actor: dict):
         intro=f"{who} withdrew this datasheet from approval, so there's nothing for you to review. "
               "You'll get a new email if it's sent again.",
         product=name, category=cat,
-        rows=[("Withdrawn by", who), ("Sent by", by["name"]), ("Sent on", fmt_ist(rv["at"]))],
+        rows=_variant_of(pid) + [("Withdrawn by", who), ("Sent by", by["name"]), ("Sent on", fmt_ist(rv["at"]))],
         button="Open Awaiting approval", url=mailer.link("/approvals"),
         preheader=f"{who} withdrew {name} from approval.",
         why=f"You're receiving this as an approver for {cat or 'this product'}, as management, or as its editor.")
     mailer.queue("withdrawn", to, cc, f"No longer needs approval: {name}", html, text, pid, name)
 
 
+# ---------------------------------------------------------------- group requests (several datasheets at once)
+def _list_block(title: str, lines: list):
+    """A simple panel listing items: [(name, note)]."""
+    rows = "".join(
+        f'<tr><td style="padding:7px 12px;border-top:1px solid {LINE};font-family:{FONT};font-size:14px;font-weight:600;'
+        f'color:{NAVY_DARK};white-space:nowrap;vertical-align:top">{escape(n)}</td>'
+        f'<td style="padding:7px 12px;border-top:1px solid {LINE};font-family:{FONT};font-size:13px;color:{TEXT};'
+        f'vertical-align:top;white-space:pre-wrap">{escape(t or "")}</td></tr>' for n, t in lines)
+    html = (f'<tr><td style="padding:8px 32px 6px"><table role="presentation" width="100%" cellpadding="0" '
+            f'cellspacing="0" style="border:1px solid {LINE};border-radius:10px">'
+            f'<tr><td colspan="2" style="padding:10px 12px 8px;font-family:{FONT};font-size:12px;font-weight:700;'
+            f'color:{MUTED};text-transform:uppercase;letter-spacing:.08em">{escape(title)}</td></tr>{rows}</table></td></tr>')
+    text = f"\n{title.upper()}\n" + "".join(f"- {n}" + (f": {t}" if t else "") + "\n" for n, t in lines)
+    return html, text
+
+
+def _group_editors(g: dict) -> list:
+    out = []
+    for it in g["items"]:
+        out += [e for e in _editors(it["id"]) if e not in out]
+    return out
+
+
+def submitted_group(gid: str, g: dict):
+    by, cat, n = g["by"], g.get("category", ""), len(g["items"])
+    to = roles.approvers_for(cat)
+    cc = roles.management() + [by["email"]] + _group_editors(g)
+    block_html, block_text = _list_block(f"{n} datasheets to review", [(i["name"], "") for i in g["items"]])
+    html, text = _page(
+        tone="action", label="Action needed", heading=f"{n} datasheets are waiting for your approval",
+        intro=f"{by['name']} has sent {n} datasheets of the {g['family_name']} family together. Review them on one "
+              "screen: approve all, or approve some and request changes on others.",
+        product=f"{g['family_name']} family", category=cat,
+        rows=[("Sent by", by["name"]), ("Sent on", fmt_ist(g["at"]))], note=g.get("note"), note_by=by["name"],
+        extra_html=block_html, extra_text=block_text,
+        button="Review the datasheets", url=mailer.link(f"/review-group/{gid}"),
+        preheader=f"{by['name']} sent {n} {g['family_name']} datasheets for approval.",
+        why=f"You're receiving this as an approver for {cat or 'this product'}, as management, or as an editor.")
+    mailer.queue("submitted", to, cc, f"Approval needed: {n} datasheets ({g['family_name']})", html, text,
+                 g["family"], g["family_name"])
+
+
+def group_decided(gid: str, g: dict):
+    """Every datasheet of a group request is decided: one summary to the editor who sent it."""
+    by = g["by"]
+    label = {"approved": "Approved", "changes": "Changes requested", "withdrawn": "Withdrawn"}
+    lines = []
+    for it in g["items"]:
+        d = g["decisions"].get(it["id"], {})
+        note = f"{label.get(d.get('state'), '?')} by {(d.get('by') or {}).get('name', '')}"
+        if d.get("state") == "changes":
+            rv = reviews_get(it["id"])
+            r = (rv or {}).get("review") or {}
+            bits = ([r["general"]] if r.get("general") else []) + \
+                [f"{SECTION_LABELS.get(k, k)}: {v}" for k, v in (r.get("comments") or {}).items()]
+            if bits:
+                note += "\n" + "\n".join(bits)
+        lines.append((it["name"], note))
+    n_ok = sum(1 for d in g["decisions"].values() if d.get("state") == "approved")
+    n_ch = sum(1 for d in g["decisions"].values() if d.get("state") == "changes")
+    tone = "ok" if n_ch == 0 else "err"
+    block_html, block_text = _list_block("Outcome", lines)
+    deciders = sorted({(d.get("by") or {}).get("email", "") for d in g["decisions"].values()} - {""})
+    cc = [e for e in roles.management() + _group_editors(g) if e not in deciders]
+    html, text = _page(
+        tone=tone, label="Approved" if n_ch == 0 else "Changes requested",
+        heading=f"{g['family_name']}: {n_ok} approved" + (f", {n_ch} need changes" if n_ch else ""),
+        intro="All the datasheets you sent together have been reviewed."
+              + (" Approved ones can be downloaded now." if n_ok else "")
+              + (" Make the requested changes, then send those again." if n_ch else ""),
+        product=f"{g['family_name']} family", category=g.get("category", ""),
+        rows=[("Sent on", fmt_ist(g["at"]))], extra_html=block_html, extra_text=block_text,
+        button="Open Awaiting approval", url=mailer.link("/approvals"),
+        why="You're receiving this as the editor who sent these datasheets, or as management.")
+    mailer.queue("approved" if n_ch == 0 else "changes", [by["email"]], cc,
+                 f"Approval result: {g['family_name']} ({n_ok} approved" + (f", {n_ch} need changes)" if n_ch else ")"),
+                 html, text, g["family"], g["family_name"])
+
+
+def withdrawn_group(gid: str, g: dict, taken: list, actor: dict):
+    who = actor.get("name") or actor.get("email")
+    to = _without(roles.approvers_for(g.get("category", "")), actor.get("email"))
+    cc = _without(roles.management() + [g["by"]["email"]] + _group_editors(g), actor.get("email"))
+    block_html, block_text = _list_block("Withdrawn", [(i["name"], "") for i in taken])
+    html, text = _page(
+        tone="muted", label="Withdrawn", heading=f"{g['family_name']} datasheets no longer need your approval",
+        intro=f"{who} withdrew the datasheets below from approval, so there's nothing for you to review. "
+              "You'll get a new email if they're sent again.",
+        product=f"{g['family_name']} family", category=g.get("category", ""),
+        rows=[("Withdrawn by", who), ("Sent by", g["by"]["name"]), ("Sent on", fmt_ist(g["at"]))],
+        extra_html=block_html, extra_text=block_text,
+        button="Open Awaiting approval", url=mailer.link("/approvals"),
+        why=f"You're receiving this as an approver for {g.get('category') or 'this product'}, as management, or as an editor.")
+    mailer.queue("withdrawn", to, cc, f"No longer needs approval: {len(taken)} {g['family_name']} datasheets",
+                 html, text, g["family"], g["family_name"])
+
+
+def reviews_get(pid: str):
+    from core import reviews
+    from .state import S
+    return reviews.get(S.work, pid)
+
+
 def test_email(user: dict):
     """Settings > Email > Send a test email to me."""
     html, text = _page(
         tone="info", label="Test", heading="Email is working",
-        intro="This is a test from Invendis Catalogue Builder. Approval emails will look like this one.",
+        intro="This is a test from Invendis Datasheet Builder. Approval emails will look like this one.",
         product="Test email",
         rows=[("Sent to", user.get("email")), ("Mode", mailer.MODE), ("From", mailer.SENDER or "(console mode)")],
-        button="Open Catalogue Builder", url=mailer.link("/"),
+        button="Open Datasheet Builder", url=mailer.link("/"),
         why="You asked for this test email in Settings > Email.")
-    return mailer.queue("test", [user.get("email")], [], "Test email from Invendis Catalogue Builder", html, text)
+    return mailer.queue("test", [user.get("email")], [], "Test email from Invendis Datasheet Builder", html, text)
 
 
 def safely(fn, *args):

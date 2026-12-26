@@ -33,7 +33,10 @@ export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refr
   const rebuild = async (inclEarlier: boolean) => {
     try {
       const j = await waitJob(await api.post<Job>("/api/jobs/rebuild", { include_earlier: inclEarlier }), setJob);
-      toast(`Rebuilt ${j.result.rebuilt} catalogues.`);
+      const r = j.result || {};
+      toast(`Rebuilt ${r.products ?? r.rebuilt} datasheets and ${r.variants ?? 0} variant datasheets.`
+        + (r.skipped?.length ? ` Not rebuilt (main product changed, an approver rebuilds them): ${r.skipped.join(", ")}.` : ""),
+        !!r.skipped?.length);
       setFooterSaved(false); loadReg();
     } catch (e: any) { toast(e.message, true); }
   };
@@ -58,7 +61,7 @@ export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refr
         </div>
       </Card>
 
-      <Card title={`Completed products (${reg?.completed.length ?? "…"})`} sub="Products whose catalogue is done. They are locked and never rebuilt unless you reopen them. Catalogues already in the output folder are added automatically."
+      <Card title={`Completed products (${reg?.completed.length ?? "…"})`} sub="Products whose datasheet is done. They are locked and never rebuilt unless you reopen them. Datasheets already in the output folder are added automatically."
         right={<button className="btn" onClick={scan}><ScanSearch size={15} />Scan output folder again</button>}>
         <div className="stack">
           <div className="list-compact">
@@ -67,7 +70,7 @@ export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refr
                 <b style={{ flex: 1 }}>{e.name || e.id}</b><span className="muted">{fmtWhen(e.generated_at || "").slice(0, 10)}</span><span className="muted" style={{ width: 110 }}>{tag[e.source] || ""}</span></div>
             ))}
           </div>
-          {reg && reg.not_completed.length > 0 && <Field label="Mark as completed (catalogue made elsewhere)">
+          {reg && reg.not_completed.length > 0 && <Field label="Mark as completed (datasheet made elsewhere)">
             <div className="multi">
               {reg.not_completed.map((p) => (
                 <button key={p.id} className={`chip ${mark.includes(p.id) ? "on" : ""}`} onClick={() => setMark(mark.includes(p.id) ? mark.filter((x) => x !== p.id) : [...mark, p.id])}>{p.name}</button>
@@ -78,10 +81,10 @@ export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refr
         </div>
       </Card>
 
-      <Card title="Batch rebuild" sub="Re-render completed products from their saved content (e.g. after a template change).">
+      <Card title="Batch rebuild" sub="Re-render completed products and approved variant datasheets from their saved content (e.g. after a template or footer change). Variants whose main product changed since are left for an approver to rebuild.">
         <div className="stack">
           <label className="check"><input type="checkbox" checked={earlier} onChange={(e) => setEarlier(e.target.checked)} />
-            Also rebuild products built with the earlier version <span className="muted small">(off by default, so catalogues you already delivered are left untouched)</span></label>
+            Also rebuild products built with the earlier version <span className="muted small">(off by default, so datasheets you already delivered are left untouched)</span></label>
           <div className="row">
             <button className="btn primary" disabled={running} onClick={() => rebuild(earlier)}>{running ? <Loader2 size={15} className="spin" /> : <Hammer size={15} />}Rebuild completed products</button>
             {job && <JobBar job={job} />}
@@ -89,7 +92,7 @@ export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refr
         </div>
       </Card>
 
-      <Card title="Footer (shared by all products)" sub="Used on every catalogue unless a product overrides a field in its own Footer section. Saved to config.yaml.">
+      <Card title="Footer (shared by all products)" sub="Used on every datasheet unless a product overrides a field in its own Footer section. Saved to config.yaml.">
         <div className="stack">
           <div className="grid2">
             {Object.entries(meta.footer_fields).map(([f, label]) => (

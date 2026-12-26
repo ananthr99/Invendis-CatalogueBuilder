@@ -48,6 +48,7 @@ export interface ReviewInfo {
   at: string;
   note: string;
   approvers: string[];
+  group?: string; // sent together with other datasheets (a group request)
   review?: {
     by: Person;
     at: string;
@@ -58,10 +59,25 @@ export interface ReviewInfo {
 export interface ApprovalItem extends ReviewInfo {
   id: string;
   cat: string;
+  variant_of?: string | null; // a variant datasheet: its main product's name
+  group?: string;             // sent together with others (a group request)
+}
+/** Several datasheets of one family sent in one request. */
+export interface GroupInfo {
+  family: string;
+  family_name: string;
+  category: string;
+  by: Person;
+  at: string;
+  note: string;
+  items: { id: string; name: string }[];
+  decisions: Record<string, { state: "approved" | "changes" | "withdrawn"; by: Person; at: string }>;
+  done: boolean;
 }
 export interface Approvals {
   to_review: ApprovalItem[];
   mine: ApprovalItem[];
+  groups?: Record<string, GroupInfo>;
 }
 
 export interface ProductSummary {
@@ -71,6 +87,8 @@ export interface ProductSummary {
   status: Status;
   custom: boolean;
   order: number;
+  parent?: string; // set for a variant datasheet: its main product's id
+  outdated?: boolean; // an approved variant whose main product changed since: needs updating
 }
 
 export interface Meta {

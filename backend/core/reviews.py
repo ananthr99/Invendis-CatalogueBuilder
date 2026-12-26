@@ -45,12 +45,63 @@ def is_pending(work_dir, pid):
     return bool(e and e.get("state", "pending") == "pending")
 
 
-def submit(work_dir, pid, name, category, user, note, approvers):
+def submit(work_dir, pid, name, category, user, note, approvers, group=None):
     reg = load(work_dir)
     reg[pid] = {"state": "pending", "name": name, "category": category, "by": _person(user), "at": _now(),
                 "note": (note or "").strip(), "approvers": approvers}
+    if group:
+        reg[pid]["group"] = group
     save(work_dir, reg)
     return reg[pid]
+
+
+# ---------------------------------------------------------------- group requests (work/review_groups.json)
+# Several datasheets of one family (a main product and/or its variants) sent in one request: one email, one review
+# screen. Each item still has its own entry above (locking, statuses, approve / request changes one by one);
+# the group record ties them together and collects the decisions, so one summary email goes out at the end.
+#   {gid: {"family", "family_name", "category", "by", "at", "note", "items": [{"id", "name"}],
+#          "decisions": {id: {"state": "approved" | "changes" | "withdrawn", "by", "at"}}, "done": bool}}
+GROUPS = "review_groups.json"
+
+
+def _gpath(work_dir):
+    return Path(work_dir) / GROUPS
+
+
+def groups(work_dir) -> dict:
+    f = _gpath(work_dir)
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except ValueError:
+        return {}
+
+
+def _save_groups(work_dir, g):
+    _gpath(work_dir).write_text(json.dumps(g, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def group_get(work_dir, gid):
+    return groups(work_dir).get(gid)
+
+
+def group_create(work_dir, gid, family, family_name, category, items, user, note):
+    g = groups(work_dir)
+    g[gid] = {"family": family, "family_name": family_name, "category": category, "by": _person(user), "at": _now(),
+              "note": (note or "").strip(), "items": items, "decisions": {}, "done": False}
+    _save_groups(work_dir, g)
+    return g[gid]
+
+
+def group_decide(work_dir, gid, pid, state, user):
+    """Record one item's outcome. Returns the group; "done" is set once every item is decided."""
+    g = groups(work_dir)
+    grp = g.get(gid)
+    if not grp:
+        return None
+    grp["decisions"][pid] = {"state": state, "by": _person(user), "at": _now()}
+    grp["done"] = all(i["id"] in grp["decisions"] for i in grp["items"])
+    _save_groups(work_dir, g)
+    return grp
 
 
 def request_changes(work_dir, pid, reviewer, comments, general):

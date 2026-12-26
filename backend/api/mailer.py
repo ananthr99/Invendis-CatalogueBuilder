@@ -52,7 +52,7 @@ OUTBOX = "mail_outbox.json"
 MAX_ATTEMPTS = 5
 BACKOFF = [30, 120, 600, 1800]          # seconds before attempt 2, 3, 4, 5
 KEEP_DONE = 200                         # sent/failed emails kept in the outbox file for the status card
-SYSTEM = {"email": "system", "name": "Catalogue Builder (email)"}
+SYSTEM = {"email": "system", "name": "Datasheet Builder (email)"}
 
 _lock = threading.Lock()
 _wake = threading.Event()

@@ -148,7 +148,8 @@ def scan_output_dir(output_dir: str, only: Optional[set] = None) -> list[tuple[i
             continue
         # prefer the copy with the page number (master/<NAME>_Catalogue_master.pdf); catalogues built before the
         # single-product downloads dropped their page number have only the one PDF, which still has it
-        pdfs = sorted((folder / "master").glob("*_master.pdf")) or sorted(folder.glob("*.pdf"))
+        newest = lambda fs: sorted(fs, key=lambda f: f.stat().st_mtime, reverse=True)  # noqa: E731
+        pdfs = newest((folder / "master").glob("*_master.pdf")) or newest(folder.glob("*.pdf"))
         if not pdfs:
             continue
         pdf_path = str(pdfs[0])

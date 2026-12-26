@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Trash2, Undo2 } from "lucide-react";
 import { IconPicker } from "./IconPicker";
 import { Toggle } from "../ui";
+import { rowIds } from "../editor/inherit";
 
 export type Col = {
   key: string; label: string; type?: "text" | "long" | "bool" | "icon";
@@ -16,9 +17,12 @@ const clean = (rows: Row[], cols: Col[]) =>
   rows.map((r) => Object.fromEntries(cols.map((c) => [c.key, c.type === "bool" ? r[c.key] !== false : String(r[c.key] ?? "").trim()])))
     .filter((r) => cols.some((c) => c.type !== "bool" && r[c.key]));
 
-/** Editable table: add / delete / move rows, show toggles, icon pickers. Rows keep extra keys untouched. */
-export function TableEditor({ cols, rows, onChange, addLabel = "Add row", emptyText = "No rows yet." }:
-  { cols: Col[]; rows: Row[]; onChange: (rows: Row[]) => void; addLabel?: string; emptyText?: string }) {
+/** Editable table: add / delete / move rows, show toggles, icon pickers. Rows keep extra keys untouched.
+ *  On a variant datasheet (baseRows = the main product's rows), each row shows whether it is the main product's,
+ *  changed, or new, and changed / removed rows can be put back. Rows are matched by rowKey, else by position. */
+export function TableEditor({ cols, rows, onChange, addLabel = "Add row", emptyText = "No rows yet.", baseRows, rowKey, baseName }:
+  { cols: Col[]; rows: Row[]; onChange: (rows: Row[]) => void; addLabel?: string; emptyText?: string;
+    baseRows?: Row[] | null; rowKey?: string; baseName?: string }) {
   const [local, setLocal] = useState<Row[]>(rows);
   const sent = useRef(JSON.stringify(rows));
   useEffect(() => {                       // the record changed from outside (reset, re-import, …): show it
@@ -35,6 +39,27 @@ export function TableEditor({ cols, rows, onChange, addLabel = "Add row", emptyT
   const move = (i: number, d: number) => { const n = [...local]; [n[i], n[i + d]] = [n[i + d], n[i]]; update(n); };
   const hasShow = cols.some((c) => c.key === "show");
 
+  // ---- variant: compare with the main product's rows
+  const pick = (r: Row) => JSON.stringify(cols.map((c) => (c.type === "bool" ? r?.[c.key] !== false : String(r?.[c.key] ?? "").trim())));
+  const ids = baseRows ? rowIds(local, rowKey) : [];
+  const baseIds = baseRows ? rowIds(baseRows, rowKey) : [];
+  const baseById = Object.fromEntries(baseIds.map((id, i) => [id, baseRows![i]]));
+  const rowState = (i: number): "" | "changed" | "new" => {
+    if (!baseRows) return "";
+    const b = baseById[ids[i]];
+    if (!b) return clean([local[i]], cols).length ? "new" : "";
+    return pick(b) === pick(local[i]) ? "" : "changed";
+  };
+  const removed = baseRows ? baseIds.filter((id) => !ids.includes(id)).map((id) => ({ id, row: baseById[id] })) : [];
+  const restoreRow = (i: number) => update(local.map((r, j) => (j === i ? { ...baseById[ids[i]] } : r)));
+  const bringBack = (id: string) => {
+    const at = baseIds.indexOf(id);
+    const n = [...local];
+    n.splice(Math.min(at, n.length), 0, { ...baseById[id] });
+    update(n);
+  };
+  const label = (r: Row) => String(r?.[rowKey || cols.find((c) => c.type !== "bool" && c.type !== "icon")?.key || ""] || "(empty)");
+
   return (
     <div className="tbl">
       <table>
@@ -42,7 +67,8 @@ export function TableEditor({ cols, rows, onChange, addLabel = "Add row", emptyT
         <tbody>
           {local.length === 0 && <tr><td colSpan={cols.length + 1} className="empty">{emptyText}</td></tr>}
           {local.map((r, i) => (
-            <tr key={i} className={hasShow && r.show === false ? "off" : ""}>
+            <tr key={i} className={`${hasShow && r.show === false ? "off" : ""} ${rowState(i) ? `inh-${rowState(i)}` : ""}`}
+              title={rowState(i) === "changed" ? `Changed from ${baseName || "the main product"}` : rowState(i) === "new" ? `Added for this variant (not in ${baseName || "the main product"})` : undefined}>
               {cols.map((c) => (
                 <td key={c.key} className={c.type === "bool" ? "ctl" : ""} style={{ width: c.width }}>
                   {c.type === "bool" ? <Toggle on={r[c.key] !== false} onChange={(v) => set(i, c.key, v)} title="Show on the page" />
@@ -52,6 +78,9 @@ export function TableEditor({ cols, rows, onChange, addLabel = "Add row", emptyT
                 </td>
               ))}
               <td className="ctl">
+                {rowState(i) === "changed" && (
+                  <button className="iconbtn inh-restore" onClick={() => restoreRow(i)} title={`Use ${baseName || "the main product"}'s row again`}><Undo2 size={15} /></button>
+                )}
                 <button className="iconbtn" disabled={i === 0} onClick={() => move(i, -1)} title="Move up"><ArrowUp size={15} /></button>
                 <button className="iconbtn" disabled={i === local.length - 1} onClick={() => move(i, 1)} title="Move down"><ArrowDown size={15} /></button>
                 <button className="iconbtn del" onClick={() => update(local.filter((_, j) => j !== i))} title="Delete row"><Trash2 size={15} /></button>
@@ -60,6 +89,16 @@ export function TableEditor({ cols, rows, onChange, addLabel = "Add row", emptyT
           ))}
         </tbody>
       </table>
+      {removed.length > 0 && (
+        <div className="inh-removed">
+          <span className="small muted">Not on this variant (from {baseName || "the main product"}):</span>
+          {removed.map(({ id, row }) => (
+            <button key={id} className="chip" onClick={() => bringBack(id)} title="Put this row back">
+              <Plus size={11} style={{ verticalAlign: -1 }} /> {label(row)}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="tbl-foot">
         <button className="btn sm ghost" onClick={() => update([...local, blank(cols)])}><Plus size={15} />{addLabel}</button>
         <span className="small muted">{clean(local, cols).length} row{clean(local, cols).length === 1 ? "" : "s"}</span>

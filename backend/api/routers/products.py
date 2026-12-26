@@ -5,15 +5,17 @@ from pathlib import Path
 from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from core import completed, custom_products, reviews
+from core import completed, custom_products, reviews, variants
 from core.docx_export import build_docx
 from core.render import build_catalogue, safe_name
 from core.sources import content_key, find_images
 from core.timeutil import now_iso
 
 from .. import audit, auth, notify, roles
-from ..state import (LOCK, S, SOURCE_TEXT, deep, fresh_record, get_master, get_product, is_locked, next_to_review,
-                     pdf_page_png, products, working_record)
+from ..state import (LOCK, S, SOURCE_TEXT, all_products, deep, fresh_record, get_master, get_product, is_locked,
+                     next_to_review, parent_base, pdf_page_png, products, variant_doc, variant_outdated,
+                     variant_overrides, variant_record, working_record)
+from .. import jobs
 
 router = APIRouter(prefix="/api/products", tags=["products"])
 IMG_TYPES = {".webp", ".png", ".jpg", ".jpeg"}
@@ -21,8 +23,13 @@ _VOLATILE = {"updated", "status", "approved_at", "created", "conflicts", "_built
 
 
 def _name(pid):
+    if variants.is_variant(pid):
+        v = variants.load(S.work).get(pid) or {}
+        return v.get("part", pid)
     j = products().get(pid) or {}
     return j.get("name", pid)
+
+
 
 
 def _me(request: Request) -> dict:
@@ -62,13 +69,19 @@ def _changed_sections(new, old):
 
 
 def _summary(pid, j, status):
-    return {"id": pid, "name": j.get("name", pid), "cat": j.get("cat", ""), "status": status,
-            "custom": bool(j.get("custom")), "order": j.get("order") or 0}
+    out = {"id": pid, "name": j.get("name", pid), "cat": j.get("cat", ""), "status": status,
+           "custom": bool(j.get("custom")), "order": j.get("order") or 0}
+    if j.get("parent"):
+        out["parent"] = j["parent"]
+        if status == "approved" and variant_outdated(pid):
+            out["outdated"] = True              # main product changed since: needs updating
+    return out
 
 
 @router.get("")
 def list_products():
-    prods = products()
+    """Main products, each followed by its variant datasheets (those have "parent")."""
+    prods = all_products()
     items = [_summary(pid, j, S.store.status(pid)) for pid, j in prods.items()]
     counts = {k: sum(i["status"] == k for i in items) for k in ("pending", "changes", "approved", "edited", "draft", "new")}
     return {"products": items, "counts": counts}
@@ -102,7 +115,88 @@ def open_product(pid: str, request: Request):
     rv = reviews.get(S.work, pid)
     if rv:
         out["review"] = rv
+    if j.get("parent"):                     # a variant datasheet: what it inherits and what it changes
+        v = j["variant"]
+        base = parent_base(j["parent"])
+        out["variant"] = {"parent": j["parent"], "parent_name": j["parent_name"], "part": v["part"],
+                          "attrs": v.get("attrs") or {}, "custom": bool(v.get("custom")),
+                          "changed": variants.changed_parts(variant_overrides(pid, base)),
+                          "base_approved_at": base.get("approved_at") or None}
+        out["base"] = base                  # the main product's record: the editor compares against it live
+        out["outdated"] = variant_outdated(pid, base)
+    else:
+        out["variants"] = len(variants.table(j)["parts"])
+        out["outdated_variants"] = _outdated_variants(pid)
     return out
+
+
+def _outdated_variants(parent):
+    """Approved variant datasheets of this product that need updating after its latest approved change."""
+    base = None
+    out = []
+    for vid, v in sorted(variants.of_parent(S.work, parent).items(), key=lambda x: x[1]["part"]):
+        if base is None:
+            base = parent_base(parent)
+        if variant_outdated(vid, base):
+            out.append({"id": vid, "name": v["part"]})
+    return out
+
+
+def _rebuild_variant(vid, me):
+    """Build an approved variant again on its main product's current approved version (it was approved; the main
+    product's change was approved too). Recorded as a new approval by this person."""
+    j = get_product(vid)
+    if not variants.is_variant(vid) or not variant_outdated(vid):
+        raise HTTPException(409, f"{_name(vid)} doesn't need updating.")
+    if not _can_build(me, j.get("cat", ""), vid):
+        raise HTTPException(403, f"Only an approver for {j.get('cat') or 'this category'} or management can rebuild it.")
+    base = parent_base(j["parent"])
+    rec = variant_record(vid, base, (S.store.approved(vid) or {}).get("overrides") or {})
+    with LOCK:
+        completed.set_locked(S.work, vid, False)        # approved again below, which locks it
+    try:
+        info, status = _approve_one(vid, me, rec)
+    except Exception:
+        with LOCK:
+            completed.set_locked(S.work, vid, True)
+        raise
+    audit.log("variant.rebuild", "product", vid, _name(vid), f"Rebuilt after {j['parent_name']} changed",
+              {"parent": j["parent"], "parent_approved_at": base.get("approved_at")})
+    return info, status
+
+
+@router.post("/{pid}/rebuild")
+def rebuild_variant(pid: str, request: Request):
+    """Approve & rebuild one variant that needs updating after its main product changed."""
+    info, status = _rebuild_variant(pid, _me(request))
+    return {"info": info, "status": status}
+
+
+def _rebuild_variants(progress, parent, me):
+    todo = _outdated_variants(parent)
+    done, failed = [], []
+    for n, v in enumerate(todo):
+        progress(n / max(len(todo), 1), f"Rebuilding {v['name']} ({n + 1} of {len(todo)})…")
+        try:
+            _rebuild_variant(v["id"], me)
+            done.append(v["name"])
+        except Exception as e:
+            failed.append({"name": v["name"], "error": str(getattr(e, "detail", e))[:300]})
+    return {"rebuilt": done, "failed": failed}
+
+
+@router.post("/{pid}/rebuild-variants")
+def rebuild_variants(pid: str, request: Request):
+    """Approve & rebuild every variant of this main product that needs updating (a background job)."""
+    j = get_product(pid)
+    me = _me(request)
+    if variants.is_variant(pid):
+        raise HTTPException(400, "Use this on the main product.")
+    if not _outdated_variants(pid):
+        raise HTTPException(409, "No variant of this product needs updating.")
+    if not _can_build(me, j.get("cat", ""), pid):
+        raise HTTPException(403, f"Only an approver for {j.get('cat') or 'this category'} or management can rebuild them.")
+    return jobs.start(_rebuild_variants, pid, me)
 
 
 @router.put("/{pid}/draft")
@@ -115,6 +209,8 @@ def save_draft(pid: str, rec: dict = Body(...)):
         if is_locked(pid):
             raise HTTPException(409, "This product is completed and locked. Reopen it to edit.")
         _check_editable(pid)
+        if variants.is_variant(pid):
+            return _save_variant_draft(pid, rec)
         cur = S.store.draft(pid) or S.store.approved(pid)
         changed = cur is None or content_key(rec) != content_key(cur) or rec.get("density") != cur.get("density")
         if changed:
@@ -127,13 +223,50 @@ def save_draft(pid: str, rec: dict = Body(...)):
         return {"saved": changed, "status": S.store.status(pid), "updated": rec.get("updated")}
 
 
+def _save_variant_draft(vid, rec):
+    """A variant's draft holds only what differs from its main product (its overrides)."""
+    parent = variants.parent_of(vid)
+    ov = variants.diff(parent_base(parent), rec)
+    cur = variant_doc(vid)
+    # not edited yet: compare with its starting point, so merely opening a new variant saves nothing
+    cur_ov = (cur or {}).get("overrides") if cur else variant_overrides(vid)
+    changed = content_key(ov) != content_key(cur_ov or {})
+    doc = {"id": vid, "variant_of": parent, "overrides": ov, "status": "draft", "updated": now_iso()}
+    if changed:
+        S.store.save_draft(doc)
+        sections = sorted(k for k in set(ov) | set(cur_ov or {}) if ov.get(k) != (cur_ov or {}).get(k))
+        audit.log("product.edit", "product", vid, _name(vid), "Draft saved", {"changed": sections}, merge=True)
+    return {"saved": changed, "status": S.store.status(vid), "updated": doc["updated"] if changed else None,
+            "changed": variants.changed_parts(ov)}
+
+
 @router.post("/{pid}/approve")
 def approve(pid: str, request: Request, rec: dict = Body(...)):
     """Approve & build: PDF + HTML + Word into output/<NAME>/, then lock the product as completed.
     Approvers and management (their own edits, any category); while it waits for approval, only its reviewers.
     Editors send it for approval instead."""
+    info, status = _approve_one(pid, _me(request), rec)
+    return {"info": info, "status": status, "next_to_review": next_to_review(pid)}
+
+
+def _group_decision(rv, pid, state, me):
+    """An item of a group request was decided: record it; once all are, one summary email (instead of one per item)."""
+    if not rv or not rv.get("group"):
+        return False
+    with LOCK:
+        g = reviews.group_decide(S.work, rv["group"], pid, state, me)
+    if g and g["done"]:
+        notify.safely(notify.group_decided, rv["group"], g)
+    return True
+
+
+def _approve_one(pid, me, rec):
+    """Build and approve one datasheet (the Approve & build button, and a group's "Approve all")."""
     j = get_product(pid)
-    if not _can_build(_me(request), j.get("cat", ""), pid):
+    is_var = variants.is_variant(pid)
+    if is_var:
+        rec = variants.no_ordering({**rec, "id": pid, "variant_of": j["parent"]})
+    if not _can_build(me, j.get("cat", ""), pid):
         if reviews.is_pending(S.work, pid):
             raise HTTPException(403, "This product is waiting for approval by an approver for "
                                      f"{j.get('cat') or 'its category'} or management.")
@@ -142,28 +275,42 @@ def approve(pid: str, request: Request, rec: dict = Body(...)):
         raise HTTPException(400, "Resolve the source differences first (Sources).")
     if is_locked(pid):
         raise HTTPException(409, "This product is already completed and locked.")
-    out_dir = Path(S.P["output_dir"]) / safe_name(rec)
-    info = build_catalogue(rec, S.cfg, out_dir)
+    if is_var:      # output/<MAIN>/variants/<PART>/ : beside the main product, never in the Master Catalogue
+        base = parent_base(j["parent"])
+        out_dir = Path(S.P["output_dir"]) / safe_name(base) / "variants" / safe_name(rec)
+    else:
+        out_dir = Path(S.P["output_dir"]) / safe_name(rec)
+    info = build_catalogue(rec, S.cfg, out_dir, master=not is_var)
     info["docx"] = build_docx(rec, S.cfg, out_dir, info)
-    me = _me(request)
     with LOCK:
         rec["status"] = "approved"
         rec["approved_at"] = rec["updated"] = now_iso()
-        S.store.save_approved(rec)
+        if is_var:  # a variant keeps only its differences, which main-product version it was built on, and a
+            #         fingerprint of what it printed (to notice later when the main product changes under it)
+            ov = variants.diff(base, rec)
+            S.store._write(Path(S.work) / "approved" / f"{pid}.json",
+                           {"id": pid, "variant_of": j["parent"], "overrides": ov,
+                            "status": "approved", "approved_at": rec["approved_at"], "updated": rec["updated"],
+                            "base_approved_at": base.get("approved_at"),
+                            "fingerprint": variants.fingerprint(variant_record(pid, base, ov))})
+            S.store.discard_draft(pid)
+        else:
+            S.store.save_approved(rec)
         rv = reviews.get(S.work, pid)
         approval = {"by": {"email": me.get("email", ""), "name": me.get("name") or me.get("email", "")},
                     "at": rec["approved_at"], "requested_by": rv["by"] if rv else None}
         completed.mark(S.work, pid, rec["name"], info["pdf"], info["docx"], "app", approval=approval)
         reviews.clear(S.work, pid)
-    if rv:                  # someone sent it for approval: tell them (before the log entry, which resets "editors since approval")
+    # someone sent it for approval: tell them (before the log entry, which resets "editors since approval").
+    # In a group request, one summary email goes out when every item is decided.
+    if rv and not _group_decision(rv, pid, "approved", me):
         notify.safely(notify.approved, pid, rec["name"], approval, rv)
     audit.log("product.approve", "product", pid, rec["name"], f"Built {Path(info['pdf']).name} and Word",
               {"pdf": Path(info["pdf"]).name, "docx": Path(info["docx"]).name,
                "density": info.get("density", 1), "overflow_px": info.get("overflow_px", 0),
-               "requested_by": rv["by"]["email"] if rv else None})
-    return {"info": {"density": info.get("density", 1), "overflow_px": info.get("overflow_px", 0),
-                     "pdf_name": Path(info["pdf"]).name, "docx_name": Path(info["docx"]).name},
-            "status": S.store.status(pid), "next_to_review": next_to_review(pid)}
+               "requested_by": rv["by"]["email"] if rv else None, "group": (rv or {}).get("group")})
+    return ({"density": info.get("density", 1), "overflow_px": info.get("overflow_px", 0),
+             "pdf_name": Path(info["pdf"]).name, "docx_name": Path(info["docx"]).name}, S.store.status(pid))
 
 @router.post("/{pid}/submit")
 def submit(pid: str, request: Request, body: dict = Body(...)):
@@ -175,23 +322,66 @@ def submit(pid: str, request: Request, body: dict = Body(...)):
         raise HTTPException(400, "Record id does not match the product.")
     if [c for c in rec.get("conflicts") or [] if not c.get("choice")]:
         raise HTTPException(400, "Resolve the source differences first (Sources).")
-    cat = j.get("cat", "")
     with LOCK:
-        if is_locked(pid):
-            raise HTTPException(409, "This product is completed and locked. Reopen it to make changes.")
-        if reviews.is_pending(S.work, pid):
-            raise HTTPException(409, "This product is already waiting for approval.")
-        rec["updated"] = now_iso()
-        rec["status"] = "draft"
-        S.store.save_draft(rec)
-        approvers = roles.approvers_for(cat)
-        rv = reviews.submit(S.work, pid, rec.get("name") or j.get("name", pid), cat, _me(request),
-                            str(body.get("note") or ""), approvers)
-    audit.log("product.submit", "product", pid, rv["name"],
-              f"To {', '.join(approvers)}" if approvers else "No approvers listed (approvers.txt)",
-              {"category": cat, "approvers": approvers, "note": rv["note"]})
-    notify.safely(notify.submitted, pid, rv["name"], cat, rv)
+        _check_can_send(pid, rec)
+        rv = _submit_one(pid, j, rec, _me(request), str(body.get("note") or ""))
+    notify.safely(notify.submitted, pid, rv["name"], j.get("cat", ""), rv)
     return {"status": S.store.status(pid)}
+
+
+def _check_can_send(pid, rec):
+    if [c for c in (rec or {}).get("conflicts") or [] if not c.get("choice")]:
+        raise HTTPException(400, f"{_name(pid)}: resolve the source differences first (Sources).")
+    if is_locked(pid):
+        raise HTTPException(409, f"{_name(pid)} is completed and locked. Reopen it to make changes.")
+    if reviews.is_pending(S.work, pid):
+        raise HTTPException(409, f"{_name(pid)} is already waiting for approval.")
+
+
+def _submit_one(pid, j, rec, me, note, group=None):
+    """Save what is sent (a variant: only its differences) and lock it as waiting for approval. Call within LOCK."""
+    cat = j.get("cat", "")
+    rec["updated"] = now_iso()
+    rec["status"] = "draft"
+    if variants.is_variant(pid):            # what the approver reviews: the variant's differences, saved now
+        S.store.save_draft({"id": pid, "variant_of": j["parent"], "status": "draft", "updated": rec["updated"],
+                            "overrides": variants.diff(parent_base(j["parent"]), rec)})
+    else:
+        S.store.save_draft(rec)
+    approvers = roles.approvers_for(cat)
+    rv = reviews.submit(S.work, pid, rec.get("name") or j.get("name", pid), cat, me, note, approvers, group)
+    audit.log("product.submit", "product", pid, rv["name"],
+              (f"To {', '.join(approvers)}" if approvers else "No approvers listed (approvers.txt)")
+              + (" (in a group request)" if group else ""),
+              {"category": cat, "approvers": approvers, "note": rv["note"], "group": group})
+    return rv
+
+
+@router.post("/{pid}/submit-group")
+def submit_group(pid: str, request: Request, body: dict = Body(...)):
+    """Send several datasheets of one family in ONE request: {"ids": [...], "note": "...", "record": {...}}.
+    "record" is the open product's current record; the others are sent as saved. One email, one review screen."""
+    j0 = get_product(pid)
+    family = variants.parent_of(pid) if variants.is_variant(pid) else pid
+    fam_j = get_product(family)
+    allowed = {family} | set(variants.of_parent(S.work, family))
+    ids = [i for i in dict.fromkeys(body.get("ids") or []) if i in allowed]
+    if len(ids) < 2:
+        raise HTTPException(400, "Pick at least two datasheets to send together (or use Send for approval).")
+    me = _me(request)
+    note = str(body.get("note") or "")
+    gid = f"g{now_iso()[:19].replace('-', '').replace(':', '').replace('T', '')}-{family}"
+    with LOCK:
+        recs = {i: (body.get("record") if i == pid and body.get("record") else working_record(i)) for i in ids}
+        for i in ids:                       # check all first: nothing is sent unless everything can be
+            _check_can_send(i, recs[i])
+        items = []
+        for i in ids:
+            rv = _submit_one(i, get_product(i), recs[i], me, note, gid)
+            items.append({"id": i, "name": rv["name"]})
+        g = reviews.group_create(S.work, gid, family, fam_j.get("name", family), j0.get("cat", ""), items, me, note)
+    notify.safely(notify.submitted_group, gid, g)
+    return {"group": gid, "status": S.store.status(pid)}
 
 
 @router.post("/{pid}/withdraw")
@@ -207,7 +397,8 @@ def withdraw(pid: str, request: Request):
     with LOCK:
         reviews.clear(S.work, pid)
     audit.log("product.withdraw", "product", pid, j.get("name", pid), f"Sent by {rv['by']['name']}")
-    notify.safely(notify.withdrawn, pid, rv.get("name") or j.get("name", pid), j.get("cat", ""), rv, me)
+    if not _group_decision(rv, pid, "withdrawn", me):
+        notify.safely(notify.withdrawn, pid, rv.get("name") or j.get("name", pid), j.get("cat", ""), rv, me)
     return {"status": S.store.status(pid)}
 
 
@@ -231,8 +422,9 @@ def request_changes(pid: str, request: Request, body: dict = Body(...)):
     parts = list(comments) + (["general"] if general else [])
     audit.log("product.changes", "product", pid, j.get("name", pid),
               f"Sent back to {rv['by']['name']}: {', '.join(parts)}",
-              {"comments": comments, "general": general, "requested_by": rv["by"]["email"]})
-    notify.safely(notify.changes_requested, pid, rv.get("name") or j.get("name", pid), rv)
+              {"comments": comments, "general": general, "requested_by": rv["by"]["email"], "group": rv.get("group")})
+    if not _group_decision(rv, pid, "changes", me):
+        notify.safely(notify.changes_requested, pid, rv.get("name") or j.get("name", pid), rv)
     return {"status": S.store.status(pid)}
 
 
@@ -261,6 +453,9 @@ def discard(pid: str):
     _check_editable(pid)
     with LOCK:
         S.store.discard_draft(pid)
+    if variants.is_variant(pid):            # back to the last approved version, or the main product + its row
+        audit.log("product.discard", "product", pid, j.get("name", pid), "Edits discarded")
+        return {"record": working_record(pid), "status": S.store.status(pid)}
     audit.log("product.discard", "product", pid, j.get("name", pid), "Edits discarded, rebuilt from sources")
     return {"record": fresh_record(j), "status": S.store.status(pid)}
 
@@ -269,6 +464,8 @@ def discard(pid: str):
 def reimport(pid: str, body: dict = Body(...)):
     """Rebuild the record from the chosen Master Catalogue pages (edits are discarded)."""
     j = get_product(pid)
+    if variants.is_variant(pid):
+        raise HTTPException(400, "A variant takes its sources from its main product: re-import there.")
     _check_editable(pid)
     mc = get_master()
     if not mc:
@@ -315,6 +512,8 @@ def upload_image(pid: str, file: UploadFile = File(...)):
 @router.post("/{pid}/ordering-image")
 def upload_ordering_image(pid: str, file: UploadFile = File(...)):
     get_product(pid)
+    if variants.is_variant(pid):
+        raise HTTPException(400, "A variant datasheet has no ordering information.")
     _check_editable(pid)
     path = _save_upload(file, f"{pid}_ordering", f"{pid}_ordering.*")
     audit.log("product.ordering_image", "product", pid, _name(pid), Path(path).name)
@@ -415,6 +614,8 @@ def delete_product(pid: str):
     Built files in the output folder are kept."""
     get_product(pid)
     name = _name(pid)
+    if variants.is_variant(pid):
+        return _delete_variant(pid, name)
     with LOCK:
         try:
             custom_products.delete(S.P["json_dir"], pid)
@@ -428,4 +629,85 @@ def delete_product(pid: str):
         if m.pop(pid, None) is not None:
             S.store._write(S.store.map_file, m)
     audit.log("product.delete", "product", pid, name, "Built files in the output folder were kept")
+    return {"ok": True}
+
+# ------------------------------------------------------------------ variant datasheets
+@router.get("/{pid}/variants")
+def list_variants(pid: str):
+    """A main product's variants (from its variants table, plus ones added by hand) and which have datasheets."""
+    j = get_product(pid)
+    if variants.is_variant(pid):
+        raise HTTPException(400, "A variant has no variants of its own.")
+    t = variants.table(j)
+    reg = variants.of_parent(S.work, pid)
+    by_part = {v["part"].lower(): (vid, v) for vid, v in reg.items()}
+    items = []
+    for p in t["parts"]:
+        vid, v = by_part.pop(p["part"].lower(), (None, None))
+        items.append({"part": p["part"], "attrs": p["attrs"], "id": vid or variants.make_id(pid, p["part"]),
+                      "created": bool(vid), "custom": False, "status": S.store.status(vid) if vid else None,
+                      "outdated": bool(vid) and variant_outdated(vid)})
+    for vid, v in by_part.values():                 # added by hand (not in the website's table)
+        items.append({"part": v["part"], "attrs": v.get("attrs") or {}, "id": vid, "created": True, "custom": True,
+                      "status": S.store.status(vid)})
+    return {"headers": t["headers"], "variants": items}
+
+
+@router.post("/{pid}/variants")
+def create_variants(pid: str, request: Request, body: dict = Body(...)):
+    """Create variant datasheets: {"parts": ["RTS04-1", ...]} or {"all": true} from the variants table, or
+    {"custom": {"part": "RTS99", "attrs": {...}}} for a variant that isn't in the table."""
+    j = get_product(pid)
+    if variants.is_variant(pid):
+        raise HTTPException(400, "A variant has no variants of its own.")
+    me = _me(request)
+    t = variants.table(j)
+    made = []
+    with LOCK:
+        have = {v["part"].lower() for v in variants.of_parent(S.work, pid).values()}
+        if body.get("custom"):
+            c = body["custom"]
+            part = str(c.get("part") or "").strip()
+            if part.lower() in {p["part"].lower() for p in t["parts"]}:
+                raise HTTPException(400, f"{part} is already in {j.get('name')}'s variants table: create it from the list.")
+            try:
+                made.append(variants.create(S.work, pid, part, {k: str(v) for k, v in (c.get("attrs") or {}).items()},
+                                            True, me))
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+        else:
+            wanted = {str(p).lower() for p in body.get("parts") or []}
+            for p in t["parts"]:
+                if (body.get("all") or p["part"].lower() in wanted) and p["part"].lower() not in have:
+                    made.append(variants.create(S.work, pid, p["part"], p["attrs"], False, me))
+    for vid in made:
+        audit.log("variant.create", "product", vid, _name(vid), f"Variant datasheet of {j.get('name', pid)}",
+                  {"parent": pid, "attrs": variants.load(S.work)[vid].get("attrs")})
+    return {"created": made}
+
+
+@router.post("/{pid}/prefill")
+def prefill_variant(pid: str, body: dict = Body(...)):
+    """Fill a variant's current record in from its row (title, subtitle, tiles, highlights, cellular / Wi-Fi /
+    RS485 … rows, ordering). Returns the record; the editor shows it and autosave stores it."""
+    j = get_product(pid)
+    if not variants.is_variant(pid):
+        raise HTTPException(400, "Only variant datasheets are filled in from a variants table.")
+    _check_editable(pid)
+    rec = body.get("record") or working_record(pid)
+    return {"record": variants.apply_details(rec, j["variant"], j["parent_name"]),
+            "details": variants.details(j["variant"].get("attrs") or {})}
+
+
+def _delete_variant(vid, name):
+    """Remove a variant datasheet: its register entry, draft, approved version and completed entry.
+    Built files are kept."""
+    _check_editable(vid)
+    with LOCK:
+        variants.remove(S.work, vid)
+        S.store.discard_draft(vid)
+        (Path(S.work) / "approved" / f"{vid}.json").unlink(missing_ok=True)
+        completed.remove(S.work, vid)
+        reviews.clear(S.work, vid)
+    audit.log("variant.delete", "product", vid, name, "Variant datasheet removed; built files were kept")
     return {"ok": True}

@@ -74,14 +74,18 @@ def remove(work_dir, pid):
 
 
 def _find_files(output_dir, names):
-    """Catalogue PDF/DOCX for any of the given product names: output/<NAME>/<NAME>_Catalogue.pdf, else anywhere below."""
+    """PDF/DOCX for any of the given product names: output/<NAME>/<NAME>_Datasheet.pdf (or the older
+    <NAME>_Catalogue.pdf), else anywhere below; the newest wins."""
     out = Path(output_dir)
+    words = ("Datasheet", "Catalogue")
     for n in names:
-        p = out / n / f"{n}_Catalogue.pdf"
-        if p.exists():
+        found = [p for p in (out / n / f"{n}_{w}.pdf" for w in words) if p.exists()]
+        if found:
+            p = max(found, key=lambda f: f.stat().st_mtime)
             return p, p.with_suffix(".docx") if p.with_suffix(".docx").exists() else None
     for n in names:
-        hits = sorted(out.rglob(f"{n}_Catalogue.pdf"), key=lambda f: f.stat().st_mtime, reverse=True)
+        hits = sorted((h for w in words for h in out.rglob(f"{n}_{w}.pdf") if "variants" not in h.parts),
+                      key=lambda f: f.stat().st_mtime, reverse=True)
         if hits:
             d = hits[0].with_suffix(".docx")
             return hits[0], d if d.exists() else None

@@ -57,11 +57,12 @@ def layout(r, arrangement=None):
     start on their default side and are re-arranged on the page (fitPage) to fit one A4 sheet.
     arrangement = {"left": [ids], "right": [ids]} (from the PDF build) applies a known arrangement."""
     shown = lambda rows: [x for x in rows if x.get("show", True) and (x.get("key") or x.get("value"))]
-    o = r.get("ordering") or {}
+    variant = bool(r.get("variant_of"))     # a variant datasheet never shows ordering information (table or image)
+    o = {} if variant else (r.get("ordering") or {})
     secs = {"hardware": ("Hardware Specifications", "kv", shown(r["hardware"])),
             "software": ("Software & Networking Specifications", "kv", shown(r["software"])),
             "physical": ("Physical Specifications", "kv", shown(r["physical"]))}
-    oimg = ordering_image(r)
+    oimg = None if variant else ordering_image(r)
     secs["ordering"] = ("Ordering Information", "ordering_image", [oimg]) if oimg else \
         ("Ordering Information", "ordering", o.get("rows", []))
     secs["usecases"] = ("Typical Applications / Use Cases", "usecases", [u for u in r["use_cases"] if u.get("title")])
@@ -146,11 +147,17 @@ def safe_name(r):
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in r["name"])
 
 
+# built files are named <NAME>_Datasheet.pdf / .docx / .html (before 2026-12-26: <NAME>_Catalogue.*)
+FILE_WORD, OLD_FILE_WORD = "Datasheet", "Catalogue"
+
+
 def build_pdf(r, cfg, out_dir, page_number=False, suffix=""):
     """Write HTML + PDF. Auto-reduces density (down to cfg min_density) if the page overflows."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    base = out_dir / f"{safe_name(r)}_Catalogue{suffix}"
+    base = out_dir / f"{safe_name(r)}_{FILE_WORD}{suffix}"
+    for ext in (".pdf", ".html"):           # files from before the rename (X_Catalogue…): replaced by this build
+        (out_dir / f"{safe_name(r)}_{OLD_FILE_WORD}{suffix}{ext}").unlink(missing_ok=True)
     html_path = base.with_suffix(".html")
     html_path.write_text(render_html(r, cfg, page_number=page_number), encoding="utf-8")
     pdf_path = base.with_suffix(".pdf")
@@ -167,10 +174,14 @@ def build_pdf(r, cfg, out_dir, page_number=False, suffix=""):
 MASTER_SUBDIR, MASTER_SUFFIX = "master", "_master"
 
 
-def build_catalogue(r, cfg, out_dir):
+def build_catalogue(r, cfg, out_dir, master=True):
     """Approve & build: the single-product download (PDF, without a page number) and, in out_dir/master/, the copy
     with the page number that the Master Catalogue uses. Both render at the same time. Returns the download's info
-    plus master_pdf."""
+    plus master_pdf. master=False (variant datasheets, never in the Master Catalogue): the download only."""
+    if not master:
+        info = build_pdf(r, cfg, out_dir)
+        info["master_pdf"] = None
+        return info
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(2) as ex:
         main = ex.submit(build_pdf, r, cfg, out_dir)

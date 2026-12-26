@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pymupdf
 
-from core import compliance, completed
+from core import compliance, completed, variants
 from core.master_pdf import MasterCatalogue
 from core.merge import build_record
 from core.sources import ROOT, Store, find_images, load_config, load_products
@@ -51,15 +51,64 @@ def get_master():
 
 
 def products():
+    """The main products (website JSONs + products created in the app). Variants are separate: all_products()."""
     return load_products(S.P["json_dir"])
 
 
+def variant_product(vid, prods=None):
+    """A variant datasheet as a product: its main product's JSON, with the variant's id, part number and row."""
+    v = variants.load(S.work).get(vid)
+    pj = (prods or products()).get(variants.parent_of(vid)) if v else None
+    if not v or not pj:
+        return None
+    vt = pj.get("variants") or {}
+    pi = next((i for i, h in enumerate(vt.get("headers") or []) if "part" in str(h).lower()),
+              len(vt.get("headers") or []) - 1)
+    rows = [r for r in vt.get("rows") or [] if len(r) > pi and str(r[pi]).strip().lower() == v["part"].lower()]
+    return {**pj, "id": vid, "name": v["part"], "parent": pj["id"], "parent_name": pj.get("name", pj["id"]),
+            "variant": v, "custom": False, "variants": {"headers": vt.get("headers") or [], "rows": rows}}
+
+
+def all_products():
+    """Main products, each followed by its variant datasheets."""
+    prods = products()
+    reg = variants.load(S.work)
+    out = {}
+    for pid, j in prods.items():
+        out[pid] = j
+        for vid in sorted((v for v, e in reg.items() if e.get("parent") == pid), key=lambda v: reg[v]["part"]):
+            vj = variant_product(vid, prods)
+            if vj:
+                out[vid] = vj
+    return out
+
+
 def get_product(pid):
-    j = products().get(pid)
+    j = variant_product(pid) if variants.is_variant(pid) else products().get(pid)
     if not j:
         from fastapi import HTTPException
         raise HTTPException(404, f"Unknown product {pid}")
     return j
+
+
+def parent_base(parent):
+    """The main product's record a variant builds on: its approved version (so the main product's unapproved
+    edits don't reach the variants), else its current draft / fresh record."""
+    rec = S.store.approved(parent) or S.store.draft(parent) or fresh_record(get_product(parent))
+    return compliance.normalize(rec, S.cfg)
+
+
+def variant_doc(vid):
+    """The variant's saved overrides: its draft, else its approved version, else None (not edited yet)."""
+    return S.store.draft(vid) or S.store.approved(vid)
+
+
+def variant_overrides(vid, base=None):
+    doc = variant_doc(vid)
+    if doc is not None:
+        return doc.get("overrides") or {}
+    v = variants.load(S.work).get(vid) or {}
+    return variants.initial_overrides(base if base is not None else parent_base(variants.parent_of(vid)), v)
 
 
 def fresh_record(j, brief=None, detailed=None):
@@ -80,8 +129,33 @@ def fresh_record(j, brief=None, detailed=None):
     return compliance.normalize(rec, S.cfg)
 
 
+def variant_record(vid, base, overrides):
+    """A variant's full record: the main product's record + the variant's overrides (no ordering section)."""
+    rec = variants.merge(base, overrides)
+    rec.update(id=vid, variant_of=variants.parent_of(vid))
+    variants.no_ordering(rec)              # never ordering information on a variant (also older saved drafts)
+    return compliance.normalize(rec, S.cfg)
+
+
+def variant_outdated(vid, base=None):
+    """An approved variant whose main product was approved again with changes the variant inherits: what it would
+    print now differs from what was approved and built. (False when it isn't approved, or is being edited.)"""
+    e = completed.load(S.work).get(vid)
+    ad = S.store.approved(vid)
+    if not e or not e.get("locked", True) or not ad or S.store.draft(vid):
+        return False
+    base = base if base is not None else parent_base(variants.parent_of(vid))
+    if ad.get("fingerprint"):
+        return variants.fingerprint(variant_record(vid, base, ad.get("overrides") or {})) != ad["fingerprint"]
+    return (base.get("approved_at") or None) != (ad.get("base_approved_at") or None)
+
+
 def working_record(pid):
-    """What the editor opens: the draft, else the approved record, else a fresh one from the sources."""
+    """What the editor opens: the draft, else the approved record, else a fresh one from the sources.
+    A variant: its main product's record + the variant's overrides."""
+    if variants.is_variant(pid):
+        base = parent_base(variants.parent_of(pid))
+        return variant_record(pid, base, variant_overrides(pid, base))
     rec = S.store.draft(pid) or S.store.approved(pid) or fresh_record(get_product(pid))
     return compliance.normalize(rec, S.cfg)
 

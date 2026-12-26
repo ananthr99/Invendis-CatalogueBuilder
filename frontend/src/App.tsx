@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
+  ChevronDown,
   History,
   Inbox,
   LayoutGrid,
@@ -12,7 +13,7 @@ import {
   Settings,
 } from "lucide-react";
 import { api, Approvals, Meta, ProductSummary, Status } from "./api";
-import { ApprovalsPage, ReviewScreen } from "./ApprovalsPage";
+import { ApprovalsPage, GroupReviewScreen, ReviewScreen } from "./ApprovalsPage";
 import { ProductPage } from "./ProductPage";
 import { NewProductWizard } from "./NewProductWizard";
 import { SettingsPage } from "./SettingsPage";
@@ -31,12 +32,13 @@ const roleHint = (u: User) =>
     ? "Management: can approve every product"
     : u.role === "approver"
       ? `Approver: reviews what editors send for ${(u.categories || []).join(", ")}; approves own edits in any category`
-      : "Editor: edits catalogues and sends them for approval";
+      : "Editor: edits datasheets and sends them for approval";
 
 type View =
   | "products"
   | "approvals"
   | "review"
+  | "review-group"
   | "master"
   | "settings"
   | "audit";
@@ -52,6 +54,7 @@ function readHash(): { view: View; pid: string | null } {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
   if (h === "master" || h === "settings" || h === "approvals")
     return { view: h, pid: null };
+  if (h.startsWith("review-group/")) return { view: "review-group", pid: h.slice(13) }; // #/review-group/<group id>
   if (h.startsWith("review/")) return { view: "review", pid: h.slice(7) }; // #/review/<product id>
   if (h === "audit" || h.startsWith("audit/"))
     return { view: "audit", pid: h.slice(6) || null }; // #/audit/<product id>
@@ -110,11 +113,11 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-        // once per visit: register catalogues already in the output folder (as the Streamlit app did per session)
+        // once per visit: register datasheets already in the output folder (as the Streamlit app did per session)
         const found = (await api.post("/api/completed/scan")).found as string[];
         if (found.length)
           toast(
-            `Found ${found.length} catalogue(s) already generated — marked as completed and locked.`,
+            `Found ${found.length} datasheet(s) already generated — marked as completed and locked.`,
           );
         await Promise.all([refreshMeta(), refreshList(), refreshApprovals()]);
       } catch (e: any) {
@@ -157,42 +160,77 @@ export default function App() {
       ),
     [list],
   );
-  // the open product always stays listed, whatever the filter
-  const visible = useMemo(() => {
+  // variant datasheets are listed under their main product, folded away unless opened (remembered)
+  const [expanded, setExpanded] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem("cb-expanded") || "[]"));
+    } catch {
+      return new Set();
+    }
+  });
+  const toggleExpanded = (id: string) =>
+    setExpanded((s) => {
+      const n = new Set(s);
+      n.has(id) ? n.delete(id) : n.add(id);
+      try {
+        localStorage.setItem("cb-expanded", JSON.stringify([...n]));
+      } catch {
+        /* private window */
+      }
+      return n;
+    });
+  const mains = useMemo(() => list.filter((p) => !p.parent), [list]);
+  const kids = useMemo(() => {
+    const k: Record<string, ProductSummary[]> = {};
+    for (const p of list) if (p.parent) (k[p.parent] ||= []).push(p);
+    return k;
+  }, [list]);
+  // the open product always stays listed, whatever the filter; filtering shows matching variants too
+  const tree = useMemo(() => {
     const f = FILTERS.find(([k]) => k === filter)![2];
     const s = q.trim().toLowerCase();
-    return list.filter(
-      (p) =>
-        p.id === pid ||
-        (f(p.status) &&
-          (!s ||
-            p.name.toLowerCase().includes(s) ||
-            p.cat.toLowerCase().includes(s) ||
-            p.id.includes(s))),
-    );
-  }, [list, filter, q, pid]);
+    const searching = filter !== "all" || !!s;
+    const hit = (p: ProductSummary) =>
+      f(p.status) &&
+      (!s ||
+        p.name.toLowerCase().includes(s) ||
+        p.cat.toLowerCase().includes(s) ||
+        p.id.includes(s));
+    const openParent = list.find((p) => p.id === pid)?.parent;
+    const out: { p: ProductSummary; subs: ProductSummary[] }[] = [];
+    for (const m of mains) {
+      const all = kids[m.id] || [];
+      const showKids = expanded.has(m.id) || searching || openParent === m.id;
+      const subs = showKids
+        ? all.filter((k) => k.id === pid || hit(k) || (!searching && showKids))
+        : [];
+      if (m.id === pid || hit(m) || subs.length || openParent === m.id)
+        out.push({ p: m, subs });
+    }
+    return out;
+  }, [list, mains, kids, filter, q, pid, expanded]);
   const groups = useMemo(() => {
-    const g: [string, ProductSummary[]][] = [];
-    for (const p of visible) {
-      const c = p.custom ? "New products" : p.cat || "Other";
+    const g: [string, { p: ProductSummary; subs: ProductSummary[] }[]][] = [];
+    for (const n of tree) {
+      const c = n.p.custom ? "New products" : n.p.cat || "Other";
       const e = g.find(([k]) => k === c);
-      e ? e[1].push(p) : g.push([c, [p]]);
+      e ? e[1].push(n) : g.push([c, [n]]);
     }
     return g.sort(
       (a, b) =>
         Number(b[0] === "New products") - Number(a[0] === "New products"),
     ); // new ones on top
-  }, [visible]);
+  }, [tree]);
   useEffect(() => {
     document.querySelector(".pitem.on")?.scrollIntoView({ block: "nearest" });
   }, [pid, groups]);
-  const ordered = groups.flatMap(([, ps]) => ps);
+  const ordered = groups.flatMap(([, ns]) => ns.flatMap((n) => [n.p, ...n.subs]));
   const i = ordered.findIndex((p) => p.id === pid);
   const names = useMemo(
     () => Object.fromEntries(list.map((p) => [p.id, p.name])),
     [list],
   );
-  const done = list.filter((p) => p.status === "approved").length;
+  const done = mains.filter((p) => p.status === "approved").length;
   // needs this person's action: products to approve, and their own products sent back with changes
   const todoApprovals = approvals
     ? approvals.to_review.length +
@@ -212,7 +250,7 @@ export default function App() {
     return (
       <div className="empty-state">
         <Loader2 className="spin" />
-        Loading Catalogue Builder…
+        Loading Datasheet Builder…
       </div>
     );
 
@@ -227,7 +265,7 @@ export default function App() {
             height={34}
           />
           <span className="app-name">
-            Catalogue
+            Datasheet
             <br />
             Builder
           </span>
@@ -243,7 +281,7 @@ export default function App() {
           </button>
           <button
             className={
-              route.view === "approvals" || route.view === "review" ? "on" : ""
+              route.view === "approvals" || route.view === "review" || route.view === "review-group" ? "on" : ""
             }
             onClick={() => go("approvals")}
             title="Products waiting for your approval, and the ones you sent"
@@ -314,7 +352,7 @@ export default function App() {
               onClick={async () => {
                 if (
                   await confirm({
-                    title: "Sign out of Catalogue Builder?",
+                    title: "Sign out of Datasheet Builder?",
                     body: "Your drafts are saved automatically.",
                     ok: "Sign out",
                   })
@@ -366,16 +404,16 @@ export default function App() {
               </div>
               <div className="progress-label">
                 <span>
-                  <b>{done}</b> / {list.length} completed
+                  <b>{done}</b> / {mains.length} completed
                 </span>
                 <span>
-                  {list.length ? Math.round((done / list.length) * 100) : 0}%
+                  {mains.length ? Math.round((done / mains.length) * 100) : 0}%
                 </span>
               </div>
               <div className="progress">
                 <div
                   style={{
-                    width: `${list.length ? (done / list.length) * 100 : 0}%`,
+                    width: `${mains.length ? (done / mains.length) * 100 : 0}%`,
                   }}
                 />
               </div>
@@ -401,24 +439,65 @@ export default function App() {
               </div>
             </div>
             <div className="plist">
-              {groups.map(([c, ps]) => (
+              {groups.map(([c, ns]) => (
                 <div key={c}>
                   <div className="pgroup">{c}</div>
-                  {ps.map((p) => (
-                    <button
-                      key={p.id}
-                      className={`pitem ${p.id === pid ? "on" : ""}`}
-                      onClick={() => go("products", p.id)}
-                      title={`${p.name} · ${p.cat}`}
-                    >
-                      <span className={`dot ${p.status}`} />
-                      <span className="nm">{p.name}</span>
-                      {p.custom && <span className="tag">NEW</span>}
-                    </button>
-                  ))}
+                  {ns.map(({ p, subs }) => {
+                    const n = (kids[p.id] || []).length;
+                    const open = subs.length > 0;
+                    return (
+                      <div key={p.id}>
+                        <button
+                          className={`pitem ${p.id === pid ? "on" : ""}`}
+                          onClick={() => go("products", p.id)}
+                          title={`${p.name} · ${p.cat}`}
+                        >
+                          <span className={`dot ${p.status}`} />
+                          <span className="nm">{p.name}</span>
+                          {p.custom && <span className="tag">NEW</span>}
+                          {n > 0 && (
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              className={`vtoggle ${open ? "open" : ""}`}
+                              title={`${open ? "Hide" : "Show"} ${n} variant datasheet${n === 1 ? "" : "s"}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleExpanded(p.id);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  toggleExpanded(p.id);
+                                }
+                              }}
+                            >
+                              {n}
+                              <ChevronDown size={13} />
+                            </span>
+                          )}
+                        </button>
+                        {subs.map((v) => (
+                          <button
+                            key={v.id}
+                            className={`pitem sub ${v.id === pid ? "on" : ""}`}
+                            onClick={() => go("products", v.id)}
+                            title={`${v.name}: variant of ${p.name}`}
+                          >
+                            <span className={`dot ${v.status}`} />
+                            <span className="nm">{v.name}</span>
+                            {v.outdated && (
+                              <span className="tag warn" title={`${p.name} changed since this was approved: needs updating`}>update</span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
-              {visible.length <= 1 && (
+              {ordered.length <= 1 && (
                 <div className="small muted" style={{ padding: 12 }}>
                   Nothing else matches.
                 </div>
@@ -482,6 +561,10 @@ export default function App() {
               review={(id) => go("review", id)}
               openProduct={(id) => go("products", id)}
             />
+          )}
+          {route.view === "review-group" && route.pid && (
+            <GroupReviewScreen key={route.pid} gid={route.pid} onBack={() => go("approvals")}
+              onDone={async () => { await refreshAll(); go("approvals"); }} />
           )}
           {route.view === "review" && route.pid && (
             <ReviewScreen

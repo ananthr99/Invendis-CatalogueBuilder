@@ -14,6 +14,14 @@ backend/allowed_users.txt
 backend/approvers.txt
 # approval requests in progress (data, like the audit log; the server keeps its own)
 backend/work/reviews.json
+backend/work/review_groups.json
+# which variant datasheets exist (data; the server keeps its own)
+backend/work/variants.json
+# approved variant datasheets and their built files (made in the app; the server keeps its own)
+backend/work/approved/*~*.json
+backend/output/*/variants/
+# who did what (names, emails, IPs; the server keeps its own; the app creates it when missing)
+backend/work/audit_log.db
 # emails: the outbox, console-mode copies, and the Graph certificate (private key!)
 backend/work/mail_outbox.json
 backend/work/mail_outbox.tmp

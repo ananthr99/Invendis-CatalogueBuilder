@@ -125,7 +125,7 @@ export function AuditPage({ product, names, onProduct, openProduct }: {
 
         <div className="card" style={{ padding: 0, overflowX: "auto" }}>
           {!data ? <div className="empty-state" style={{ height: 160 }}><Loader2 className="spin" /></div>
-            : data.items.length === 0 ? <div className="empty-state" style={{ height: 160 }}>{filtered ? "Nothing matches these filters." : "Nothing recorded yet. Actions appear here as people use Catalogue Builder."}</div>
+            : data.items.length === 0 ? <div className="empty-state" style={{ height: 160 }}>{filtered ? "Nothing matches these filters." : "Nothing recorded yet. Actions appear here as people use Datasheet Builder."}</div>
             : (
               <table className="audit-tbl">
                 <thead><tr><th className="sl">Sl.No</th><th>When</th><th>Who</th><th>Action</th><th>Product</th><th>Details</th></tr></thead>

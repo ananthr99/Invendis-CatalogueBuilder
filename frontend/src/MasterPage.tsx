@@ -18,7 +18,7 @@ export function MasterPage() {
   const [s, setS] = useState<Record<string, any> | null>(null);
   const [inv, setInv] = useState(""); const [sil, setSil] = useState(""); const [outDir, setOutDir] = useState("");
   const [scanned, setScanned] = useState<Scanned[]>([]);
-  const [skipped, setSkipped] = useState<string[]>([]);   // folders left out: not an approved catalogue
+  const [skipped, setSkipped] = useState<string[]>([]);   // folders left out: not an approved datasheet
   const [prev, setPrev] = useState<{ cover: string; index: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [ok, setOk] = useState(false);

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { FileJson, FileText, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { FileJson, FileText, Plus, RotateCcw, Trash2, Wand2 } from "lucide-react";
 import { api, baseName, fileUrl, masterPageUrl, Meta, Rec } from "../api";
 import { TableEditor, Col } from "../components/TableEditor";
+import { same } from "./inherit";
 import { LogoLibrary } from "../components/LogoLibrary";
 import { Alert, Card, Drop, Field, Seg, useUI } from "../ui";
 
@@ -13,7 +14,21 @@ export type SecProps = {
   cat: string;
   refreshMeta: () => void;
   replaceRecord: (r: Rec, saved?: boolean) => void;
+  base?: Rec | null;   // a variant datasheet: its main product's record, to show what is changed
+  baseName?: string;   // … and the main product's name
 };
+
+/** On a variant: "changed · use RTSXX's" next to a field label when the field differs from the main product. */
+function Mark({ f, rec, set, base, baseName }: { f: string } & Pick<SecProps, "rec" | "set" | "base" | "baseName">) {
+  if (!base || same(rec[f], base[f])) return null;
+  return (
+    <span className="inh-mark">
+      changed ·{" "}
+      <button type="button" onClick={() => set({ [f]: JSON.parse(JSON.stringify(base[f] ?? null)) })}
+        title={`Use ${baseName || "the main product"}'s value again`}>use {baseName || "main product"}'s</button>
+    </span>
+  );
+}
 
 const kvCols: Col[] = [
   { key: "show", label: "Show", type: "bool", width: 56 },
@@ -22,8 +37,9 @@ const kvCols: Col[] = [
 ];
 
 // ------------------------------------------------------------------ 1. Sources
-export function SourcesSection({ rec, set, meta, pid, replaceRecord }: SecProps) {
+export function SourcesSection({ rec, set, meta, pid, replaceRecord, base, baseName: mainName }: SecProps) {
   const { toast, confirm } = useUI();
+  const isVariant = !!rec.variant_of;
   const src = rec.sources || {};
   const mc = meta.master;
   const [brief, setBrief] = useState<number | null>(src.brief_page ?? null);
@@ -51,11 +67,70 @@ export function SourcesSection({ rec, set, meta, pid, replaceRecord }: SecProps)
     catch (e: any) { toast(e.message, true); }
   };
   const discard = async () => {
-    if (!(await confirm({ title: "Discard your edits?", body: "The draft is deleted and the catalogue is rebuilt from the website JSON, the Master Catalogue and the image.", ok: "Discard edits", danger: true }))) return;
+    if (!(await confirm(isVariant
+      ? { title: "Discard your edits?", body: `This variant goes back to its last approved version, or to ${mainName || "the main product"}'s datasheet with this variant's own details.`, ok: "Discard edits", danger: true }
+      : { title: "Discard your edits?", body: "The draft is deleted and the datasheet is rebuilt from the website JSON, the Master Catalogue and the image.", ok: "Discard edits", danger: true }))) return;
     const d = await api.post(`/api/products/${pid}/discard`);
     replaceRecord(d.record, true);
-    toast("Rebuilt from sources.");
+    toast(isVariant ? "Edits discarded." : "Rebuilt from sources.");
   };
+
+  const prefill = async () => {
+    if (!(await confirm({ title: `Fill in from ${rec.name}'s details?`, body: "The title, subtitle, cellular and Wi-Fi tiles, highlights and rows are set from this variant's row. Your other changes stay. You can undo any part with “use " + (mainName || "the main product") + "'s”.", ok: "Fill in" }))) return;
+    try {
+      const d = await api.post(`/api/products/${pid}/prefill`, { record: rec });
+      replaceRecord(d.record);
+      toast(`Filled in from ${rec.name}'s details. Check each step.`);
+    } catch (e: any) { toast(e.message, true); }
+  };
+
+  if (isVariant)
+    return (
+      <div className="stack">
+        <Card title={`Inherits from ${mainName}`}>
+          <div className="stack" style={{ gap: 8 }}>
+            <div className="small">
+              This variant datasheet is built on <b>{mainName}</b>'s {base?.approved_at ? "approved " : ""}datasheet.
+              Change anything in the steps; everything you don't change follows {mainName}, including its later
+              approved changes. Changed steps are marked <span className="step-mark">✎</span> in the step bar.
+            </div>
+            <div className="small muted">
+              The sources (website JSON and Master Catalogue pages) and their differences are managed on {mainName}.
+            </div>
+            <div><a className="btn sm" href={`#/p/${encodeURIComponent(rec.variant_of)}`}>Open {mainName}</a></div>
+          </div>
+        </Card>
+        <Card title={`Fill in from ${rec.name}'s details`}
+          sub={`Uses this variant's row in ${mainName}'s variants table (Cellular, Wi-Fi, 4G/5G, modems, RS485, RS232, PoE, DIO).`}>
+          <div className="stack" style={{ gap: 8 }}>
+            <div className="small">
+              Sets the title and subtitle, the red label ("{mainName} SERIES"), the cellular and Wi-Fi spec tiles and
+              highlights, and the matching hardware and software rows. A variant datasheet has no ordering
+              information: its part number is the title.
+              New variant datasheets start this way; use it again after changing {mainName}, or to start over.
+              Everything else stays as it is, and you can change the result.
+            </div>
+            <div>
+              <button className="btn" onClick={prefill}><Wand2 size={15} />Fill in from {rec.name}'s details</button>
+            </div>
+          </div>
+        </Card>
+        <Card title={<>Product image<Mark f="image" rec={rec} set={set} base={base} baseName={mainName} /></>}
+          sub="Pick a different picture if this variant looks different (for example other antennas).">
+          <div className="stack">
+            {imgs.length > 0 ? <div className="thumbs">
+              {imgs.map((i) => (
+                <button key={i.path} className={`thumb ${rec.image === i.path ? "on" : ""}`} onClick={() => set({ image: i.path })}>
+                  <img src={fileUrl(i.path)} alt="" /><span>{i.name}</span>
+                </button>
+              ))}
+            </div> : <Alert kind="warn">No image found. Upload one below.</Alert>}
+            <Drop accept=".webp,.png,.jpg,.jpeg" onFile={upload} label="Upload a picture for this variant — drop it here or click (webp, png, jpg)" />
+          </div>
+        </Card>
+        <div><button className="btn danger" onClick={discard}><RotateCcw size={15} />Discard my edits</button></div>
+      </div>
+    );
 
   return (
     <div className="stack">
@@ -120,28 +195,30 @@ export function SourcesSection({ rec, set, meta, pid, replaceRecord }: SecProps)
 }
 
 // ------------------------------------------------------------------ 2. Header
-export function HeaderSection({ rec, set }: SecProps) {
+export function HeaderSection({ rec, set, base, baseName }: SecProps) {
   const eb = rec.eyebrow || [];
   const setEb = (i: number, v: string) => {
     const e = [eb[0] || "", eb[1] || ""]; e[i] = v.toUpperCase();
     set({ eyebrow: e.filter(Boolean) });
   };
   const len = (rec.description || "").length;
+  const m = (f: string) => <Mark f={f} rec={rec} set={set} base={base} baseName={baseName} />;
   return (
     <Card title="Header" sub="The top of the page: name, red labels, header bar and the description beside the image.">
       <div className="stack">
         <div className="grid2">
-          <Field label="Product name"><input className="input" value={rec.name} onChange={(e) => set({ name: e.target.value })} /></Field>
-          <Field label="Subtitle (under the name)"><input className="input" value={rec.subtitle} onChange={(e) => set({ subtitle: e.target.value })} /></Field>
-          <Field label="Header bar title"><input className="input" value={rec.bar_title} onChange={(e) => set({ bar_title: e.target.value })} /></Field>
-          <Field label="Category shown in header bar"><input className="input" value={rec.category_plural} onChange={(e) => set({ category_plural: e.target.value })} /></Field>
+          <Field label={<>Product name{m("name")}</>}><input className="input" value={rec.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+          <Field label={<>Subtitle (under the name){m("subtitle")}</>}><input className="input" value={rec.subtitle} onChange={(e) => set({ subtitle: e.target.value })} /></Field>
+          <Field label={<>Header bar title{m("bar_title")}</>}><input className="input" value={rec.bar_title} onChange={(e) => set({ bar_title: e.target.value })} /></Field>
+          <Field label={<>Category shown in header bar{m("category_plural")}</>}><input className="input" value={rec.category_plural} onChange={(e) => set({ category_plural: e.target.value })} /></Field>
         </div>
         <div className="grid3" style={{ gridTemplateColumns: "2fr 2fr 1fr" }}>
-          <Field label="Eyebrow (red label) 1"><input className="input" value={eb[0] || ""} onChange={(e) => setEb(0, e.target.value)} /></Field>
+          <Field label={<>Eyebrow (red label) 1{m("eyebrow")}</>}><input className="input" value={eb[0] || ""} onChange={(e) => setEb(0, e.target.value)} /></Field>
           <Field label="Eyebrow 2"><input className="input" value={eb[1] || ""} onChange={(e) => setEb(1, e.target.value)} /></Field>
-          <Field label="Page no." hint="Printed only in the Master Catalogue, not on this product's own PDF/Word."><input className="input" type="number" min={0} max={999} value={rec.order || 0} onChange={(e) => set({ order: Number(e.target.value) || 0 })} /></Field>
+          <Field label={<>Page no.{m("order")}</>} hint="Printed only in the Master Catalogue, not on this product's own PDF/Word."><input className="input" type="number" min={0} max={999} value={rec.order || 0} onChange={(e) => set({ order: Number(e.target.value) || 0 })} /></Field>
         </div>
-        <Field label="Description" hint={<span style={{ color: len > 420 ? "var(--warn)" : undefined }}>{len} characters — about 350 fits the hero area comfortably.</span>}>
+        <Field label={<>Description{m("description")}</>} hint={<span style={{ color: len > 420 ? "var(--warn)" : undefined }}>{len} characters — about 350 fits the hero area comfortably.
+          {base && same(rec.description, base.description) && <b style={{ color: "var(--warn)" }}> This is {baseName}'s description: check it fits {rec.name} (for example cellular or Wi-Fi it doesn't have).</b>}</span>}>
           <textarea className="textarea" rows={6} value={rec.description} onChange={(e) => set({ description: e.target.value })} />
         </Field>
       </div>
@@ -150,17 +227,19 @@ export function HeaderSection({ rec, set }: SecProps) {
 }
 
 // ------------------------------------------------------------------ 3. Tiles & highlights
-export function TilesSection({ rec, set, meta, refreshMeta }: SecProps) {
+export function TilesSection({ rec, set, meta, refreshMeta, base, baseName }: SecProps) {
   return (
     <div className="stack">
       <Card title="Spec tiles" sub="The strip under the hero — 5 recommended.">
         <TableEditor rows={rec.tiles || []} onChange={(tiles) => set({ tiles })} addLabel="Add tile"
+          baseRows={base?.tiles} baseName={baseName}
           cols={[{ key: "icon", label: "Symbol", type: "icon", icons: meta.icons.tile, logos: meta.logos, width: 170 },
             { key: "value", label: "Value", placeholder: "e.g. 512 MB" }, { key: "label", label: "Label", placeholder: "e.g. DDR4 RAM" }]} />
         {(rec.tiles || []).length > 5 && <div style={{ marginTop: 10 }}><Alert kind="warn">More than 5 tiles will be cramped.</Alert></div>}
       </Card>
       <Card title="Highlights" sub="Right of the hero — up to 4.">
         <TableEditor rows={rec.badges || []} onChange={(badges) => set({ badges })} addLabel="Add highlight"
+          baseRows={base?.badges} rowKey="label" baseName={baseName}
           cols={[{ key: "icon", label: "Symbol", type: "icon", icons: meta.icons.badge, logos: meta.logos, width: 170 },
             { key: "label", label: "Label", placeholder: "e.g. Fanless Design" }]} />
         {(rec.badges || []).length > 4 && <div style={{ marginTop: 10 }}><Alert kind="warn">Only 4 highlights fit the space beside the description.</Alert></div>}
@@ -171,10 +250,11 @@ export function TilesSection({ rec, set, meta, refreshMeta }: SecProps) {
 }
 
 // ------------------------------------------------------------------ 4/5. Hardware, Software
-export function KvSection({ rec, set, field, title }: SecProps & { field: "hardware" | "software"; title: string }) {
+export function KvSection({ rec, set, field, title, base, baseName }: SecProps & { field: "hardware" | "software"; title: string }) {
   return (
     <Card title={title} sub="Switch a row off to leave it off the page. Use the arrows to reorder, or add rows at the bottom.">
-      <TableEditor rows={rec[field] || []} onChange={(rows) => set({ [field]: rows })} cols={kvCols} addLabel="Add specification" />
+      <TableEditor rows={rec[field] || []} onChange={(rows) => set({ [field]: rows })} cols={kvCols} addLabel="Add specification"
+        baseRows={base?.[field]} rowKey="key" baseName={baseName} />
     </Card>
   );
 }
@@ -243,13 +323,15 @@ export function OrderingSection({ rec, set, pid }: SecProps) {
 }
 
 // ------------------------------------------------------------------ 7. Physical & use cases
-export function PhysicalSection({ rec, set }: SecProps) {
+export function PhysicalSection({ rec, set, base, baseName }: SecProps) {
   const missing = (rec.use_cases || []).some((u: any) => !u.desc);
   return (
     <div className="stack">
-      <Card title="Physical specifications"><TableEditor rows={rec.physical || []} onChange={(physical) => set({ physical })} cols={kvCols} addLabel="Add specification" /></Card>
+      <Card title="Physical specifications"><TableEditor rows={rec.physical || []} onChange={(physical) => set({ physical })} cols={kvCols} addLabel="Add specification"
+        baseRows={base?.physical} rowKey="key" baseName={baseName} /></Card>
       <Card title="Use cases" sub="Typical applications shown on the page.">
         <TableEditor rows={rec.use_cases || []} onChange={(use_cases) => set({ use_cases })} addLabel="Add use case"
+          baseRows={base?.use_cases} rowKey="title" baseName={baseName}
           cols={[{ key: "title", label: "Title", width: "36%" }, { key: "desc", label: "One-line description", type: "long" }]} />
         {missing && <div className="small muted" style={{ marginTop: 10 }}>💡 Use cases without a description show as a title only. Descriptions you approve are remembered and pre-filled for other products with the same use case.</div>}
       </Card>
@@ -258,7 +340,7 @@ export function PhysicalSection({ rec, set }: SecProps) {
 }
 
 // ------------------------------------------------------------------ 8. Compliance
-export function ComplianceSection({ rec, set, meta, cat, refreshMeta }: SecProps) {
+export function ComplianceSection({ rec, set, meta, cat, refreshMeta, base, baseName }: SecProps) {
   const { confirm } = useUI();
   const [pick, setPick] = useState("");
   const add = async () => {
@@ -275,6 +357,7 @@ export function ComplianceSection({ rec, set, meta, cat, refreshMeta }: SecProps
       <Card title="Compliance marks" sub="Switch a mark off to hide it on this product. Marks with an empty label show the logo alone. BIS / TEC / UL use a generic certificate symbol until you upload their official logo below.">
         <div className="stack">
           <TableEditor rows={rec.compliance || []} onChange={(compliance) => set({ compliance })} addLabel="Add mark"
+            baseRows={base?.compliance} rowKey="icon" baseName={baseName}
             cols={[{ key: "show", label: "Show", type: "bool", width: 56 },
               { key: "icon", label: "Symbol", type: "icon", icons: meta.icons.compliance, logos: meta.logos, width: 190 },
               { key: "label", label: "Label" }]} />

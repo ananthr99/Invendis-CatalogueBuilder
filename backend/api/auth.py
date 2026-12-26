@@ -173,7 +173,7 @@ def current_user(request: Request) -> dict:
     if not user:
         raise HTTPException(401, "Please sign in.")
     if not is_allowed(user["email"]):
-        raise HTTPException(403, f"{user['email']} is not allowed to use Invendis Catalogue Builder.")
+        raise HTTPException(403, f"{user['email']} is not allowed to use Invendis Datasheet Builder.")
     user = {**user, **roles.describe(user["email"])}     # role read fresh each time: approvers.txt edits apply at once
     user = _act_as(request, user)
     request.state.user = user
@@ -202,7 +202,7 @@ def login(response: Response, body: dict = Body(...)):
         audit.log("auth.denied", "auth", user["email"], user["name"], "Not on the allowed users list",
                   user={"email": user["email"], "name": user["name"]})
         response.delete_cookie(COOKIE, path="/")
-        raise HTTPException(403, f"{user['email']} is not allowed to use Invendis Catalogue Builder. "
+        raise HTTPException(403, f"{user['email']} is not allowed to use Invendis Datasheet Builder. "
                                  "Ask an administrator to add you to the list of editors.")
     user = {"email": match, "name": user["name"]}
     _set_cookie(response, make_session(user))

@@ -26,4 +26,4 @@ def export(q: str = "", user: str = "", action: str = "", entity_id: str = "", s
            exclude: str = ""):
     data = audit.export_csv(**_filters(q, user, action, entity_id, since, until, exclude))
     return Response("﻿" + data, media_type="text/csv; charset=utf-8",          # BOM so Excel reads UTF-8
-                    headers={"Content-Disposition": 'attachment; filename="catalogue-builder-audit-log.csv"'})
+                    headers={"Content-Disposition": 'attachment; filename="datasheet-builder-audit-log.csv"'})

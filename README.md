@@ -1,6 +1,6 @@
-# Invendis Catalogue Builder
+# Invendis Datasheet Builder
 
-A web app for building Invendis's **product catalogues** (datasheets). Each product gets a uniform one-page A4
+A web app for building Invendis's **product datasheets**. Each product gets a uniform one-page A4
 datasheet as a PDF and an editable Word file. Changes made by editors go through an **approval workflow**: the
 right hardware/support approvers review them, management is kept informed by email, and only approved datasheets
 can be downloaded. All approved datasheets can be merged into one branded **Master Catalogue** with a cover page and
@@ -10,7 +10,7 @@ a clickable index.
 | -------------------- | ------------------------------------------------------------------------------------------------- |
 | **Live app**         | **https://172.16.1.159:8444/** (company network, Microsoft sign-in)                               |
 | **Who uses it**      | **Editors** (marketing / sales), **Approvers** (hardware / support, per product category), **Management** |
-| **What it produces** | Per product: `<NAME>_Catalogue.pdf` + `.docx`. Master: `master_catalogue.pdf`                     |
+| **What it produces** | Per product: `<NAME>_Datasheet.pdf` + `.docx`. Master: `master_catalogue.pdf`                     |
 | **Built with**       | Python · FastAPI · Playwright/Chromium (backend), React · TypeScript · Vite (frontend)            |
 | **Runs on**          | Ubuntu server (systemd + Nginx), or your own PC for development                                   |
 
@@ -32,7 +32,7 @@ a clickable index.
 ## Contents
 
 1. [The big picture](#1-the-big-picture)
-2. [How a catalogue is made](#2-how-a-catalogue-is-made)
+2. [How a datasheet is made](#2-how-a-datasheet-is-made)
 3. [Roles and the approval workflow](#3-roles-and-the-approval-workflow)
 4. [Email notifications](#4-email-notifications)
 5. [Using the app](#5-using-the-app)
@@ -69,7 +69,7 @@ flowchart LR
         I["Product images<br/>data/images/"]
     end
 
-    subgraph App["🛠️ Catalogue Builder"]
+    subgraph App["🛠️ Datasheet Builder"]
         R["Merged record<br/>(one per product)"]
         E["✏️ Editor edits<br/>+ live preview"]
         S["📨 Send for approval"]
@@ -96,8 +96,12 @@ flowchart LR
   cases, compliance marks, footer and layout, with a live preview of the real page.
 - **Create new products** that aren't on the website yet: from scratch, by copying an existing product, or from a
   Master Catalogue page.
-- **Approval workflow**: editors send for approval; approvers per product category and management approve or
-  request changes (with comments per section); approvers and management approve their own edits directly.
+- **Variant datasheets** (e.g. RTS04-1, RTS60 under RTSXX): created on demand from the product's variants table,
+  pre-filled from each variant's row, inheriting everything else from the main product row by row, with markers
+  for what each variant changes and a "needs update" flag when the main product changes.
+- **Approval workflow**: editors send for approval (one datasheet, or several of a family **together**); approvers
+  per product category and management approve or request changes (with comments per section); approvers and
+  management approve their own edits directly.
 - **Email notifications** through Microsoft 365, from a shared mailbox, with links straight to the right page.
 - **Downloads only after approval**: PDF and Word appear once a datasheet is approved; the last approved version
   stays available while a new version is being worked on.
@@ -105,11 +109,12 @@ flowchart LR
   datasheet then shows **"Approved by X on dd-mm-yyyy hh:mm:ss IST"** and is locked.
 - **Master Catalogue**: design the cover and index, then merge every approved datasheet into one PDF.
 - **Microsoft sign-in**, role badges, and an **audit log** of who did what, with pagination and Excel export.
-- Fits laptop screens: **no horizontal scrolling** at common widths (checked at 1920, 1440, 1280 and 1100 px).
+- **Preview zoom**: zoom in (up to 400 %), scroll around, or open the datasheet full screen to read every line.
+- Fits laptop screens: **no horizontal scrolling** at common widths (checked at 1920, 1440, 1280, 1100 and 900 px).
 
 ---
 
-## 2. How a catalogue is made
+## 2. How a datasheet is made
 
 ### 2.1 From sources to a finished page
 
@@ -143,12 +148,17 @@ flowchart TD
 
 ```
 output/<NAME>/
-├─ <NAME>_Catalogue.pdf          ← the download: no page number
-├─ <NAME>_Catalogue.docx         ← editable Word version
-├─ <NAME>_Catalogue.html         ← the HTML the PDF was printed from
-└─ master/
-   └─ <NAME>_Catalogue_master.pdf ← same page with "Page NN": used by the Master Catalogue
+├─ <NAME>_Datasheet.pdf          ← the download: no page number
+├─ <NAME>_Datasheet.docx         ← editable Word version
+├─ <NAME>_Datasheet.html         ← the HTML the PDF was printed from
+├─ master/
+│  └─ <NAME>_Datasheet_master.pdf ← same page with "Page NN": used by the Master Catalogue
+└─ variants/                      ← variant datasheets of this product (never in the Master Catalogue)
+   └─ <PART>/<PART>_Datasheet.pdf + .docx + .html     e.g. variants/RTS04-1/RTS04-1_Datasheet.pdf
 ```
+
+Files built before 26-12-2026 are named `<NAME>_Catalogue.*`. The app still finds them; when a product is rebuilt its
+old-named files are replaced by `<NAME>_Datasheet.*` (Settings → **Batch rebuild** renames all at once).
 
 It also records **who approved it, when, and who sent it for approval** in `work/completed.json`, which is what the
 product page shows as "Approved by …". The page number (_Page no._ in the Header step) is printed only in the Master
@@ -191,7 +201,8 @@ stateDiagram-v2
 | ● **Reopened**           | blue   | Unlocked for changes after approval                               | The editor, plus downloads of the **last approved version**               |
 
 A product can also become _completed_ without being built in this app: _Settings → scan the output folder_ detects
-PDFs already in `output/`, and products can be marked completed by hand.
+PDFs already in `output/`, and products can be marked completed by hand. Variant datasheets have the same states,
+plus a **needs update** tag when their main product changed after they were approved ([§2.5](#25-variant-datasheets)).
 
 ### 2.4 How the Master Catalogue is assembled
 
@@ -212,9 +223,98 @@ flowchart LR
 
 - Only **approved** datasheets are included: folders in `output/` that belong to a completed product. Folders of
   deleted or renamed products, never-approved products, or files copied in by hand are **left out**, and the page
-  lists them.
+  lists them. Variant datasheets are never included: one page per main product, whose ordering table lists its
+  variants.
 - **Anyone** can build and download the Master Catalogue. The build runs in the background with progress; the last
   build is remembered in `work/mc_last_build.json`.
+
+### 2.5 Variant datasheets
+
+Many products are families: **RTSXX** has variants **RTS00, RTS04-1 … RTS65-2**, which differ in cellular,
+Wi-Fi, 4G/5G and number of modems; gateways also differ in RS485, RS232, PoE or DIO. 41 of the 53 website products
+have a **variants table** (110 variants in total). Each variant can have its own datasheet.
+
+```mermaid
+flowchart LR
+    T["RTSXX's variants table<br/>(website JSON)"] --> C["Create datasheet<br/>(one or all)"]
+    A["RTSXX's APPROVED record"] --> M{"merge"}
+    O["RTS04-1's overrides<br/>(only what differs)"] --> M
+    C --> O
+    M --> R["RTS04-1's full record<br/>(no ordering section)"]
+    R --> E["Editor: every step,<br/>markers 'from RTSXX' / 'changed'"]
+    E --> AP["Approval<br/>(individual or group)"]
+    AP --> F["output/RTSXX/variants/RTS04-1/<br/>RTS04-1_Datasheet.pdf + .docx"]
+```
+
+**How a variant works**
+
+- **On demand:** open the main product → **Variants · 10** → **Create** (one) or **Create all**. **Add a variant**
+  covers part numbers that aren't in the website's table. Variants are listed **under their main product** in the
+  sidebar (folded by default, with a count).
+- **Inheritance:** a variant stores **only what differs** from its main product and is built on the main product's
+  **approved** version (its unapproved edits never leak into variants). Tables are inherited **row by row**: a
+  variant that changes only its Cellular row still gets a later CPU change from RTSXX.
+- **Everything is editable** per variant: image, header, tiles, highlights, hardware, software, physical, use cases,
+  compliance, footer, layout.
+- **No ordering section, ever:** a variant is one part number, already its title. Its Ordering step is shown empty
+  and read-only, and the page, PDF and Word have no ordering table or image. (The main product's table lists all
+  variants.)
+
+**Pre-filled from the variant's row** (when created, or with **Fill in from RTS04-1's details**):
+
+| | RTSXX (main) | RTS04-1 (Cellular ✓, Wi-Fi —, 4G, Single) | RTS60 (Wi-Fi 6 only) |
+|---|---|---|---|
+| Title / subtitle | RTSXX · Industrial 5G/4G Dual Modem Router | **RTS04-1** · Industrial 4G Single Modem Router | **RTS60** · Industrial Wi-Fi 6 Router |
+| Red label | ROUTERS | ROUTERS · **RTSXX SERIES** | same |
+| Cellular tile / badge | Dual · 5G MODEMS / 5G Ready | **Single · 4G MODEM** / 4G Ready | removed |
+| Wi-Fi tile / badge | Wi-Fi 6 | removed | Wi-Fi 6 |
+| Hardware / software rows | Cellular, SIM, Wi-Fi, Wi-Fi Mode … | Cellular "4G cellular, single modem"; Wi-Fi rows off | Cellular + SIM off |
+
+The description isn't rewritten (free text); the Header step warns while it is still the main product's.
+
+**What the editor shows on a variant**
+
+```
+ Steps:  1 Sources · 2 Header ✎ · 3 Tiles & highlights ✎ · 4 Hardware ✎ · 5 Software ✎ · 6 Ordering · …
+ ┌──────────────────────────────────────────────────────────────────────────────┐
+ │ Changed for RTS04-1: hardware table                    [↺ Use RTSXX's Hardware] │
+ └──────────────────────────────────────────────────────────────────────────────┘
+   CPU        MediaTek MT7981 …                         ← follows RTSXX
+ ▌ Cellular   4G cellular, single modem          [↺]    ← changed (amber edge, restore)
+ ▌ Wi-Fi      (switched off)                     [↺]
+ ▌ Variant    4G only                                   ← added (blue edge)
+   Not on this variant (from RTSXX):  [+ Reset]          ← removed rows, one click to bring back
+```
+
+Fields show **changed · use RTSXX's** next to their label; the Sources step explains what is inherited and offers
+the product image (a variant can have its own picture).
+
+**Approval:** exactly like main products (send, review, request changes, withdraw, emails, "Approved by"), sent to
+the **main product's category** approvers, individually or **in a group** ([§3.12](#312-sending-several-datasheets-together-group-approval)).
+Variants are never in the Master Catalogue.
+
+**When the main product changes**
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Ap as Approver
+    participant M as RTSXX (main)
+    participant V as RTS04-1 (approved variant)
+    Ap->>M: reopen, change description, Approve & build
+    M-->>V: would now print something different?
+    Note over V: yes → "RTSXX changed: needs update"<br/>(its old PDF stays downloadable)
+    Ap->>M: Approve & rebuild all variants
+    M->>V: rebuilt on RTSXX's new version, own changes kept,<br/>new "Approved by", audit "Rebuilt variant"
+```
+
+At approval a variant remembers exactly what it printed. A variant is flagged **needs update** only if building it on
+the main product's current approved version would print something different, so a change it overrides anyway
+(for example its own description) doesn't flag it. The main product's page lists them with **Approve & rebuild all**;
+each variant has **Approve & rebuild**; the sidebar and the Variants list tag them **update**.
+
+**Batch rebuild** (Settings, after a footer or template change) re-renders approved variants too, exactly as
+approved (approval kept). Variants that need updating are skipped and named: an approver rebuilds those.
 
 ---
 
@@ -291,7 +391,7 @@ Management:          first.manager@example.com, second.manager@example.com
 sequenceDiagram
     autonumber
     actor Ed as ✏️ Editor
-    participant App as Catalogue Builder
+    participant App as Datasheet Builder
     actor Ap as 🔍 Approver (category)
     actor Mg as 🏛️ Management
 
@@ -418,7 +518,7 @@ flowchart LR
 
 - Files exist only after **Approve & build**, so there is nothing to download before the first approval.
 - Reopening never deletes the approved files; they are replaced only when the new version is approved.
-- Catalogue files can't be fetched any other way: the general file route (`/api/file`) serves images only.
+- Datasheet files can't be fetched any other way: the general file route (`/api/file`) serves images only.
 - Limit: the on-screen preview can't be protected against screenshots.
 
 ### 3.11 "Approved by" and IST times
@@ -436,6 +536,40 @@ A completed product shows:
   they show _"Completed 12-11-2026 12:05:25 IST · Approved and built in this app"_.
 - A rebuild after a shared-settings change (footer, template) keeps the original approval and notes when the files
   were last built.
+
+### 3.12 Sending several datasheets together (group approval)
+
+An editor can send several datasheets of **one family** (the main product and/or its variants) in **one request**;
+plain **Send for approval** still sends just one.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Ed as ✏️ Editor
+    participant App as Datasheet Builder
+    actor Ap as 🔍 Approver
+    Ed->>App: "Send several RTXX datasheets together…": tick RT04-1, RT04-2, RT05-1 + note
+    App->>App: all checked first (all or nothing), then each one waits, locked
+    App-->>Ap: ✉️ ONE email "Approval needed: 3 datasheets (RTXX)" → #/review-group/…
+    Ap->>App: group review: a tab per datasheet, finished page in the preview
+    alt per datasheet
+        Ap->>App: Approve & build RT04-1 · Request changes to RT04-2 (comments)
+    else the rest at once
+        Ap->>App: Approve all remaining (background job, progress bar)
+    end
+    App-->>Ed: ✉️ ONE summary "Approval result: RTXX (2 approved, 1 need changes)" with the comments
+```
+
+- **Sending:** a list of the family; completed or already-waiting datasheets are greyed out; **Select all**, a note,
+  **Send N for approval**. If any one can't be sent, none is sent.
+- **Awaiting approval:** the group is **one row** ("RTXX family · 3 datasheets sent together") with each
+  datasheet's state; **Review** opens the group review screen.
+- **Group review screen:** tabs per datasheet (Awaiting approval / Approved / Changes requested / Withdrawn), the
+  selected one's page with zoom, **Approve & build** or **Request changes** per datasheet, **Approve all
+  remaining**, and **Withdraw all** (the sender or management).
+- **Emails:** one "Approval needed" email for the group and one summary when every datasheet is decided; no
+  per-datasheet emails. Withdrawing the group sends one "No longer needs approval" email.
+- A datasheet waiting in a group links to the group; the sender can still withdraw just that one.
 
 ---
 
@@ -512,7 +646,7 @@ The same setup as the Employee Portal:
 
 1. A **shared mailbox** (suggested `product.portal@invendis.com`, display name _Invendis Product Portal_; no licence
    needed).
-2. On the Catalogue Builder **app registration**: Microsoft Graph **application** permission **Mail.Send**, with
+2. On the app's **app registration** (named _Invendis Catalogue Builder_ in Azure): Microsoft Graph **application** permission **Mail.Send**, with
    admin consent.
 3. A **certificate** instead of a client secret. Make it on the server:
    ```bash
@@ -523,7 +657,7 @@ The same setup as the Employee Portal:
    and `graph-mail.cer` (public: IT uploads it under _Certificates & secrets_; the script prints the thumbprint to
    compare).
 4. **Limit the app to that mailbox only** (Exchange Online), for example:
-   `New-ApplicationAccessPolicy -AppId <app id> -PolicyScopeGroupId product.portal@invendis.com -AccessRight RestrictAccess -Description "Catalogue Builder sends only from its own mailbox"`
+   `New-ApplicationAccessPolicy -AppId <app id> -PolicyScopeGroupId product.portal@invendis.com -AccessRight RestrictAccess -Description "Datasheet Builder sends only from its own mailbox"`
 
 Then set `MAIL_MODE=graph`, `MAIL_SENDER`, `GRAPH_CERT_PATH` (and first `MAIL_REDIRECT_TO`) in the server settings,
 restart, and use **Send a test email to me**.
@@ -576,6 +710,9 @@ flowchart TD
   Completed**, with counts and a progress bar.
 - Grouped by category. Products you created are at the top, tagged **NEW**. The open product stays listed whatever
   the filter. A legend explains the dot colours. The sidebar can be folded away for more room.
+- **Variant datasheets are nested under their main product** (e.g. RTSXX **10 ▾**): click the count to show or
+  hide them (remembered). Filters and search show matching variants automatically; **update** marks variants that
+  need updating. The progress bar counts main products.
 
 ### 5.4 The editor: ten steps
 
@@ -594,16 +731,20 @@ flowchart TD
 
 - Every table: switch rows on or off, add, delete and **reorder rows with ↑ ↓**.
 - Edits are **autosaved** as a draft every few seconds ("Draft saved" next to the title).
-- At the top of the preview: **editors** get a note box and **Send for approval**; **approvers and management** get
-  _I have reviewed this catalogue_ and **Approve & build**. Unresolved source differences must be settled first.
-- Under the product name: the last change and a **History** link to that product's audit log.
+- At the top of the preview: **editors** get a note box and **Send for approval** (and, for a family, **Send
+  several … datasheets together…**); **approvers and management** get _I have reviewed this datasheet_ and
+  **Approve & build**. Unresolved source differences must be settled first.
+- Under the product name: the last change and a **History** link to that product's audit log. A main product with a
+  variants table shows **Variants · N** next to its name.
+- **On a variant**, the steps show what it changes (✎, "Changed for RTS04-1: …", **Use RTSXX's …**, per-field and
+  per-row markers), the Sources step explains the inheritance, and the Ordering step is empty ([§2.5](#25-variant-datasheets)).
 
 ### 5.5 New product wizard
 
 ```mermaid
 flowchart LR
     W["+ New product"] --> A["Start from scratch<br/>type key specs"]
-    W --> B["Copy an existing catalogue<br/>every section & setting"]
+    W --> B["Copy an existing datasheet<br/>every section & setting"]
     W --> C["From a Master Catalogue page<br/>specs + ordering read from the PDF"]
     A --> IMG["Add an image"]
     B --> IMG
@@ -628,8 +769,9 @@ deleted; website products can't.
 
 - **Sources & folders** in use.
 - **Completed products**: scan the output folder again, or mark products completed by hand.
-- **Batch rebuild** of completed products (for example after a template or footer change), from their approved
-  records. Approvals are kept.
+- **Batch rebuild** of completed products **and approved variant datasheets** (for example after a template or
+  footer change), from their approved records. Approvals are kept. Variants whose main product changed since are
+  skipped and named (an approver rebuilds them).
 - **Shared footer**: company details and QR code on every page, plus _rebuild completed products now_.
 - **Logo library**: upload or delete logos for tiles, badges and compliance marks.
 - **Email** (management only): see [§4.4](#44-modes-and-settings).
@@ -639,10 +781,30 @@ deleted; website products can't.
 | What                   | Where in the app                                                                                         |
 | ---------------------- | -------------------------------------------------------------------------------------------------------- |
 | A product's PDF / Word | Product page, **only when approved**. Reopened / waiting products offer the **last approved version**    |
+| A variant's PDF / Word | The variant's page, the same way (files in `output/<MAIN>/variants/<PART>/`)                              |
 | The Master Catalogue   | Master Catalogue page: **Download PDF**                                                                  |
 | The audit log          | Audit log page: **Export to Excel (CSV)**                                                                |
 
 Downloads are never cached by the browser, so you always get the latest build.
+
+### 5.9 Reading the preview: zoom and full screen
+
+Every preview (editor, review screen, group review) has a small toolbar at its bottom right:
+
+```
+                                    ┌────────────────────────────┐
+                                    │  −   200 %   +   ⛶          │
+                                    └────────────────────────────┘
+   −  /  +      zoom from "fit the page" up to 400 % (also Ctrl + mouse wheel); scroll around the page when zoomed
+   Fit / 200 %  click to go back to the whole page
+   ⛶            full screen (opens at 150 %, readable on a laptop); Esc or ✕ closes it
+```
+
+### 5.10 Page widths
+
+Awaiting approval, Master Catalogue, Settings and Audit log use the window's width (24 px margins; at most 1680 px
+wide on very large screens). No page scrolls sideways at 1920, 1440, 1280, 1100 or 900 px; on narrower windows the
+audit log wraps dates and long email addresses instead.
 
 ---
 
@@ -741,7 +903,7 @@ sequenceDiagram
 
 ```
 Invendis-CatalogueBuilder/
-├─ backend/                      Python · FastAPI — the API and the catalogue engine
+├─ backend/                      Python · FastAPI — the API and the datasheet engine
 │  ├─ api/                       HTTP layer
 │  │  ├─ main.py                 app setup, routers, CORS, health check, starts the email sender
 │  │  ├─ auth.py                 Microsoft sign-in, allow-list, session cookie, roles on every request, Act as
@@ -752,18 +914,20 @@ Invendis-CatalogueBuilder/
 │  │  ├─ jobs.py                 background jobs (batch rebuild, Master build) with progress
 │  │  ├─ state.py                shared state: products, records, statuses, locking
 │  │  └─ routers/
-│  │     ├─ products.py          editor record, autosave, submit / withdraw / request changes / approve,
-│  │     │                       reopen, images, downloads, new products
-│  │     ├─ approvals.py         the Awaiting approval tab
+│  │     ├─ products.py          editor record, autosave, submit (one or a group) / withdraw / request changes /
+│  │     │                       approve, reopen, images, downloads, new products, variant datasheets
+│  │     │                       (list / create / fill in / rebuild / remove)
+│  │     ├─ approvals.py         the Awaiting approval tab, group requests (view, approve all, withdraw all)
 │  │     ├─ mail.py              Settings → Email (status, test email)
 │  │     ├─ records.py           live preview HTML, source-difference choices
 │  │     ├─ library.py           icons, logos, compliance presets, categories, Master PDF page images
 │  │     ├─ master.py            Master Catalogue settings, preview, build (approved only), download
 │  │     ├─ admin.py             completed register, batch rebuild, shared footer, jobs, images
 │  │     └─ audit_log.py         read and export the audit log
-│  ├─ core/                      the catalogue engine (no web code)
+│  ├─ core/                      the datasheet engine (no web code)
 │  │  ├─ sources.py              config, product JSONs, images, drafts/approved store, statuses
-│  │  ├─ reviews.py              approval requests (work/reviews.json)
+│  │  ├─ reviews.py              approval requests (work/reviews.json) and group requests (review_groups.json)
+│  │  ├─ variants.py             variant datasheets: register, inheritance (merge / diff), pre-fill, fingerprint
 │  │  ├─ completed.py            completed register (locked products, approvals, approved folders)
 │  │  ├─ timeutil.py             timestamps with their time zone
 │  │  ├─ merge.py                website JSON + Master PDF → one record, finds differences
@@ -779,8 +943,8 @@ Invendis-CatalogueBuilder/
 │  ├─ assets/                    fonts, logos (assets/logos = logo library), email/invendis-logo.png
 │  ├─ config.yaml                folders, company, brand colours, categories, defaults
 │  ├─ data/                      SOURCES: json/ (website + custom/), images/, Master Catalogue.pdf
-│  ├─ work/                      STATE: drafts/, approved/, completed.json, reviews.json, audit_log.db …
-│  ├─ output/                    RESULTS: one folder per product
+│  ├─ work/                      STATE: drafts/, approved/, completed.json, reviews.json, variants.json, audit_log.db …
+│  ├─ output/                    RESULTS: one folder per product (variant datasheets in <NAME>/variants/<PART>/)
 │  ├─ .env                       settings (copy of .env.example, not in git)
 │  ├─ allowed_users.txt          the editors on your PC (not in git)
 │  ├─ approvers.txt              approvers + management on your PC (not in git; see approvers.example.txt)
@@ -789,14 +953,16 @@ Invendis-CatalogueBuilder/
 │  ├─ src/
 │  │  ├─ App.tsx                 shell: top bar, tabs, role badge, Act as, sidebar, routing
 │  │  ├─ ProductPage.tsx         editor, waiting-for-approval view, changes requested box, delivered view
-│  │  ├─ ApprovalsPage.tsx       Awaiting approval tab and the review screen
+│  │  ├─ ApprovalsPage.tsx       Awaiting approval tab, the review screen, the group review screen
+│  │  ├─ editor/inherit.ts       variant markers: what a variant changes compared with its main product
 │  │  ├─ editor/sections.tsx     the ten editor steps
 │  │  ├─ NewProductWizard.tsx    new product wizard
 │  │  ├─ MasterPage.tsx          Master Catalogue
 │  │  ├─ SettingsPage.tsx        Settings (incl. the Email card)
 │  │  ├─ AuditPage.tsx           Audit log
 │  │  ├─ auth.tsx, api.ts        sign-in (keeps the #/… address through sign-in), API calls, IST times
-│  │  └─ components/             preview, table editor, icon picker, logo library
+│  │  └─ components/             preview (with zoom / full screen), table editor (row markers), icon picker, logo
+│  │                             library, VariantsPanel (create variants), GroupSend (send several together)
 │  ├─ public/                    logo, favicons
 │  └─ .env                       BACKEND_URL (copy of .env.example)
 ├─ deploy/                       server deployment
@@ -829,8 +995,8 @@ flowchart TB
         S3["config.yaml (merged)"]
     end
     subgraph state["💾 State: never overwritten by a deploy"]
-        W1["work/ drafts, approved records,<br/>completed register, approval requests,<br/>email outbox, Master settings, audit log"]
-        W2["output/ built catalogues"]
+        W1["work/ drafts, approved records,<br/>completed register, approval requests,<br/>variant register, email outbox,<br/>Master settings, audit log"]
+        W2["output/ built datasheets"]
         W3["master_catalogue.pdf"]
     end
     subgraph secret["🔐 Settings & secrets: never in git"]
@@ -843,15 +1009,17 @@ flowchart TB
 | `data/json/`                                       | Website product JSONs, plus `custom/` for products created in the app | git, and _New product_               |
 | `data/images/`                                     | Product images                                                        | git, and uploads in the editor       |
 | `data/Master Catalogue.pdf`                        | The existing Master Catalogue, used as a source                       | git                                  |
-| `work/drafts/`, `work/approved/`                   | Each product's draft and approved record (JSON)                       | the editor, Approve & build          |
+| `work/drafts/`, `work/approved/`                   | Each product's draft and approved record (JSON). A variant (`<main>~<part>.json`) stores only its differences, plus a fingerprint of what was approved | the editor, Approve & build          |
 | `work/completed.json`                              | Completed products, locked or not, and **who approved, when, sent by** | approve / reopen / Settings          |
 | `work/reviews.json`                                | Products **awaiting approval** or **changes requested** (with comments) | send / withdraw / request changes / approve |
+| `work/review_groups.json`                          | **Group requests**: which datasheets were sent together, and each one's outcome | send together / approve / request changes / withdraw |
+| `work/variants.json`                               | Which **variant datasheets** exist (main product, part number, the variant's row) | Variants panel |
 | `work/mail_outbox.json`, `work/mail/`              | Emails waiting / sent / failed; console-mode copies                   | the email sender                     |
 | `work/page_mappings.json`                          | Which Master PDF pages belong to which product                        | Sources step                         |
 | `work/mc_settings.json`, `work/mc_last_build.json` | Master Catalogue settings, and the last build                         | Master Catalogue page                |
 | `work/use_case_library.json`                       | Reusable use-case texts                                               | the editor                           |
 | `work/audit_log.db`                                | The audit log                                                         | every action                         |
-| `output/<NAME>/`                                   | Built PDFs, Word and HTML files (approved versions)                   | Approve & build                      |
+| `output/<NAME>/`                                   | Built PDFs, Word and HTML files (approved versions); variant datasheets in `variants/<PART>/` | Approve & build                      |
 | `assets/logos/`                                    | Logo library                                                          | git, and Settings                    |
 | `config.yaml`                                      | Folders, company, footer/QR, brand, categories, defaults              | git, and _Shared footer_ in Settings |
 
@@ -859,7 +1027,8 @@ flowchart TB
 > repository are for development only. Deploying never overwrites the server's `work/` or `output/`. Changes to
 > `data/` and `assets/logos/` that are **made in git** are copied in, and `config.yaml` is merged. See
 > [docs/DEPLOY_LINUX.md §5](docs/DEPLOY_LINUX.md#5-data-what-an-update-changes-and-what-it-keeps).
-> Approval requests, the email outbox and console emails are not in git (`.gitignore`).
+> Approval and group requests, the variant register, the email outbox and console emails are not in git
+> (`.gitignore`).
 
 ---
 
@@ -900,7 +1069,7 @@ sequenceDiagram
 
 | Setting                 | Value                                                                                                     |
 | ----------------------- | --------------------------------------------------------------------------------------------------------- |
-| Name                    | `Invendis Catalogue Builder`                                                                              |
+| Name                    | `Invendis Catalogue Builder` (the name it was registered with; it can be renamed in Azure at any time)     |
 | Supported account types | Accounts in this organizational directory only (single tenant)                                            |
 | Platform                | **Single-page application (SPA)**                                                                         |
 | Redirect URIs           | `http://localhost:5173/` (dev), `http://localhost:4173/` (preview), `https://172.16.1.159:8444/` (server) |
@@ -939,7 +1108,7 @@ Every signed-in user can open **Audit log** in the top bar to see who did what, 
 ┌───────┬─────────────────────────┬──────────────┬─────────────────────┬──────────┬──────────────────────────────┐
 │ SL.NO │ WHEN                    │ WHO          │ ACTION              │ PRODUCT  │ DETAILS                      │
 ├───────┼─────────────────────────┼──────────────┼─────────────────────┼──────────┼──────────────────────────────┤
-│     1 │ 24-12-2026 19:25:03 IST │ Rahul Menon  │ [Approved & built]  │ RVXX     │ Built RVXX_Catalogue.pdf …   │
+│     1 │ 24-12-2026 19:25:03 IST │ Rahul Menon  │ [Approved & built]  │ RVXX     │ Built RVXX_Datasheet.pdf …   │
 │     2 │ 24-12-2026 19:25:04 IST │ (email)      │ [Email sent]        │ RVXX     │ Approved: RVXX → priya@…     │
 │     3 │ 24-12-2026 15:42:10 IST │ Priya Nair   │ [Sent for approval] │ RVXX     │ To rahul@…                   │
 └───────┴─────────────────────────┴──────────────┴─────────────────────┴──────────┴──────────────────────────────┘
@@ -949,9 +1118,10 @@ Every signed-in user can open **Audit log** in the top bar to see who did what, 
 | Recorded         | Examples                                                                                                                                                 |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Sign-in          | sign-ins, refused sign-ins, sign-outs                                                                                                                    |
-| Products         | created, edited (which sections), **sent for approval**, **withdrawn**, **changes requested** (with the comments), **approved & built** (and who requested it), reopened, kept delivered version, edits discarded, re-imported, images uploaded, deleted, downloaded |
+| Products         | created, edited (which sections), **sent for approval** (alone or in a group), **withdrawn**, **changes requested** (with the comments), **approved & built** (and who requested it), reopened, kept delivered version, edits discarded, re-imported, images uploaded, deleted, downloaded |
+| Variants         | variant datasheet **created** / **removed**, **rebuilt (main product changed)**; all product actions above also apply to variants |
 | Email            | **email sent**, **email failed** (with the reason), test email                                                                                           |
-| Workspace        | batch rebuilds, shared footer changes (old → new values), logos added/deleted, catalogues marked completed, failed background jobs                       |
+| Workspace        | batch rebuilds, shared footer changes (old → new values), logos added/deleted, datasheets marked completed, failed background jobs                       |
 | Master Catalogue | settings saved, builds, downloads                                                                                                                        |
 
 - **Columns:** Sl.No (1 = newest, continuing across pages), When (IST), Who, Action, Product (link, plus _only this
@@ -1296,7 +1466,8 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Auth**             | `GET /auth/config` · `POST /auth/login` · `GET /auth/me` (incl. role, categories) · `POST /auth/logout` · `GET/POST /auth/act-as` (local only)                                                                                                                                      |
 | **Products**         | `GET /products` · `GET /products/{id}` · `PUT /products/{id}/draft` (autosave) · `POST …/approve` · `POST …/reopen` · `POST …/keep-delivered` · `POST …/discard` · `POST …/reimport` · `GET …/download/{pdf\|docx}` · `POST /products` (new) · `DELETE /products/{id}`              |
-| **Approval**         | `POST /products/{id}/submit` (send for approval) · `POST …/withdraw` · `POST …/request-changes` · `GET /approvals` (the Awaiting approval tab)                                                                                                                                       |
+| **Approval**         | `POST /products/{id}/submit` (send for approval) · `POST …/submit-group` (several of a family together) · `POST …/withdraw` · `POST …/request-changes` · `GET /approvals` (the Awaiting approval tab) · `GET /approvals/groups/{gid}` · `POST /approvals/groups/{gid}/approve` (approve all, background job) · `POST /approvals/groups/{gid}/withdraw` |
+| **Variants**         | `GET /products/{id}/variants` (the variants table + which have datasheets) · `POST /products/{id}/variants` (create: `parts`, `all` or `custom`) · `POST /products/{vid}/prefill` (fill in from the variant's row) · `POST /products/{vid}/rebuild` · `POST /products/{id}/rebuild-variants` (background job) · `DELETE /products/{vid}`. A variant's id is `<main>~<part>`, e.g. `rtsxx~rts04-1` |
 | **Images**           | `GET /products/{id}/images` · `POST …/image` · `POST …/ordering-image` · `GET …/delivered.png` · `GET /file` (images only)                                                                                                                                                          |
 | **Records**          | `POST /records/preview` (live preview HTML) · `POST /records/apply-conflict` · `POST /records/normalize`                                                                                                                                                                            |
 | **Library**          | `GET /meta` · `GET /icons/{name}` · `GET/POST /logos` · `DELETE /logos/{name}` · `GET /master/page/{n}.png` · `POST /compliance/preset-row` · `POST /compliance/defaults`                                                                                                           |
@@ -1334,6 +1505,10 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | Deploy stops with _The backend does not answer_          | Its log is printed above the message. Fix and push, or go back with `deploy\deploy.cmd -Version <previous commit>`                                                                         |
 | _Fatal error in launcher_ when starting the backend      | The project folder was moved after `.venv` was created. Delete `backend\.venv` and repeat the backend setup (§12.1)                                                                         |
 | `git push` from a tool says _could not read Username_    | Push from your own terminal, where your GitHub login is saved                                                                                                                               |
+| A variant's preview still shows an ordering table        | The backend is running older code: restart it. Variants never print ordering information                                                                                                    |
+| A variant shows **needs update**                         | Its main product was approved again with changes it inherits. An approver clicks **Approve & rebuild** (on the variant) or **Approve & rebuild all** (on the main product)                  |
+| "Send several … together" lists greyed-out datasheets    | Completed (locked) ones must be reopened first; ones already waiting can't be sent again                                                                                                   |
+| The preview is hard to read                              | Use the zoom toolbar at the bottom right of the preview (− / + / full screen), or Ctrl + mouse wheel                                                                                        |
 
 More server-side cases: [docs/DEPLOY_LINUX.md §7](docs/DEPLOY_LINUX.md#7-when-something-goes-wrong).
 
@@ -1343,9 +1518,9 @@ More server-side cases: [docs/DEPLOY_LINUX.md §7](docs/DEPLOY_LINUX.md#7-when-s
 
 | Term                              | Meaning                                                                                                        |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| **Datasheet / product catalogue** | The one-page A4 page for one product (PDF + Word)                                                              |
+| **Datasheet**                     | The one-page A4 page for one product (PDF + Word)                                                              |
 | **Master Catalogue**              | All approved datasheets merged into one PDF, with cover and index                                              |
-| **Master Catalogue PDF (source)** | The existing catalogue in `data/Master Catalogue.pdf`, read as a source of specs and ordering tables           |
+| **Master Catalogue PDF (source)** | The existing Master Catalogue in `data/Master Catalogue.pdf`, read as a source of specs and ordering tables           |
 | **Brief / detailed page**         | The two kinds of page in the source Master PDF: a summary page, and a full hardware/software grid              |
 | **Website JSON**                  | One product's data from the website's product selector (`data/json/`)                                          |
 | **Record**                        | The merged, editable JSON for one product: everything on its page                                              |
@@ -1363,6 +1538,11 @@ More server-side cases: [docs/DEPLOY_LINUX.md §7](docs/DEPLOY_LINUX.md#7-when-s
 | **Density**                       | How compressed the page is. Lowered automatically, down to `min_density`, so that the content fits on one page |
 | **Shared footer**                 | Company details and QR code printed on every page, from `config.yaml`                                          |
 | **Outbox**                        | Emails waiting to be sent (`work/mail_outbox.json`)                                                            |
+| **Variant / variant datasheet**   | One part number of a product family (e.g. RTS04-1 of RTSXX) and its own datasheet, built on the main product's |
+| **Main product**                  | The family's product (e.g. RTSXX) whose datasheet lists all variants in its ordering table                     |
+| **Override / inherited**          | What a variant changes, versus what it takes from the main product (and keeps taking when that changes)        |
+| **Needs update**                  | An approved variant whose main product was approved again with changes the variant inherits                    |
+| **Group request**                 | Several datasheets of one family sent for approval together: one email, one review screen, one summary         |
 | **Act as**                        | Local-only switch to test the app as another person                                                            |
 | **IST**                           | India Standard Time (UTC+05:30): how every time is shown                                                       |
 | `catalogue-deploy`                | The server command that installs a commit from GitHub                                                          |
@@ -1375,12 +1555,14 @@ More server-side cases: [docs/DEPLOY_LINUX.md §7](docs/DEPLOY_LINUX.md#7-when-s
 ```mermaid
 flowchart LR
     S1["✅ 1 Roles"] --> S2["✅ 2 Send for approval"] --> S3["✅ 3 Review &<br/>request changes"] --> S4["✅ 4 Approved-only<br/>downloads"] --> S5["✅ 5 Approved by (IST)"] --> S6["✅ 6 Emails"]
-    S6 --> S7["⏳ 7 Existing products<br/>→ awaiting approval"] --> S8["⏳ 8 Server setup<br/>& release"]
+    S6 --> V["✅ Variant datasheets<br/>V1–V7"]
+    V --> S7["⏳ 7 Existing products<br/>→ awaiting approval"] --> S8["⏳ 8 Server setup<br/>& release"]
 ```
 
 | Step                     | Status  | What                                                                                                                                                                 |
 | ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1–6                      | Done    | On `feature/approval-workflow` (commits up to Step 6 + audit log pagination)                                                                                        |
+| Variant datasheets       | Done    | V1 variants in the app · V2 inheritance markers · V3 pre-fill · no ordering on variants · V4 individual approval · V5 group approval · V6 main product changed → needs update · V7 batch rebuild + docs. Also: preview zoom, full-width pages |
 | 7. Existing products     | Pending | The 53 current products become _Awaiting approval_, with **one summary email per approver**. Decision pending: whether their current files stay downloadable until re-approved |
 | 8. Server and release    | Pending | `approvers.txt` and mail settings on the server, `APPROVERS_FILE` in the installer, IT's mailbox + Mail.Send + certificate, test with `MAIL_REDIRECT_TO`, merge into `main`, deploy |
 
@@ -1389,7 +1571,7 @@ upload, and an access policy limiting the app to that mailbox (§4.5). Optional:
 `productportal.invendis.com`) with a proper TLS certificate, which removes the browser warning (then add it as an
 Azure redirect URI and update `SITE`).
 
-**The bigger picture.** Catalogue Builder is intended to become the first module of a wider **product lifecycle
+**The bigger picture.** Datasheet Builder is intended to become the first module of a wider **product lifecycle
 portal**: management shares a block diagram with the hardware team for a new product → hardware design →
 design and development → manufacturing → datasheet prepared, sent for approval and approved, which closes the
 product's lifecycle. The roles, approval and email machinery built here are designed to be reused for those stages.

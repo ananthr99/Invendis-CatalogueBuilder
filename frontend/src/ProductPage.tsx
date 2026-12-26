@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Layers,
+  RefreshCw,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -24,6 +26,7 @@ import {
   baseName,
   contentKey,
   fmtWhen,
+  Job,
   Meta,
   Person,
   Rec,
@@ -31,8 +34,11 @@ import {
   SECTIONS,
   sectionLabel,
   Status,
+  waitJob,
 } from "./api";
 import { Preview } from "./components/Preview";
+import { VariantsPanel } from "./components/VariantsPanel";
+import { GroupSend } from "./components/GroupSend";
 import { Alert, Pill, useUI } from "./ui";
 import { useAuth } from "./auth";
 import {
@@ -48,6 +54,8 @@ import {
   TilesSection,
 } from "./editor/sections";
 
+import { changedFields, FIELD_LABEL, resetFields, stepOf } from "./editor/inherit";
+
 type Opened = {
   id: string;
   status: Status;
@@ -60,6 +68,14 @@ type Opened = {
   can_approve: boolean;
   approvers: string[];
   review?: ReviewInfo;
+  variants?: number; // a main product: how many variants its website table lists
+  base?: Rec;        // a variant: its main product's record (to compare against)
+  outdated?: boolean; // an approved variant whose main product changed since
+  outdated_variants?: { id: string; name: string }[]; // a main product: its approved variants that need updating
+  variant?: {        // a variant datasheet
+    parent: string; parent_name: string; part: string; attrs: Record<string, string>; custom: boolean;
+    changed: { sections: string[]; rows: Record<string, string[]> };
+  };
   entry?: {
     name: string;
     generated_at: string;
@@ -113,6 +129,10 @@ export function ProductPage({
   const [ok, setOk] = useState(false);
   const [building, setBuilding] = useState(false);
   const [note, setNote] = useState("");
+  const [showVariants, setShowVariants] = useState(false);
+  const [showGroup, setShowGroup] = useState(false);
+  const [rebuilding, setRebuilding] = useState(false);
+  const [rjob, setRjob] = useState<Job | null>(null);
   const { user } = useAuth();
   const lastSaved = useRef("");
   const recRef = useRef<Rec | null>(null);
@@ -207,6 +227,30 @@ export function ProductPage({
     );
 
   const name = data.locked ? data.entry?.name || names[pid] || pid : rec?.name;
+  const vinfo = data.variant;
+  // main product changed after variants were approved: rebuild them on its current version
+  const rebuildOne = async () => {
+    setRebuilding(true);
+    try {
+      await api.post(`/api/products/${pid}/rebuild`);
+      toast(`${name} rebuilt on ${vinfo?.parent_name}'s current version.`);
+      onStatus();
+      await load();
+    } catch (e: any) { toast(e.message, true); } finally { setRebuilding(false); }
+  };
+  const rebuildAll = async () => {
+    const n = data.outdated_variants?.length || 0;
+    if (!(await confirm({ title: `Approve & rebuild ${n} variant datasheets?`, body: `They are built again on ${name}'s current approved version (their own changes stay), approved by you and locked: ${(data.outdated_variants || []).map((v) => v.name).join(", ")}.`, ok: `Rebuild ${n}` }))) return;
+    try {
+      const j = await waitJob(await api.post<Job>(`/api/products/${pid}/rebuild-variants`), setRjob);
+      const r = j.result || {};
+      if (r.failed?.length) toast(`Rebuilt ${r.rebuilt.length}; not rebuilt: ${r.failed.map((f: any) => `${f.name} (${f.error})`).join("; ")}`, true);
+      else toast(`${r.rebuilt.length} variant datasheets rebuilt.`);
+    } catch (e: any) { toast(e.message, true); }
+    setRjob(null);
+    onStatus();
+    await load();
+  };
   const header = (
     <div className="phead">
       <div className="grow">
@@ -214,8 +258,59 @@ export function ProductPage({
           {name}
           <Pill status={data.status} />
         </h1>
+        {vinfo && (
+          <div className="variant-of">
+            <Layers size={13} />
+            Variant of{" "}
+            <a href={`#/p/${vinfo.parent}`} onClick={(e) => { e.preventDefault(); goTo(vinfo.parent); }}>{vinfo.parent_name}</a>
+            {Object.entries(vinfo.attrs).map(([k, v]) => (
+              <span key={k} className="vattr" title={k}>{k}: <b>{v || "—"}</b></span>
+            ))}
+            {vinfo.custom && <span className="vattr">added by hand</span>}
+          </div>
+        )}
         <LastChange pid={pid} refresh={`${data.status}|${save}`} />
+        {vinfo && data.outdated && (
+          <div className="update-box">
+            <RefreshCw size={15} />
+            <span>
+              <b>{vinfo.parent_name} changed</b> since this datasheet was approved. Its PDF and Word still show the
+              earlier version.
+            </span>
+            {data.can_approve ? (
+              <button className="btn sm" disabled={rebuilding} onClick={rebuildOne}>
+                {rebuilding ? <Loader2 size={13} className="spin" /> : <Hammer size={13} />}Approve &amp; rebuild
+              </button>
+            ) : (
+              <span className="small">An approver can rebuild it, or reopen it and send it for approval.</span>
+            )}
+          </div>
+        )}
+        {!vinfo && (data.outdated_variants?.length || 0) > 0 && (
+          <div className="update-box">
+            <RefreshCw size={15} />
+            <span>
+              <b>{data.outdated_variants!.length} variant datasheet{data.outdated_variants!.length === 1 ? "" : "s"} need
+              updating</b> after {name}'s latest change: {data.outdated_variants!.map((v) => v.name).join(", ")}.
+            </span>
+            {data.can_approve ? (
+              <button className="btn sm" disabled={!!rjob} onClick={rebuildAll}>
+                {rjob ? <Loader2 size={13} className="spin" /> : <Hammer size={13} />}
+                Approve &amp; rebuild all {data.outdated_variants!.length}
+              </button>
+            ) : (
+              <span className="small">An approver for {data.cat} or management can rebuild them.</span>
+            )}
+            {rjob && <span className="small" style={{ flexBasis: "100%" }}>{rjob.message}</span>}
+          </div>
+        )}
       </div>
+      {!vinfo && (data.variants || 0) > 0 && (
+        <button className="btn sm" onClick={() => setShowVariants(true)}
+          title={`Variant datasheets for ${name}`}>
+          <Layers size={14} />Variants · {data.variants}
+        </button>
+      )}
       {!data.locked && data.status !== "pending" && <SaveState s={save} />}
       <button
         className="iconbtn"
@@ -235,6 +330,10 @@ export function ProductPage({
       </button>
     </div>
   );
+  const variantsPanel = showVariants && (
+    <VariantsPanel pid={pid} name={name || pid} onClose={() => setShowVariants(false)} onChanged={onStatus}
+      open={(id) => goTo(id)} />
+  );
 
   // ------------------------------------------------------------------ completed & locked: what was delivered
   if (data.locked) {
@@ -244,6 +343,7 @@ export function ProductPage({
       <div className="locked">
         <div className="editor-col">
           {header}
+          {variantsPanel}
           <div className="stack" style={{ marginTop: 12 }}>
             {info &&
               (info.overflow_px > 0 ? (
@@ -335,7 +435,7 @@ export function ProductPage({
             </div>
             <div className="small muted">
               This product is locked, so it won't be rebuilt or changed by
-              accident. Reopen it only if the catalogue needs changes; you'll
+              accident. Reopen it only if the datasheet needs changes; you'll
               then approve it again to produce new files.
             </div>
             <div className="row">
@@ -376,7 +476,7 @@ export function ProductPage({
                 src={apiUrl(
                   `/api/products/${pid}/delivered.png?t=${encodeURIComponent(e.generated_at)}`,
                 )}
-                alt="Delivered catalogue"
+                alt="Delivered datasheet"
               />
             ) : (
               <div className="empty-state">No PDF to preview.</div>
@@ -401,7 +501,8 @@ export function ProductPage({
   };
   const missingUc = (rec.use_cases || []).filter((u: any) => !u.desc).length;
   const src = rec.sources || {};
-  const idx = SECTIONS.findIndex(([k]) => k === section);
+  const STEPS = SECTIONS;
+  const idx = STEPS.findIndex(([k]) => k === section);
   const p: SecProps = {
     rec,
     set,
@@ -410,7 +511,12 @@ export function ProductPage({
     cat: data.cat,
     refreshMeta,
     replaceRecord,
+    base: vinfo ? data.base || null : null,
+    baseName: vinfo?.parent_name,
   };
+  // a variant: what it changes compared with its main product, live as you edit
+  const vchanged = vinfo && data.base ? changedFields(rec, data.base) : [];
+  const stepChanged = (k: string) => vchanged.some((f) => stepOf(f) === k);
   const reopened = data.status === "edited" && !!data.entry;
   // sent back by an approver: their comments, shown above the editor and as badges on the steps
   const asked =
@@ -437,15 +543,17 @@ export function ProductPage({
   const del = async () => {
     if (
       !(await confirm({
-        title: `Delete ${rec.name}?`,
-        body: "Removes this product, its draft and its completed entry from the app. Files already built in the output folder are kept.",
-        ok: "Delete product",
+        title: vinfo ? `Remove the ${rec.name} datasheet?` : `Delete ${rec.name}?`,
+        body: vinfo
+          ? `Removes this variant datasheet and its edits. ${vinfo.parent_name} is not affected, and files already built are kept. You can create it again from ${vinfo.parent_name}'s Variants.`
+          : "Removes this product, its draft and its completed entry from the app. Files already built in the output folder are kept.",
+        ok: vinfo ? "Remove datasheet" : "Delete product",
         danger: true,
       }))
     )
       return;
     await api.del(`/api/products/${pid}`);
-    toast(`${rec.name} deleted.`);
+    toast(vinfo ? `${rec.name} datasheet removed.` : `${rec.name} deleted.`);
     onDeleted();
   };
   const submit = async () => {
@@ -490,6 +598,7 @@ export function ProductPage({
       <div className="workspace">
         <div className="editor-col">
           {header}
+          {variantsPanel}
           <div className="stack" style={{ marginTop: 12 }}>
             <div className="card">
               <div className="row" style={{ justifyContent: "space-between" }}>
@@ -551,11 +660,19 @@ export function ProductPage({
                 )}
               </div>
             )}
+            {rv.group && (
+              <Alert kind="info">
+                Sent together with other {vinfo ? vinfo.parent_name : rec.name} datasheets.{" "}
+                <a href={`#/review-group/${rv.group}`}>
+                  {data.can_approve ? "Review the whole group" : "See the whole group"}
+                </a>
+              </Alert>
+            )}
             {(mine || user.role === "management") && (
               <div className="row">
                 <button className="btn" onClick={withdraw}>
                   <Undo2 size={15} />
-                  Withdraw from approval
+                  {rv.group ? "Withdraw this one" : "Withdraw from approval"}
                 </button>
               </div>
             )}
@@ -572,6 +689,24 @@ export function ProductPage({
     <div className="workspace">
       <div className="editor-col">
         {header}
+        {variantsPanel}
+        {vinfo ? (
+          <div className="srcline">
+            <span>
+              Inherits from <b>{vinfo.parent_name}</b>
+              {vchanged.length
+                ? <> · changed here: {STEPS.filter(([k]) => stepChanged(k)).map(([, l]) => l).join(", ")}</>
+                : " · nothing changed yet"}
+            </span>
+            <span>
+              Image {rec.image ? <>✅ {baseName(rec.image)}</> : "❌ missing"}
+            </span>
+            <button className="btn sm danger" style={{ marginLeft: "auto" }} onClick={del}>
+              <Trash2 size={13} />
+              Remove variant datasheet
+            </button>
+          </div>
+        ) : (
         <div className="srcline">
           <span>
             {data.custom ? (
@@ -603,6 +738,7 @@ export function ProductPage({
             </button>
           )}
         </div>
+        )}
         {asked && (
           <div className="changes-box">
             <div className="changes-head">
@@ -632,7 +768,7 @@ export function ProductPage({
           </div>
         )}
         <div className="steps">
-          {SECTIONS.map(([k, l], i) => (
+          {STEPS.map(([k, l], i) => (
             <button
               key={k}
               className={`step ${section === k ? "on" : ""}`}
@@ -643,9 +779,35 @@ export function ProductPage({
               {l}
               {badge[k] && <span className="badge">{badge[k]}</span>}
               {asked?.comments[k] && <span className="badge req">!</span>}
+              {stepChanged(k) && (
+                <span className="step-mark" title={`Changed for ${rec.name} (differs from ${vinfo?.parent_name})`}>✎</span>
+              )}
             </button>
           ))}
         </div>
+        {vinfo && data.base && section !== "ordering" && (() => {
+          const fs = vchanged.filter((f) => stepOf(f) === section);
+          return (
+            <div className={`inh-bar ${fs.length ? "changed" : ""}`}>
+              {fs.length ? (
+                <>
+                  <span>
+                    <b>Changed for {rec.name}:</b> {fs.map((f) => FIELD_LABEL[f] || f).join(", ")}
+                  </span>
+                  <button className="btn sm" onClick={() => set((r) => resetFields(r, data.base!, fs))}
+                    title={`Put this step back to ${vinfo.parent_name}'s version`}>
+                    <Undo2 size={13} />
+                    Use {vinfo.parent_name}'s {sectionLabel(section)}
+                  </button>
+                </>
+              ) : (
+                <span>
+                  This step follows <b>{vinfo.parent_name}</b>. Anything you change here applies to {rec.name} only.
+                </span>
+              )}
+            </div>
+          );
+        })()}
         {section === "sources" && <SourcesSection {...p} />}
         {section === "header" && <HeaderSection {...p} />}
         {section === "tiles" && <TilesSection {...p} />}
@@ -659,7 +821,32 @@ export function ProductPage({
             title="Software & networking specifications"
           />
         )}
-        {section === "ordering" && <OrderingSection {...p} />}
+        {section === "ordering" && !vinfo && <OrderingSection {...p} />}
+        {section === "ordering" && vinfo && (
+          // a variant datasheet has no ordering information: the step is shown, its table stays empty
+          <div className="card">
+            <h3>Ordering information</h3>
+            <p className="sub">
+              Empty on purpose: a variant datasheet is a single part number, which is already its title
+              ({rec.name}), so its page has no ordering section. {vinfo.parent_name}'s datasheet lists all its
+              variants in its ordering table.
+            </p>
+            <div className="tbl">
+              <table>
+                <thead>
+                  <tr>{(data.base?.ordering?.headers || ["Part Number"]).map((h: string) => <th key={h}>{h}</th>)}</tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td colSpan={(data.base?.ordering?.headers || [""]).length} className="empty">
+                      No rows: nothing is printed on this datasheet.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
         {section === "physical" && <PhysicalSection {...p} />}
         {section === "compliance" && <ComplianceSection {...p} />}
         {section === "footer" && <FooterSection {...p} />}
@@ -668,20 +855,20 @@ export function ProductPage({
           {idx > 0 ? (
             <button
               className="btn"
-              onClick={() => setSection(SECTIONS[idx - 1][0])}
+              onClick={() => setSection(STEPS[idx - 1][0])}
             >
               <ChevronLeft size={15} />
-              {SECTIONS[idx - 1][1]}
+              {STEPS[idx - 1][1]}
             </button>
           ) : (
             <span />
           )}
-          {idx < SECTIONS.length - 1 && (
+          {idx < STEPS.length - 1 && (
             <button
               className="btn"
-              onClick={() => setSection(SECTIONS[idx + 1][0])}
+              onClick={() => setSection(STEPS[idx + 1][0])}
             >
-              {SECTIONS[idx + 1][1]}
+              {STEPS[idx + 1][1]}
               <ChevronRight size={15} />
             </button>
           )}
@@ -753,7 +940,7 @@ export function ProductPage({
                 />
                 {reopened
                   ? "I have reviewed the changes and approve them"
-                  : "I have reviewed this catalogue and approve it"}
+                  : "I have reviewed this datasheet and approve it"}
               </label>
               <button
                 className="btn success"
@@ -814,7 +1001,20 @@ export function ProductPage({
                       : "Send for approval"}
                 </button>
               </div>
+              {(vinfo || (data.variants || 0) > 0) && (
+                <div className="row" style={{ justifyContent: "flex-end" }}>
+                  <button className="linkbtn small" onClick={() => setShowGroup(true)}
+                    title="Send this datasheet together with other variants of the same family: one email, one review">
+                    <Layers size={12} style={{ verticalAlign: -1 }} /> Send several {vinfo ? vinfo.parent_name : rec.name} datasheets together…
+                  </button>
+                </div>
+              )}
             </div>
+          )}
+          {showGroup && (
+            <GroupSend pid={pid} family={vinfo ? vinfo.parent : pid} familyName={vinfo ? vinfo.parent_name : rec.name}
+              rec={rec} beforeSend={() => flush(rec)} onClose={() => setShowGroup(false)}
+              onSent={async () => { setShowGroup(false); onStatus(); await load(); }} />
           )}
           {!data.entry && (
             <div className="small muted">

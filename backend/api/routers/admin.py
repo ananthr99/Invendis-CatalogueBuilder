@@ -4,13 +4,13 @@ from pathlib import Path
 from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import FileResponse
 
-from core import completed
+from core import completed, variants
 from core.docx_export import build_docx
 from core.footer import save_shared_footer, shared_footer
 from core.render import build_catalogue, safe_name
 
 from .. import audit, jobs
-from ..state import LOCK, S, products, safe_path
+from ..state import LOCK, S, parent_base, products, safe_path, variant_outdated, variant_record
 
 router = APIRouter(prefix="/api", tags=["admin"])
 
@@ -31,7 +31,7 @@ def scan():
     with LOCK:
         found = completed.detect(products(), S.store, S.P["output_dir"], S.work)
     if found:
-        audit.log("completed.scan", "completed", "", "", f"{len(found)} catalogue(s) in the output folder marked completed",
+        audit.log("completed.scan", "completed", "", "", f"{len(found)} datasheet(s) in the output folder marked completed",
                   {"products": found})
     return {"found": found}
 
@@ -50,26 +50,48 @@ def mark(body: dict = Body(...)):
 
 
 def _rebuild(progress, include_earlier):
-    """Re-render completed products from their saved records (as app.py's rebuild_completed)."""
+    """Re-render completed products from their saved records (as app.py's rebuild_completed), e.g. after a shared
+    footer or template change, which needs no approval. Approved variant datasheets are re-rendered too, exactly as
+    approved; one whose main product changed since is skipped (an approver rebuilds it: "needs update")."""
     reg = completed.load(S.work)
     todo = [p for p in products() if p in reg and S.store.approved(p)
             and (reg[p].get("source") == "app" or include_earlier)]
+    vtodo, skipped = [], []
+    for vid in variants.load(S.work):
+        e, ad = reg.get(vid), S.store.approved(vid)
+        if not e or not e.get("locked", True) or not ad or S.store.draft(vid):
+            continue                                    # not approved, or being edited: nothing delivered to redo
+        (skipped if variant_outdated(vid) else vtodo).append(vid)
+    total = max(len(todo) + len(vtodo), 1)
     for i, p in enumerate(todo):
         r = S.store.approved(p)
-        progress(i / max(len(todo), 1), r["name"])
+        progress(i / total, r["name"])
         od = Path(S.P["output_dir"]) / safe_name(r)
         info = build_catalogue(r, S.cfg, od)
         info["docx"] = build_docx(r, S.cfg, od, info)
         with LOCK:
             completed.mark(S.work, p, r["name"], info["pdf"], info["docx"], reg[p].get("source", "app"))
-    audit.log("rebuild.done", "rebuild", "", "", f"Rebuilt {len(todo)} catalogue(s)",
-              {"products": todo, "include_earlier": include_earlier})
-    return {"rebuilt": len(todo)}
+    for k, vid in enumerate(vtodo):
+        parent = variants.parent_of(vid)
+        base = parent_base(parent)
+        r = variant_record(vid, base, (S.store.approved(vid) or {}).get("overrides") or {})
+        progress((len(todo) + k) / total, r["name"])
+        od = Path(S.P["output_dir"]) / safe_name(base) / "variants" / safe_name(r)
+        info = build_catalogue(r, S.cfg, od, master=False)
+        info["docx"] = build_docx(r, S.cfg, od, info)
+        with LOCK:       # keeps the approval (who / when): the content is what was approved
+            completed.mark(S.work, vid, r["name"], info["pdf"], info["docx"], reg[vid].get("source", "app"))
+    names = {v: variants.load(S.work).get(v, {}).get("part", v) for v in skipped}
+    audit.log("rebuild.done", "rebuild", "", "", f"Rebuilt {len(todo)} datasheet(s) and {len(vtodo)} variant datasheet(s)"
+              + (f"; {len(skipped)} variant(s) need an approver first" if skipped else ""),
+              {"products": todo, "variants": vtodo, "skipped_variants": skipped, "include_earlier": include_earlier})
+    return {"rebuilt": len(todo) + len(vtodo), "products": len(todo), "variants": len(vtodo),
+            "skipped": [names[v] for v in skipped]}
 
 
 @router.post("/jobs/rebuild")
 def rebuild(body: dict = Body(default={})):
-    audit.log("rebuild.start", "rebuild", "", "", "Rebuild all completed catalogues"
+    audit.log("rebuild.start", "rebuild", "", "", "Rebuild all completed datasheets"
               + (" (including earlier versions)" if body.get("include_earlier") else ""))
     return jobs.start(_rebuild, bool(body.get("include_earlier")))
 

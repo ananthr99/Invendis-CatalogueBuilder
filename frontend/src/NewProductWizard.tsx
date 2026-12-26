@@ -5,12 +5,12 @@ import { Alert, Drop, Field, Modal, useUI } from "./ui";
 
 type Mode = "blank" | "copy" | "master";
 const STARTS: { mode: Mode; icon: any; title: string; text: string }[] = [
-  { mode: "blank", icon: FilePlus2, title: "Start from scratch", text: "Just the name, category and photo. Then fill in each section in the editor, with the catalogue preview beside it." },
-  { mode: "copy", icon: Copy, title: "Copy an existing catalogue", text: "Duplicate a similar product's page — every section and setting — then rename it and change what differs." },
+  { mode: "blank", icon: FilePlus2, title: "Start from scratch", text: "Just the name, category and photo. Then fill in each section in the editor, with the datasheet preview beside it." },
+  { mode: "copy", icon: Copy, title: "Copy an existing datasheet", text: "Duplicate a similar product's page — every section and setting — then rename it and change what differs." },
   { mode: "master", icon: BookOpen, title: "From a Master Catalogue page", text: "Pick the product's page in the Master Catalogue PDF; its specifications and ordering table are read from there." },
 ];
 
-/** Create a catalogue for a product that isn't on the website yet. */
+/** Create a datasheet for a product that isn't on the website yet. */
 export function NewProductWizard({ meta, products, onClose, onCreated }:
   { meta: Meta; products: ProductSummary[]; onClose: () => void; onCreated: (id: string) => void }) {
   const { toast } = useUI();
@@ -49,14 +49,14 @@ export function NewProductWizard({ meta, products, onClose, onCreated }:
   };
 
   return (
-    <Modal title={<span className="row" style={{ gap: 8 }}><Sparkles size={18} color="var(--brand)" />New product catalogue</span>} onClose={onClose}
+    <Modal title={<span className="row" style={{ gap: 8 }}><Sparkles size={18} color="var(--brand)" />New product datasheet</span>} onClose={onClose}
       top={<div className="wsteps">{steps.map((s, i) => <div key={s} className={`wstep ${i <= step ? "done" : ""}`} title={s} />)}</div>}
       footer={<>
         <span className="small muted">Step {step + 1} of {steps.length} · {cur}</span><span className="spacer" />
         {step > 0 && <button className="btn" onClick={() => setStep(step - 1)}>Back</button>}
         {step < steps.length - 1
           ? <button className="btn primary" disabled={!canNext} onClick={() => setStep(step + 1)}>Continue</button>
-          : <button className="btn success" disabled={busy || !f.name.trim()} onClick={create}>{busy ? <Loader2 size={15} className="spin" /> : <Plus size={15} />}{mode === "blank" ? "Create & open editor" : "Create catalogue"}</button>}
+          : <button className="btn success" disabled={busy || !f.name.trim()} onClick={create}>{busy ? <Loader2 size={15} className="spin" /> : <Plus size={15} />}{mode === "blank" ? "Create & open editor" : "Create datasheet"}</button>}
       </>}>
 
       {cur === "Start" && <>
@@ -71,9 +71,9 @@ export function NewProductWizard({ meta, products, onClose, onCreated }:
       </>}
 
       {cur === "Product" && <>
-        <div className="muted">Name the product and add its photo. You'll write the description, specifications, use cases and the rest in the editor, with the catalogue preview beside it.</div>
+        <div className="muted">Name the product and add its photo. You'll write the description, specifications, use cases and the rest in the editor, with the datasheet preview beside it.</div>
         <div className="grid2">
-          <Field label="Product name *" hint={nameClash ? <span style={{ color: "var(--warn)" }}>A product with this name already exists.</span> : "Shown as the title of the catalogue page."}>
+          <Field label="Product name *" hint={nameClash ? <span style={{ color: "var(--warn)" }}>A product with this name already exists.</span> : "Shown as the title of the datasheet page."}>
             <input className="input" autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. RX-500 Industrial Router" />
           </Field>
           <Field label="Category" hint="Pick one or type a new one. Sets the header label and the default compliance marks.">
@@ -93,7 +93,7 @@ export function NewProductWizard({ meta, products, onClose, onCreated }:
       </>}
 
       {cur === "Basics" && <>
-        {mode === "copy" && <Field label="Copy from" hint="The new catalogue starts as an exact copy of this product's current version.">
+        {mode === "copy" && <Field label="Copy from" hint="The new datasheet starts as an exact copy of this product's current version.">
           <select className="select" value={f.copy_from} onChange={(e) => { set("copy_from", e.target.value); const p = products.find((x) => x.id === e.target.value); if (p) set("cat", p.cat); }}>
             <option value="">Choose a product…</option>
             {products.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.cat}</option>)}
@@ -109,7 +109,7 @@ export function NewProductWizard({ meta, products, onClose, onCreated }:
           {brief && <img className="mc-thumb" src={masterPageUrl(brief.number)} alt="" />}
         </div>}
         <div className="grid2">
-          <Field label="Product name *" hint={nameClash ? <span style={{ color: "var(--warn)" }}>A product with this name already exists.</span> : "Shown as the title of the catalogue page."}>
+          <Field label="Product name *" hint={nameClash ? <span style={{ color: "var(--warn)" }}>A product with this name already exists.</span> : "Shown as the title of the datasheet page."}>
             <input className="input" autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. RX-500 Industrial Router" />
           </Field>
           <Field label="Category" hint="Sets the header label, which tiles are generated and the default compliance marks.">

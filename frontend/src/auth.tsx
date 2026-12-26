@@ -197,7 +197,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           ? {
               kind: "denied",
               message:
-                "You are no longer on the list of people allowed to use Catalogue Builder.",
+                "You are no longer on the list of people allowed to use Datasheet Builder.",
             }
           : {
               kind: "out",
@@ -250,9 +250,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
         />
         <div>
           <span className="redline" aria-hidden />
-          <div className="kicker">Catalogue Builder</div>
+          <div className="kicker">Datasheet Builder</div>
           <h1>
-            Product catalogues, <span>built the same way every time.</span>
+            Product datasheets, <span>built the same way every time.</span>
           </h1>
         </div>
       </section>
@@ -294,7 +294,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 in with Microsoft
               </button>
               <p className="login-foot">
-                Only people on the Catalogue Builder editors list can sign in.
+                Only people on the Datasheet Builder editors list can sign in.
                 <br />
                 Need access? Ask the administrator.
               </p>
@@ -306,7 +306,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 <h2>Access denied</h2>
                 <p className="lead">
                   You signed in with Microsoft, but this account can't use
-                  Catalogue Builder.
+                  Datasheet Builder.
                 </p>
               </div>
               <Alert kind="err">{state.message}</Alert>

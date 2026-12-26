@@ -345,9 +345,11 @@ body {
   flex: 1;
 }
 .page-inner {
-  max-width: 1100px;
+  /* Awaiting approval, Master Catalogue, Settings, Audit log: use the screen's width (no wide empty margins),
+     capped only on very large screens so lines don't get too long */
+  max-width: 1680px;
   margin: 0 auto;
-  padding: 24px;
+  padding: 20px 24px;
   display: grid;
   gap: 16px;
 }
@@ -1091,6 +1093,83 @@ a.btn.primary {
   box-shadow: 0 2px 12px rgba(16, 24, 40, 0.18);
   background: #fff;
   position: relative;
+  flex: 0 0 auto;
+  margin: 0 auto; /* centred, but the left edge stays reachable when zoomed in */
+}
+/* the scrolling area inside the preview frame (scrolls only when zoomed in) */
+.prev-scroll {
+  position: absolute;
+  inset: 0;
+  padding: 12px;
+  display: flex;
+  align-items: flex-start;
+  overflow: hidden;
+}
+.prev-scroll.zoomed {
+  overflow: auto;
+}
+.prev-zoom {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 2px 10px rgba(16, 24, 40, 0.16);
+}
+.prev-zoom .iconbtn {
+  padding: 6px;
+}
+.prev-zoom-pct {
+  min-width: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--charcoal);
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 5px 6px;
+}
+.prev-zoom-pct:hover {
+  background: var(--bg);
+}
+/* full-screen preview */
+.prev-full {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(16, 24, 40, 0.6);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.prev-full-box {
+  position: relative;
+  width: min(1200px, 100%);
+  height: 100%;
+  background: #e9ecf2;
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+}
+.prev-full-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+  background: #fff;
+  box-shadow: var(--shadow);
 }
 .prev-page iframe {
   border: 0;
@@ -1674,6 +1753,287 @@ a.btn.primary {
   }
 }
 
+/* ---------- variant datasheets ---------- */
+.vtoggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 4px 1px 7px;
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.vtoggle:hover {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.vtoggle svg {
+  transition: transform 0.15s;
+  transform: rotate(-90deg);
+}
+.vtoggle.open svg {
+  transform: none;
+}
+.pitem.sub {
+  padding: 6px 10px 6px 28px;
+  font-size: 13px;
+}
+.pitem.sub .dot {
+  width: 7px;
+  height: 7px;
+}
+.variant-of {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.variant-of .vattr {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+}
+.vtbl {
+  overflow-x: auto;
+}
+.vtbl td {
+  padding: 7px 8px;
+  white-space: nowrap;
+}
+.vadd {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.vadd .field span {
+  font-size: 12px;
+  font-weight: 600;
+  color: #3b4255;
+}
+
+/* inheritance markers on a variant datasheet */
+.step-mark {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+.step.on .step-mark {
+  background: #fff;
+}
+.inh-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -4px 0 14px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: var(--bg);
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+}
+.inh-bar.changed {
+  background: var(--warn-bg);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  color: var(--warn);
+}
+.inh-bar.changed .btn {
+  background: #fff;
+}
+.inh-mark {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--warn);
+  white-space: nowrap;
+}
+.inh-mark button {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--brand);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.tbl tr.inh-changed td:first-child {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+.tbl tr.inh-new td:first-child {
+  box-shadow: inset 3px 0 0 var(--info);
+}
+.tbl tr.inh-changed td {
+  background: color-mix(in srgb, var(--warn-bg) 55%, #fff);
+}
+.tbl .inh-restore {
+  color: var(--warn);
+}
+.inh-removed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px dashed var(--line);
+  background: #fafbfe;
+}
+
+/* main product changed after variants were approved */
+.update-box {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--warn-bg);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  color: var(--warn);
+  font-size: 13px;
+}
+.update-box > span {
+  flex: 1;
+  min-width: 220px;
+}
+.update-box .btn {
+  background: #fff;
+}
+.tag.warn {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-weight: 700;
+}
+
+/* group requests (several datasheets sent together) */
+.grp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.grp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.grp-chip:hover {
+  border-color: var(--brand);
+}
+.grp-chip .pill {
+  font-size: 10.5px;
+  padding: 1px 7px;
+}
+.grp-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.grp-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+.grp-tab:hover {
+  background: var(--bg);
+}
+.grp-tab.on {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.grp-tab .pill {
+  font-size: 10.5px;
+  padding: 1px 7px;
+}
+.grp-dec {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+.grp-dec.approved {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.grp-dec.changes {
+  background: var(--err-bg);
+  color: var(--err);
+}
+.grp-dec.withdrawn {
+  background: #eceff5;
+  color: #4a5165;
+}
+.grp-sep {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-top: 1px dashed var(--line);
+  padding-top: 10px;
+}
+.gsend-list {
+  display: grid;
+  gap: 4px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.gsend-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.gsend-row.off {
+  opacity: 0.5;
+  cursor: default;
+}
+.gsend-row input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--brand);
+}
+
 /* ---------- approvals ---------- */
 .approved-by {
   display: grid;
@@ -1838,6 +2198,22 @@ a.btn.primary {
   padding: 9px 10px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
+  overflow-wrap: anywhere; /* long email addresses / file names wrap instead of widening the table */
+}
+/* narrower windows: dates and action labels may wrap too, so the table always fits (no sideways scrolling) */
+@media (max-width: 1200px) {
+  .audit-tbl .when,
+  .audit-tbl .act {
+    white-space: normal;
+  }
+  .audit-tbl td,
+  .audit-tbl th {
+    padding-left: 7px;
+    padding-right: 7px;
+  }
+  .audit-tbl .only-this {
+    white-space: normal;
+  }
 }
 .audit-tbl tr.arow:hover td {
   background: #fafbfe;

@@ -1,4 +1,4 @@
-"""Invendis Catalogue Builder API (backend only — the web UI is the separate frontend project).
+"""Invendis Datasheet Builder API (backend only — the web UI is the separate frontend project).
 
 Run from backend/:
     .venv\\Scripts\\activate
@@ -31,7 +31,7 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="Invendis Catalogue Builder API", version="1.0", lifespan=lifespan)
+app = FastAPI(title="Invendis Datasheet Builder API", version="1.0", lifespan=lifespan)
 
 origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
 if origins:
@@ -69,5 +69,5 @@ def health():
 
 @app.get("/", include_in_schema=False)
 def root():
-    return {"service": "Invendis Catalogue Builder API", "docs": "/docs", "health": "/api/health",
+    return {"service": "Invendis Datasheet Builder API", "docs": "/docs", "health": "/api/health",
             "ui": "run the frontend (frontend/: npm run dev) and open its URL"}
