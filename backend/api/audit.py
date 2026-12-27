@@ -40,6 +40,7 @@ ACTIONS = {
     "mail.failed": "Email failed",
     "mail.test": "Sent a test email",
     "approvers.update": "Changed the users and approvers",
+    "settings.workflow": "Turned send for approval on/off",
     "product.reopen": "Reopened for editing",
     "product.keep_delivered": "Kept delivered version",
     "product.discard": "Discarded edits",

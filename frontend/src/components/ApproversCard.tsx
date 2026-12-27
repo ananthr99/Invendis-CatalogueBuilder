@@ -104,7 +104,7 @@ export function ApproversCard() {
                       {none && <span className="small muted">no ticks: can't sign in after you save</span>}
                     </div></td>
                     <td className="aprm-admin">
-                      <span className={"aprm-tick locked" + (isAdmin(p) ? " on" : "")}
+                      <span className={"aprm-tick aprm-ro" + (isAdmin(p) ? " on" : "")}
                         aria-label={`${p} ${isAdmin(p) ? "is" : "is not"} the admin`}
                         title="Set on the server (ADMIN_EMAILS), not here">{isAdmin(p) && <Check size={14} strokeWidth={3} />}</span>
                     </td>

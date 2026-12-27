@@ -3,6 +3,7 @@ import { CheckCircle2, FolderOpen, Hammer, Loader2, Lock, Mail, Pencil, Save, Sc
 import { useAuth } from "./auth";
 import { api, fmtWhen, Job, Meta, waitJob } from "./api";
 import { ApproversCard } from "./components/ApproversCard";
+import { WorkflowCard } from "./components/WorkflowCard";
 import { LogoLibrary } from "./components/LogoLibrary";
 import { Alert, Card, Field, useUI } from "./ui";
 
@@ -109,6 +110,7 @@ export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refr
       </Card>
 
       <LogoLibrary logos={meta.logos} onChanged={refreshMeta} startOpen />
+      {user.admin && <WorkflowCard />}
       {(user.admin || user.role === "management") && <ApproversCard />}
       {user.role === "management" && <EmailCard />}
     </div></div>

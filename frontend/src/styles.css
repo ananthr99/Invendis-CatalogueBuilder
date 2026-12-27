@@ -1662,6 +1662,10 @@ a.btn.primary {
   background: var(--role-management-bg);
   color: var(--role-management);
 }
+.role-badge.admin {
+  background: var(--charcoal);
+  color: #fff;
+}
 .act-as {
   font-size: 12px;
   padding: 4px 6px;
@@ -2231,6 +2235,9 @@ a.btn.primary {
   display: block;
   color: var(--muted);
 }
+.audit-tbl th.who {
+  width: 250px; /* the name and the whole email on one line each */
+}
 .audit-tbl .detail td {
   background: #fafbfe;
 }
@@ -2460,8 +2467,8 @@ a.btn.primary {
 .aprm .aprm-admin { background: #f1f2f6; }
 .aprm thead .aprm-admin { color: var(--charcoal); }
 .aprm tbody tr:hover td.aprm-admin { background: #e9eaf0; }
-.aprm-tick.locked { cursor: default; background: #fff; border-style: dashed; }
-.aprm-tick.locked.on { background: var(--charcoal); border-color: var(--charcoal); border-style: solid; }
+.aprm-tick.aprm-ro { cursor: default; background: #fff; border-style: dashed; }
+.aprm-tick.aprm-ro.on { background: var(--charcoal); border-color: var(--charcoal); border-style: solid; }
 .aprm .aprm-ed { background: var(--role-editor-bg); }
 .aprm thead .aprm-ed { color: var(--role-editor); }
 .aprm tbody tr:hover td.aprm-ed { background: #c9ece6; }

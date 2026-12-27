@@ -100,7 +100,8 @@ flowchart LR
   for what each variant changes and a "needs update" flag when the main product changes.
 - **Approval workflow**: editors send for approval (one datasheet, or several of a family **together**); approvers
   per product category and management approve or request changes (with comments per section); approvers and
-  management approve their own edits directly.
+  management approve their own edits directly. The admin can turn sending for approval **off**: then editors build
+  and download datasheets themselves ([§3.13](#313-turning-send-for-approval-off)).
 - **Email notifications** through Microsoft 365, from a shared mailbox, with links straight to the right page.
 - **Downloads only after approval**: PDF and Word appear once a datasheet is approved; the last approved version
   stays available while a new version is being worked on.
@@ -350,7 +351,8 @@ any category"_. Approvers and management can sign in even if **Editor** isn't ti
 
 **Admin** is not an approval role: it's whoever is in the `ADMIN_EMAILS` server setting. The admin can always sign
 in and edit the editors, approvers and management in **Settings → Users and approvers**, whatever the lists say, so nobody can lock
-everyone out ([§3.3](#33-users-approvers-and-the-admin)).
+everyone out ([§3.3](#33-users-approvers-and-the-admin)). An admin who is otherwise an editor has a dark **Admin**
+badge instead of Editor; an admin who is also an approver or in management keeps that badge.
 
 ### 3.2 Who can do what
 
@@ -365,6 +367,10 @@ everyone out ([§3.3](#33-users-approvers-and-the-admin)).
 | Build / download the Master Catalogue           | ✅     | ✅                           | ✅         |
 | Settings → **Users and approvers** (edit the lists) | ❌ | ❌                           | ✅ (and the admin) |
 | Settings → **Email** card                       | ❌     | ❌                           | ✅         |
+| Settings → **Approval workflow** (on / off)     | ❌     | ❌                           | ❌ (the admin only) |
+
+With the approval workflow turned **off**, editors also **build** (and so download) their own datasheets, and
+nobody sends anything for approval ([§3.13](#313-turning-send-for-approval-off)).
 
 The server enforces every rule (a button that isn't shown can't be called directly either).
 
@@ -599,6 +605,28 @@ sequenceDiagram
 - **Emails:** one "Approval needed" email for the group and one summary when every datasheet is decided; no
   per-datasheet emails. Withdrawing the group sends one "No longer needs approval" email.
 - A datasheet waiting in a group links to the group; the sender can still withdraw just that one.
+
+### 3.13 Turning send for approval off
+
+**Settings → Approval workflow** (the admin only) has one button: **Turn off** / **Turn on**. It asks for
+confirmation, applies at once (people see it when they open or refresh a datasheet), and is in the audit log as
+_Turned send for approval on/off_, with who and when.
+
+| Workflow           | Editor                                                                                     | Approvers and management   |
+| ------------------ | ------------------------------------------------------------------------------------------ | -------------------------- |
+| **On** (default)   | **Send for approval**; PDF and Word only after an approver or management approves         | Approve & build, review    |
+| **Off**            | **Build PDF & Word** (tick _I have checked this datasheet_), then download at once         | Approve & build, as before |
+
+While it is off:
+
+- **Send for approval** and **Send several … together** are hidden, and the server refuses them.
+- Datasheets **already waiting** for approval stay waiting: their approvers can still approve them (as before), or
+  the editor withdraws one and builds it.
+- No approval emails, as nothing is sent for approval. The datasheet shows _Approved by_ the person who built it.
+- The **Master Catalogue** uses every built datasheet, as usual.
+
+Turning it back on changes nothing that was built; from then on editors send for approval again. The setting is
+saved in `work/workflow.json` (not in git; a deploy never replaces it). Without that file it is **on**.
 
 ---
 
@@ -937,6 +965,7 @@ Invendis-CatalogueBuilder/
 │  │  ├─ main.py                 app setup, routers, CORS, health check, starts the email sender
 │  │  ├─ auth.py                 Microsoft sign-in, allow-list, session cookie, roles on every request, Act as
 │  │  ├─ roles.py                editor / approver (per category) / management (work/approvers.txt), admin
+│  │  ├─ workflow.py             send for approval on / off (work/workflow.json)
 │  │  ├─ audit.py                audit log (SQLite)
 │  │  ├─ mailer.py               email outbox, background sender, console / graph / off, test redirect
 │  │  ├─ notify.py               which email goes to whom, and the email templates
@@ -948,6 +977,8 @@ Invendis-CatalogueBuilder/
 │  │     │                       (list / create / fill in / rebuild / remove)
 │  │     ├─ approvals.py         the Awaiting approval tab, group requests (view, approve all, withdraw all)
 │  │     ├─ mail.py              Settings → Email (status, test email)
+│  │     ├─ approver_lists.py    Settings → Users and approvers (editors, approvers, management)
+│  │     ├─ workflow.py          Settings → Approval workflow (on / off, the admin only)
 │  │     ├─ records.py           live preview HTML, source-difference choices
 │  │     ├─ library.py           icons, logos, compliance presets, categories, Master PDF page images
 │  │     ├─ master.py            Master Catalogue settings, preview, build (approved only), download
@@ -1042,6 +1073,7 @@ flowchart TB
 | `work/review_groups.json`                          | **Group requests**: which datasheets were sent together, and each one's outcome | send together / approve / request changes / withdraw |
 | `work/variants.json`                               | Which **variant datasheets** exist (main product, part number, the variant's row) | Variants panel |
 | `work/allowed_users.txt`                           | The editors (not in git)                                              | Settings → Users and approvers       |
+| `work/workflow.json`                               | Approval workflow on or off, who changed it and when (no file: on)    | Settings → Approval workflow (admin) |
 | `work/approvers.txt`                               | Approvers per category + management (not in git)                      | Settings → Users and approvers       |
 | `work/mail_outbox.json`, `work/mail/`              | Emails waiting / sent / failed; console-mode copies                   | the email sender                     |
 | `work/page_mappings.json`                          | Which Master PDF pages belong to which product                        | Sources step                         |
@@ -1474,6 +1506,7 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | **Master Catalogue** | `GET /master-catalogue` · `PUT …/settings` · `POST …/preview` · `POST …/build` · `GET …/download` · `GET …/scan` (approved datasheets + left-out folders)                                                                                                                            |
 | **Admin**            | `GET /completed` · `POST /completed/scan` · `POST /completed/mark` · `POST /jobs/rebuild` · `GET /jobs/{id}` · `GET/PUT /footer/shared`                                                                                                                                             |
 | **Email**            | `GET /mail/status` · `POST /mail/test` (management only)                                                                                                                                                                                                                            |
+| **Approval workflow** | `GET /settings/workflow` (everyone) · `PUT /settings/workflow` `{approval_required: true/false}` (the admin only) |
 | **Users and approvers** | `GET /settings/approvers` · `PUT /settings/approvers` `{editors, management, categories: [{name, emails}]}` (admin and management only; without `editors` the editors are left as they are) |
 | **Audit log**        | `GET /audit` (filters, `limit`, `offset`) · `GET /audit/export.csv`                                                                                                                                                                                                                 |
 | **Health**           | `GET /health` → `{"ok": true}`                                                                                                                                                                                                                                                      |

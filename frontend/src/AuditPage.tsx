@@ -128,7 +128,7 @@ export function AuditPage({ product, names, onProduct, openProduct }: {
             : data.items.length === 0 ? <div className="empty-state" style={{ height: 160 }}>{filtered ? "Nothing matches these filters." : "Nothing recorded yet. Actions appear here as people use Datasheet Builder."}</div>
             : (
               <table className="audit-tbl">
-                <thead><tr><th className="sl">Sl.No</th><th>When</th><th>Who</th><th>Action</th><th>Product</th><th>Details</th></tr></thead>
+                <thead><tr><th className="sl">Sl.No</th><th>When</th><th className="who">Who</th><th>Action</th><th>Product</th><th className="details">Details</th></tr></thead>
                 <tbody>
                   {data.items.map((e, n) => (
                     <Fragment key={e.id}>
@@ -146,7 +146,7 @@ export function AuditPage({ product, names, onProduct, openProduct }: {
                           : e.entity === "product" && e.entity_name ? e.entity_name
                           : <span className="muted">—</span>}
                         </td>
-                        <td>{e.summary}
+                        <td className="details">{e.summary}
                           {Array.isArray(e.detail?.changed) && e.detail.changed.length > 0 && <div>{e.detail.changed.map((c: string) => <span key={c} className="chg">{c}</span>)}</div>}
                         </td>
                       </tr>

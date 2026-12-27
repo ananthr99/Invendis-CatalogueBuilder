@@ -27,8 +27,12 @@ const ROLE_LABEL: Record<Role, string> = {
   approver: "Approver",
   management: "Management",
 };
+// the admin who is otherwise an editor shows as Admin (an approver or management member keeps that badge)
+const asAdmin = (u: User) => !!u.admin && (u.role || "editor") === "editor";
 const roleHint = (u: User) =>
-  u.role === "management"
+  asAdmin(u)
+    ? "Admin: manages the users, approvers and the approval workflow in Settings; edits datasheets like an editor"
+    : u.role === "management"
     ? "Management: can approve every product"
     : u.role === "approver"
       ? `Approver: reviews what editors send for ${(u.categories || []).join(", ")}; approves own edits in any category`
@@ -341,10 +345,10 @@ export default function App() {
               <span className="user-name">{user.name}</span>
               <span className="user-mail">{user.email}</span>
               <span
-                className={`role-badge ${user.role || "editor"}`}
+                className={`role-badge ${asAdmin(user) ? "admin" : user.role || "editor"}`}
                 title={roleHint(user)}
               >
-                {ROLE_LABEL[user.role || "editor"]}
+                {asAdmin(user) ? "Admin" : ROLE_LABEL[user.role || "editor"]}
               </span>
             </span>
             <button

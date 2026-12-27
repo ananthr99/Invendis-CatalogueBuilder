@@ -66,6 +66,7 @@ type Opened = {
   next_to_review: string | null;
   record?: Rec;
   can_approve: boolean;
+  approval_required?: boolean; // false: Settings > Approval workflow is off, editors build directly
   approvers: string[];
   review?: ReviewInfo;
   variants?: number; // a main product: how many variants its website table lists
@@ -134,6 +135,8 @@ export function ProductPage({
   const [rebuilding, setRebuilding] = useState(false);
   const [rjob, setRjob] = useState<Job | null>(null);
   const { user } = useAuth();
+  // sending for approval is off and this person isn't an approver: they build it themselves, nothing to approve
+  const selfBuild = (d?: { approval_required?: boolean }) => d?.approval_required === false && user.role === "editor";
   const lastSaved = useRef("");
   const recRef = useRef<Rec | null>(null);
   recRef.current = rec;
@@ -881,7 +884,9 @@ export function ProductPage({
             <div className="row" style={{ justifyContent: "space-between" }}>
               <span className="small muted">
                 ✏️ Reopened —{" "}
-                {data.can_approve
+                {selfBuild(data)
+                  ? "build it again"
+                  : data.can_approve
                   ? "approve again"
                   : "send it for approval again"}{" "}
                 to replace the approved files, or keep them as they are.
@@ -938,7 +943,9 @@ export function ProductPage({
                   checked={ok}
                   onChange={(e) => setOk(e.target.checked)}
                 />
-                {reopened
+                {selfBuild(data)
+                  ? "I have checked this datasheet"
+                  : reopened
                   ? "I have reviewed the changes and approve them"
                   : "I have reviewed this datasheet and approve it"}
               </label>
@@ -957,7 +964,7 @@ export function ProductPage({
                 ) : (
                   <Hammer size={15} />
                 )}
-                {building ? "Building PDF & Word…" : "Approve & build"}
+                {building ? "Building PDF & Word…" : selfBuild(data) ? "Build PDF & Word" : "Approve & build"}
               </button>
             </div>
           ) : (
@@ -1019,7 +1026,7 @@ export function ProductPage({
           {!data.entry && (
             <div className="small muted">
               <Lock size={12} style={{ verticalAlign: -1 }} /> PDF and Word
-              downloads become available once it's approved.
+              downloads become available once it's {selfBuild(data) ? "built" : "approved"}.
             </div>
           )}
           {(unresolved.length > 0 || !rec.image || missingUc > 0) && (

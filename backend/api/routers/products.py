@@ -11,7 +11,7 @@ from core.render import build_catalogue, safe_name
 from core.sources import content_key, find_images
 from core.timeutil import now_iso
 
-from .. import audit, auth, notify, roles
+from .. import audit, auth, notify, roles, workflow
 from ..state import (LOCK, S, SOURCE_TEXT, all_products, deep, fresh_record, get_master, get_product, is_locked,
                      next_to_review, parent_base, pdf_page_png, products, variant_doc, variant_outdated,
                      variant_overrides, variant_record, working_record)
@@ -44,9 +44,12 @@ def _can_approve(me: dict, cat: str) -> bool:
 
 def _can_build(me: dict, cat: str, pid: str) -> bool:
     """May press Approve & build. Approvers (any category) and management approve their own edits directly, without
-    sending them for approval; a product waiting for approval is approved only by its reviewers (_can_approve)."""
+    sending them for approval; a product waiting for approval is approved only by its reviewers (_can_approve).
+    With the approval workflow off (Settings, admin), everyone builds directly, editors too."""
     if reviews.is_pending(S.work, pid):
         return _can_approve(me, cat)
+    if not workflow.approval_required():
+        return True
     return me.get("role") in ("approver", "management") or _can_approve(me, cat)
 
 
@@ -111,6 +114,7 @@ def open_product(pid: str, request: Request):
     if not out["locked"]:
         out["record"] = working_record(pid)
     out["can_approve"] = _can_build(_me(request), j.get("cat", ""), pid)
+    out["approval_required"] = workflow.approval_required()
     out["approvers"] = roles.approvers_for(j.get("cat", ""))
     rv = reviews.get(S.work, pid)
     if rv:
@@ -330,6 +334,8 @@ def submit(pid: str, request: Request, body: dict = Body(...)):
 
 
 def _check_can_send(pid, rec):
+    if not workflow.approval_required():
+        raise HTTPException(409, "Sending for approval is turned off (Settings, admin): build the datasheet instead.")
     if [c for c in (rec or {}).get("conflicts") or [] if not c.get("choice")]:
         raise HTTPException(400, f"{_name(pid)}: resolve the source differences first (Sources).")
     if is_locked(pid):
