@@ -366,7 +366,7 @@ badge instead of Editor; an admin who is also an approver or in management keeps
 | Download approved PDF / Word                    | ✅     | ✅                           | ✅         |
 | Build / download the Master Catalogue           | ✅     | ✅                           | ✅         |
 | Settings → **Users and approvers** (edit the lists) | ❌ | ❌                           | ✅ (and the admin) |
-| Settings → **Email** card                       | ❌     | ❌                           | ✅ (and the admin) |
+| Settings → **Email** card                       | ❌     | ❌                           | ❌ (the admin only) |
 | Settings → **Approval workflow** (on / off)     | ❌     | ❌                           | ❌ (the admin only) |
 
 With the approval workflow turned **off**, editors also **build** (and so download) their own datasheets, and
@@ -694,7 +694,7 @@ text, and a footer saying why the reader received it. Every email also has a pla
 **Testing safely on the server:** set `MAIL_REDIRECT_TO=<your email>`. Every email then goes **only** to you,
 subject `[TEST] …`, with a yellow banner showing who it would have gone to. Remove it to go live.
 
-**Settings → Email** (management and the admin) shows the mode, sender, where links point, the last sent / failed email, and
+**Settings → Email** (the admin only) shows the mode, sender, where links point, the last sent / failed email, and
 **Send a test email to me**.
 
 ### 4.5 One-time Microsoft 365 setup (IT)
@@ -834,7 +834,7 @@ deleted; website products can't.
   skipped and named (an approver rebuilds them).
 - **Shared footer**: company details and QR code on every page, plus _rebuild completed products now_.
 - **Logo library**: upload or delete logos for tiles, badges and compliance marks.
-- **Email** (management and the admin): see [§4.4](#44-modes-and-settings).
+- **Email** (the admin only): see [§4.4](#44-modes-and-settings).
 
 ### 5.8 Downloads
 
@@ -1508,7 +1508,7 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | **Library**          | `GET /meta` · `GET /icons/{name}` · `GET/POST /logos` · `DELETE /logos/{name}` · `GET /master/page/{n}.png` · `POST /compliance/preset-row` · `POST /compliance/defaults`                                                                                                           |
 | **Master Catalogue** | `GET /master-catalogue` · `PUT …/settings` · `POST …/preview` · `POST …/build` · `GET …/download` · `GET …/scan` (approved datasheets + left-out folders)                                                                                                                            |
 | **Admin**            | `GET /completed` · `POST /completed/scan` · `POST /completed/mark` · `POST /jobs/rebuild` · `GET /jobs/{id}` · `GET/PUT /footer/shared`                                                                                                                                             |
-| **Email**            | `GET /mail/status` · `POST /mail/test` (management and the admin)                                                                                                                                                                                                                   |
+| **Email**            | `GET /mail/status` · `POST /mail/test` (the admin only)                                                                                                                                                                                                                            |
 | **Approval workflow** | `GET /settings/workflow` (everyone) · `PUT /settings/workflow` `{approval_required: true/false}` (the admin only) |
 | **Users and approvers** | `GET /settings/approvers` · `PUT /settings/approvers` `{editors, management, categories: [{name, emails}]}` (admin and management only; without `editors` the editors are left as they are) |
 | **Audit log**        | `GET /audit` (filters, `limit`, `offset`) · `GET /audit/export.csv`                                                                                                                                                                                                                 |

@@ -112,7 +112,7 @@ export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refr
       <LogoLibrary logos={meta.logos} onChanged={refreshMeta} startOpen />
       {user.admin && <WorkflowCard />}
       {(user.admin || user.role === "management") && <ApproversCard />}
-      {(user.admin || user.role === "management") && <EmailCard />}
+      {user.admin && <EmailCard />}
     </div></div>
   );
 }
@@ -129,7 +129,7 @@ const MODE_TEXT = {
   off: "Off: no emails are sent.",
 };
 
-/** Settings > Email (management and the admin): how email is set up, the last sent / failed email, and a test email. */
+/** Settings > Email (the admin only): how email is set up, the last sent / failed email, and a test email. */
 function EmailCard() {
   const { toast } = useUI();
   const [s, setS] = useState<MailStatus | null>(null);
