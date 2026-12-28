@@ -1653,7 +1653,7 @@ a.btn.primary {
   color: var(--role-editor);
   border-color: color-mix(in srgb, var(--role-editor) 25%, transparent);
 }
-.role-badge.approver {
+.role-badge.reviewer {
   background: var(--role-approver-bg);
   color: var(--role-approver);
   border-color: color-mix(in srgb, var(--role-approver) 25%, transparent);
@@ -2472,3 +2472,6 @@ a.btn.primary {
 .aprm .aprm-ed { background: var(--role-editor-bg); }
 .aprm thead .aprm-ed { color: var(--role-editor); }
 .aprm tbody tr:hover td.aprm-ed { background: #c9ece6; }
+.aprm .aprm-rev { background: var(--role-approver-bg); }
+.aprm thead .aprm-rev { color: var(--role-approver); }
+.aprm tbody tr:hover td.aprm-rev { background: #e8d8f7; }

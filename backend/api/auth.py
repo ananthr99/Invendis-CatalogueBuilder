@@ -3,7 +3,7 @@
 How it works
   1. The frontend signs the user in with Microsoft (MSAL, single-page app, no client secret) and receives an ID token.
   2. It sends that token to POST /api/auth/login. We verify it (Microsoft signature, our tenant, our client id,
-     not expired) and check the user's email against the editors list (work/allowed_users.txt) and the approvers.
+     not expired) and check the user's email against the editors list (work/allowed_users.txt), reviewers and management.
   3. If allowed we set an HttpOnly session cookie (signed with SESSION_SECRET). Every other /api route requires
      that cookie, so images and downloads (<img>, links) work too, not just fetch() calls.
   4. The allow-list is re-checked on every request, so removing someone from the file locks them out at once.
@@ -13,8 +13,8 @@ Settings (environment variables, or backend/.env — see .env.example):
   AZURE_CLIENT_ID     Application (client) ID of the app registration
   ALLOWED_USERS_FILE  editors list (default backend/work/allowed_users.txt): one email per line, # comments;
                       edited in Settings > Users and approvers
-  APPROVERS_FILE      approvers per product category + management (default backend/work/approvers.txt), see api/roles.py
-  ADMIN_EMAILS        admins (comma-separated): may always sign in and edit the editors and approvers in Settings
+  APPROVERS_FILE      reviewers + management (default backend/work/approvers.txt), see api/roles.py
+  ADMIN_EMAILS        admins (comma-separated): may always sign in and edit the editors, reviewers and management in Settings
   SESSION_SECRET      random string used to sign the session cookie (default: generated once into .session_secret)
   SESSION_HOURS       how long a sign-in lasts (default 12)
   COOKIE_SECURE       1 = cookie only over HTTPS (set this in production behind HTTPS)
@@ -98,7 +98,7 @@ def editors() -> list[str]:
 def save_editors(emails: list[str]):
     """Write the editors list (atomically). Edited in Settings > Users and approvers."""
     lines = ["# Editors: who may sign in to Datasheet Builder and edit datasheets, one Microsoft work email per line.",
-             "# Edited in Settings > Users and approvers (admin and management), or by hand. Approvers, management and",
+             "# Edited in Settings > Users and approvers (admin and management), or by hand. Reviewers, management and",
              "# the admin may sign in without being listed here. Changes apply at once.", "", *emails, ""]
     ALLOWED_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = ALLOWED_FILE.with_suffix(".tmp")
@@ -109,7 +109,7 @@ def save_editors(emails: list[str]):
 
 
 def is_allowed(email: str) -> bool:
-    """An editor (work/allowed_users.txt), an approver / management member (work/approvers.txt), or the admin."""
+    """An editor (work/allowed_users.txt), a reviewer / management member (work/approvers.txt), or the admin."""
     return bool(email) and (email.lower() in allowed_emails() or roles.is_listed(email))
 
 
@@ -170,11 +170,11 @@ def _set_cookie(resp: Response, value: str):
                     secure=COOKIE_SECURE or COOKIE_SAMESITE == "none", samesite=COOKIE_SAMESITE)
 
 
-DEV_USER = {"email": "local@dev", "name": "Local user (sign-in disabled)", "role": "management", "categories": [], "admin": True}
+DEV_USER = {"email": "local@dev", "name": "Local user (sign-in disabled)", "role": "management", "reviewer": False, "admin": True}
 
 
 def _test_people() -> list[str]:
-    """Everyone the "Act as" switch offers: editors (allowed_users.txt), approvers and management."""
+    """Everyone the "Act as" switch offers: editors (allowed_users.txt), reviewers and management."""
     return sorted(allowed_emails() | set(roles.everyone()))
 
 
@@ -260,7 +260,7 @@ def act_as_set(request: Request, response: Response, body: dict = Body(...)):
     elif email in _test_people():
         response.set_cookie(ACT_COOKIE, email, httponly=True, path="/", samesite="lax")
     else:
-        raise HTTPException(400, f"{email} is not an editor, approver or management member")
+        raise HTTPException(400, f"{email} is not an editor, reviewer or management member")
     return {"ok": True}
 
 

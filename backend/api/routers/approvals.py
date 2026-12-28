@@ -1,7 +1,7 @@
 """Approvals tab: what waits for the signed-in person, and what they sent themselves.
 
   to_review  products waiting for approval that this person may approve
-             (approvers: their categories; management: every product)
+             (reviewers and management: every product, until step 2 picks the reviewers)
   mine       products this person sent: still waiting, or sent back with "changes requested"
 Items sent together carry "group": the screen shows them as one request (see the group routes below).
 """

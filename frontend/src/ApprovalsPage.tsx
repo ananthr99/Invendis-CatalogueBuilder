@@ -50,7 +50,7 @@ export function ApprovalsPage({
   }, []); // eslint-disable-line
 
   const approver =
-    user.role === "approver" ||
+    user.role === "reviewer" ||
     user.role === "management" ||
     !!data?.to_review.length;
   return (
@@ -68,9 +68,7 @@ export function ApprovalsPage({
               <Card
                 title={`Waiting for your approval (${data.to_review.length})`}
                 sub={
-                  user.role === "approver"
-                    ? `Products in ${(user.categories || []).join(", ")} sent for approval, oldest first.`
-                    : "Every product sent for approval, oldest first."
+                  "Every product sent for approval, oldest first."
                 }
               >
                 {data.to_review.length ? (

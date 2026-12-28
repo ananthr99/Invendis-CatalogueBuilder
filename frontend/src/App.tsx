@@ -24,18 +24,18 @@ import { useAuth, type User, type Role } from "./auth";
 
 const ROLE_LABEL: Record<Role, string> = {
   editor: "Editor",
-  approver: "Approver",
+  reviewer: "Reviewer",
   management: "Management",
 };
-// the admin who is otherwise an editor shows as Admin (an approver or management member keeps that badge)
+// the admin who is otherwise an editor shows as Admin (a reviewer or management member keeps that badge)
 const asAdmin = (u: User) => !!u.admin && (u.role || "editor") === "editor";
 const roleHint = (u: User) =>
   asAdmin(u)
-    ? "Admin: manages the users, approvers and the approval workflow in Settings; edits datasheets like an editor"
+    ? "Admin: manages the users, reviewers and the approval workflow in Settings; edits datasheets like an editor"
     : u.role === "management"
     ? "Management: can approve every product"
-    : u.role === "approver"
-      ? `Approver: reviews what editors send for ${(u.categories || []).join(", ")}; approves own edits in any category`
+    : u.role === "reviewer"
+      ? "Reviewer: reviews the datasheets editors send to them; approves own edits directly"
       : "Editor: edits datasheets and sends them for approval";
 
 type View =

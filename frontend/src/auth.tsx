@@ -20,13 +20,13 @@ import { Loader2, LogIn } from "lucide-react";
 import { apiUrl, API_BASE, AUTH_EVENT } from "./api";
 import { Alert } from "./ui";
 
-export type Role = "editor" | "approver" | "management";
+export type Role = "editor" | "reviewer" | "management";
 export interface User {
   email: string;
   name: string;
   role?: Role;
-  categories?: string[];
-  admin?: boolean; // ADMIN_EMAILS on the server: may edit the approvers in Settings
+  reviewer?: boolean; // ticked as a reviewer (also true for a management member who is ticked)
+  admin?: boolean; // ADMIN_EMAILS on the server: may edit the users and approvers in Settings
   real_email?: string; // set while using the local "Act as" switch
 }
 

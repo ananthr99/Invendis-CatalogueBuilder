@@ -1,24 +1,22 @@
-"""Roles for the approval workflow: editor, approver (per product category) and management, plus admin.
+"""Roles for the review workflow: editor, reviewer and management, plus admin.
 
 The lists are in APPROVERS_FILE (default backend/work/approvers.txt, on the server too, so deploys never replace
 it). Admin and management edit them in Settings > Users and approvers; the file can still be edited by hand. It is not in
-git, because the repository is public. One line per product category, plus one for management:
+git, because the repository is public. Two lines:
 
-    Router:       xxx@invendis.com, yyy@invendis.com
-    Energy Meter: yyy@invendis.com, aaa@invendis.com
-    Management:   abc@invendis.com, def@invendis.com
+    Reviewers:  xxx@invendis.com, yyy@invendis.com
+    Management: abc@invendis.com, def@invendis.com
 
-A category is the product's "cat" (Router, Gateway, Switch, Intel Based Devices, Energy Meter, Outdoor Unit, PCB,
-Other), matched without regard to case or extra spaces. Lines starting with # are comments. The file is re-read
-when it changes, so edits apply at once, without a restart.
+Lines starting with # are comments. The file is re-read when it changes, so edits apply at once, without a restart.
+An older file with one line per product category ("Router: a@…, b@…") still works: everyone on those lines is a
+reviewer, and the next save in Settings writes the two-line form.
 
-  management  listed under Management: approves any product
-  approver    listed under at least one category: approves products of those categories
+  management  listed under Management: gives the final approval (any one of them), and is copied on review emails
+  reviewer    listed under Reviewers: the editor picks reviewers from this list when sending a datasheet for review
   editor      everyone else who may sign in (the editors list, work/allowed_users.txt, see api/auth.py)
-A category with nobody listed is approved by management.
 
   admin       ADMIN_EMAILS (comma-separated, a server setting, not in this file): may always sign in and edit the
-              lists, whatever the file says, so nobody can lock everyone out. Admin is not an approval role.
+              lists, whatever the file says, so nobody can lock everyone out. Admin is not a review role.
 """
 import os
 import re
@@ -36,6 +34,7 @@ if not os.environ.get("APPROVERS_FILE") and not APPROVERS_FILE.exists() and _OLD
     shutil.copy2(_OLD_FILE, APPROVERS_FILE)
 
 MANAGEMENT = "management"
+REVIEWERS = "reviewers"
 EMAIL_RE = re.compile(r"^[^@\s,;:#]+@[^@\s,;:#]+\.[^@\s,;:#]+$")
 
 
@@ -48,100 +47,102 @@ def is_admin(email: str) -> bool:
     return bool(email) and email.lower() in admins()
 
 _lock = threading.Lock()
-_cache: dict = {"mtime": None, "people": {}, "names": {}}
+_cache: dict = {"mtime": None, "lists": {}}
 
 
-def _key(category: str) -> str:
-    return " ".join((category or "").split()).lower()
+def _key(name: str) -> str:
+    return " ".join((name or "").split()).lower()
 
 
-def _parse(text: str) -> tuple[dict, dict]:
-    """-> ({key: [emails]}, {key: category name as written}). The key is the lower-case category."""
-    people: dict[str, list[str]] = {}
-    names: dict[str, str] = {}
+def _parse(text: str) -> dict:
+    """-> {"management": [emails], "reviewers": [emails]}. Any other "Name:" line (the old per-category form)
+    adds to the reviewers."""
+    out: dict[str, list[str]] = {MANAGEMENT: [], REVIEWERS: []}
     for raw in text.splitlines():
         line = raw.split("#", 1)[0].strip()
         if ":" not in line:
             continue
-        cat, emails = line.split(":", 1)
-        key = _key(cat)
+        name, emails = line.split(":", 1)
+        key = _key(name)
         if not key:
             continue
-        names.setdefault(key, " ".join(cat.split()))
-        lst = people.setdefault(key, [])
+        lst = out[MANAGEMENT] if key == MANAGEMENT else out[REVIEWERS]
         for e in emails.replace(";", ",").split(","):
             e = e.strip().lower()
             if "@" in e and e not in lst:
                 lst.append(e)
-    return people, names
+    return out
 
 
 def _load() -> dict:
     try:
         mtime = APPROVERS_FILE.stat().st_mtime
     except OSError:
-        return {"people": {}, "names": {}}      # no file yet: no approvers or management, everyone is an editor
+        return {MANAGEMENT: [], REVIEWERS: []}  # no file yet: no reviewers or management, everyone is an editor
     with _lock:
         if _cache["mtime"] != mtime:
-            _cache["people"], _cache["names"] = _parse(APPROVERS_FILE.read_text(encoding="utf-8-sig"))
+            _cache["lists"] = _parse(APPROVERS_FILE.read_text(encoding="utf-8-sig"))
             _cache["mtime"] = mtime
-        return {"people": _cache["people"], "names": _cache["names"]}
+        return _cache["lists"]
 
 
 def management() -> list[str]:
-    return list(_load()["people"].get(MANAGEMENT, []))
+    return list(_load()[MANAGEMENT])
+
+
+def reviewers() -> list[str]:
+    return list(_load()[REVIEWERS])
+
+
+def is_reviewer(email: str) -> bool:
+    return bool(email) and email.lower() in _load()[REVIEWERS]
 
 
 def approvers_for(category: str) -> list[str]:
-    """Who approves a product of this category. Nobody listed for it: management."""
-    return list(_load()["people"].get(_key(category)) or management())
-
-
-def approver_categories(email: str) -> list[str]:
-    """The categories this person approves, as written in the file."""
-    e, d = (email or "").lower(), _load()
-    return sorted(d["names"][k] for k, lst in d["people"].items() if k != MANAGEMENT and e in lst)
+    """Until the reviewer picker (step 2): who may approve a datasheet sent for approval. The category is unused."""
+    return reviewers() or management()
 
 
 def role_of(email: str) -> str:
     e = (email or "").lower()
     if e in management():
         return "management"
-    return "approver" if approver_categories(e) else "editor"
+    return "reviewer" if is_reviewer(e) else "editor"
 
 
 def can_approve(email: str, category: str) -> bool:
+    """Until the reviewer picker (step 2): any reviewer or management member. The category is unused."""
     e = (email or "").lower()
     return bool(e) and (e in management() or e in approvers_for(category))
 
 
 def is_listed(email: str) -> bool:
-    """Approvers, management and admins may sign in even when they are not in allowed_users.txt."""
+    """Reviewers, management and admins may sign in even when they are not in allowed_users.txt."""
     e = (email or "").lower()
-    return bool(e) and (is_admin(e) or any(e in lst for lst in _load()["people"].values()))
+    return bool(e) and (is_admin(e) or any(e in lst for lst in _load().values()))
 
 
 def can_manage(email: str) -> bool:
-    """Who may edit the approvers and management lists in Settings."""
+    """Who may edit the users and approvers in Settings."""
     return is_admin(email) or (email or "").lower() in management()
 
 
 def describe(email: str) -> dict:
-    """What the frontend shows next to the user's name."""
-    return {"role": role_of(email), "categories": approver_categories(email), "admin": is_admin(email)}
+    """What the frontend shows next to the user's name. "reviewer" is also true for management members who are
+    ticked as reviewers."""
+    return {"role": role_of(email), "reviewer": is_reviewer(email), "admin": is_admin(email)}
 
 
 def everyone() -> list[str]:
-    """Every email in the approvers file (approvers and management), and the admins."""
-    return sorted({e for lst in _load()["people"].values() for e in lst} | set(admins()))
+    """Every email in the file (reviewers and management), and the admins."""
+    return sorted({e for lst in _load().values() for e in lst} | set(admins()))
 
 
 # ---------------------------------------------------------------- editing (Settings > Users and approvers)
 def table() -> dict:
-    """{"management": [emails], "categories": {category as written: [emails]}} as in the file."""
+    """{"management": [emails], "reviewers": [emails]} as in the file."""
     d = _load()
-    return {"management": list(d["people"].get(MANAGEMENT, [])),
-            "categories": {d["names"][k]: list(v) for k, v in d["people"].items() if k != MANAGEMENT}}
+    return {MANAGEMENT: list(d[MANAGEMENT]), REVIEWERS: list(d[REVIEWERS])}
 
 
 def clean_emails(values) -> list[str]:
@@ -158,19 +159,12 @@ def clean_emails(values) -> list[str]:
     return out
 
 
-def save(management_list: list[str], categories: dict[str, list[str]]):
-    """Write the file (atomically). Categories with nobody are left out: management approves them."""
-    lines = ["# Approvers per product category, and the management team. Edited in Settings > Users and approvers",
-             "# (admin and management), or by hand: one line per category, emails separated by commas.",
-             "# A category with nobody listed is approved by management. Changes apply at once.", ""]
-    seen = set()
-    for cat, emails in categories.items():
-        name = " ".join(str(cat).split())
-        if not name or _key(name) == MANAGEMENT or _key(name) in seen or not emails:
-            continue
-        seen.add(_key(name))
-        lines.append(f"{name}: {', '.join(emails)}")
-    lines += ["", f"Management: {', '.join(management_list)}", ""]
+def save(management_list: list[str], reviewer_list: list[str]):
+    """Write the file (atomically), in the two-line form."""
+    lines = ["# Reviewers and the management team. Edited in Settings > Users and approvers (admin and management),",
+             "# or by hand: emails separated by commas. Changes apply at once.", "",
+             f"Reviewers: {', '.join(reviewer_list)}",
+             f"Management: {', '.join(management_list)}", ""]
     APPROVERS_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = APPROVERS_FILE.with_suffix(".tmp")
     tmp.write_text("\n".join(lines), encoding="utf-8")

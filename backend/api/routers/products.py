@@ -38,19 +38,19 @@ def _me(request: Request) -> dict:
 
 
 def _can_approve(me: dict, cat: str) -> bool:
-    """May review someone else's submission: approvers of this category, and management."""
+    """May review someone else's submission: reviewers and management (until step 2 picks the reviewers)."""
     return me.get("role") == "management" or roles.can_approve(me.get("email", ""), cat)
 
 
 def _can_build(me: dict, cat: str, pid: str) -> bool:
-    """May press Approve & build. Approvers (any category) and management approve their own edits directly, without
+    """May press Approve & build. Reviewers and management approve their own edits directly, without
     sending them for approval; a product waiting for approval is approved only by its reviewers (_can_approve).
     With the approval workflow off (Settings, admin), everyone builds directly, editors too."""
     if reviews.is_pending(S.work, pid):
         return _can_approve(me, cat)
     if not workflow.approval_required():
         return True
-    return me.get("role") in ("approver", "management") or _can_approve(me, cat)
+    return me.get("role") in ("reviewer", "management") or _can_approve(me, cat)
 
 
 def _check_editable(pid):
