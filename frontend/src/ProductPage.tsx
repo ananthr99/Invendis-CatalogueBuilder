@@ -39,7 +39,8 @@ import {
 import { Preview } from "./components/Preview";
 import { VariantsPanel } from "./components/VariantsPanel";
 import { GroupSend } from "./components/GroupSend";
-import { nameOf, ReviewerPicker } from "./components/ReviewerPicker";
+import { nameOf, ReviewerPicker, type PickNote } from "./components/ReviewerPicker";
+import { ReviewProgress, stageText } from "./components/ReviewProgress";
 import { Alert, Modal, Pill, useUI } from "./ui";
 import { useAuth } from "./auth";
 import {
@@ -66,7 +67,9 @@ type Opened = {
   cat: string;
   next_to_review: string | null;
   record?: Rec;
-  can_approve: boolean;
+  can_approve: boolean;    // Approve & build (final approval, or management's own edits)
+  can_review?: boolean;    // a picked reviewer who hasn't answered yet
+  can_send_back?: boolean; // may request changes
   approval_required?: boolean; // false: Settings > Approval workflow is off, editors build directly
   reviewers_available: string[]; // Settings > Users and approvers > Reviewer, without me: for Send for review
   review?: ReviewInfo;
@@ -135,6 +138,8 @@ export function ProductPage({
   const [showVariants, setShowVariants] = useState(false);
   const [showGroup, setShowGroup] = useState(false);
   const [showSend, setShowSend] = useState(false); // the Send for review dialog
+  const [fresh, setFresh] = useState(false);        // sending again: ask everyone to review again
+  const [notes, setNotes] = useState<Record<string, PickNote>>({}); // sending again: kept / reviews again
   const [rebuilding, setRebuilding] = useState(false);
   const [rjob, setRjob] = useState<Job | null>(null);
   const { user } = useAuth();
@@ -227,6 +232,24 @@ export function ProductPage({
     },
     [onStatus],
   );
+
+  // Send for review after "changes": ask the server whose approval still holds (nothing they checked changed)
+  const resending = showSend && data?.status === "changes" && data?.review?.flow === 2;
+  useEffect(() => {
+    if (!resending || !rec) { setNotes({}); return; }
+    const t = setTimeout(() => {
+      api.post<{ reviewers: Record<string, { keep: boolean; changed: string[]; before?: string }>; compared: boolean }>(
+        `/api/products/${pid}/resend-preview`, { record: rec, reviewers: picked })
+        .then((d) => setNotes(Object.fromEntries(Object.entries(d.reviewers).map(([e, c]) => [e,
+          fresh ? { kind: "again" as const, text: "reviews again" }
+          : c.keep ? { kind: "kept" as const, text: "approval kept: nothing they checked changed" }
+          : c.changed.length ? { kind: "again" as const, text: `reviews again: ${c.changed.map(sectionLabel).join(", ")} changed` }
+          : c.before === "changes" ? { kind: "again" as const, text: "checks your changes" }
+          : { kind: "again" as const, text: "reviews" }]))))
+        .catch(() => setNotes({}));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [resending, picked, fresh]); // eslint-disable-line
 
   if (!data)
     return (
@@ -569,10 +592,14 @@ export function ProductPage({
     setBuilding(true);
     try {
       await flush(rec); // save the latest edits first
-      await api.post(`/api/products/${pid}/submit`, { record: rec, note, reviewers: picked });
-      toast(`${rec.name} sent for review to ${picked.map(nameOf).join(", ")}.`);
+      await api.post(`/api/products/${pid}/submit`, { record: rec, note, reviewers: picked, fresh });
+      const asked = picked.filter((e) => fresh || notes[e]?.kind !== "kept");
+      toast(asked.length
+        ? `${rec.name} sent for review to ${asked.map(nameOf).join(", ")}.`
+        : `${rec.name}: every reviewer's approval still holds, so it went straight to management.`);
       setNote("");
       setPicked([]);
+      setFresh(false);
       setShowSend(false);
       onStatus();
       await load();
@@ -614,7 +641,7 @@ export function ProductPage({
             <div className="card">
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <div>
-                  <h3 style={{ margin: 0 }}>Waiting for approval</h3>
+                  <h3 style={{ margin: 0 }}>{stageText(rv) || "Waiting for approval"}</h3>
                   <div className="small muted" style={{ marginTop: 3 }}>
                     Sent by <b>{rv.by.name}</b> · {fmtWhen(rv.at)}
                   </div>
@@ -622,24 +649,27 @@ export function ProductPage({
                 <Hourglass size={20} color="var(--pending)" />
               </div>
               {rv.note && <div className="review-note">{rv.note}</div>}
-              <div className="small muted" style={{ marginTop: 10 }}>
-                Reviewers:{" "}
-                {rv.approvers.length
-                  ? rv.approvers.map(nameOf).join(", ")
-                  : "nobody"}
-              </div>
+              {rv.flow === 2 ? (
+                <ReviewProgress rv={rv} />
+              ) : (
+                <div className="small muted" style={{ marginTop: 10 }}>
+                  Reviewers: {rv.approvers.length ? rv.approvers.map(nameOf).join(", ") : "nobody"}
+                </div>
+              )}
             </div>
-            {data.can_approve ? (
+            {data.can_approve || data.can_review || data.can_send_back ? (
               <div className="row">
                 <a className="btn primary" href={`#/review/${pid}`}>
-                  Review: approve or request changes
+                  {data.can_review ? "Review: approve or request changes"
+                    : data.can_approve ? "Final approval: approve or request changes"
+                    : "Open the review (send it back)"}
                   <ChevronRight size={15} />
                 </a>
               </div>
             ) : (
               <div className="small muted">
-                Editing is locked while it waits for approval. The PDF and Word
-                files are produced when it is approved.
+                Editing is locked while it is being reviewed. The PDF and Word
+                files are produced when management gives the final approval.
               </div>
             )}
             {data.entry && (data.entry.pdf_exists || data.entry.docx_exists) && (
@@ -1001,7 +1031,14 @@ export function ProductPage({
               </>}
             >
               <div className="stack" style={{ gap: 12 }}>
-                <ReviewerPicker available={data.reviewers_available || []} picked={picked} onChange={setPicked} />
+                <ReviewerPicker available={data.reviewers_available || []} picked={picked} onChange={setPicked}
+                  notes={notes} />
+                {resending && (
+                  <label className="check small">
+                    <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} />
+                    Ask everyone to review again (otherwise reviewers whose checked sections didn't change keep their approval)
+                  </label>
+                )}
                 <input
                   className="input"
                   value={note}

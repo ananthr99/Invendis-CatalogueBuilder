@@ -1,12 +1,21 @@
-"""Approval requests (work/reviews.json): products sent for approval, and the answer while it is "changes requested".
+"""Review requests (work/reviews.json): datasheets sent for review, and the answer while it is "changes requested".
 
 One entry per product:
   {"state": "pending" | "changes", "name": ..., "category": ..., "by": {"email", "name"}, "at": ISO time,
    "note": "...", "approvers": [emails: the reviewers picked when sending],
+   "flow": 2, "stage": "review" | "management",
+   "reviewers": {email: {"state": "pending" | "approved" | "changes", "name", "at",
+                         "sections": [sections checked], "comment": "...",          (approved)
+                         "comments": {section: text}, "general": "..."}},         (changes)
    "review": {"by": {"email", "name"}, "at": ISO time, "comments": {section: text}, "general": "..."}}   (changes only)
 
-pending   waiting for a reviewer; the product can't be edited (see api/routers/products.py)
-changes   a reviewer asked for changes; the editor fixes them and sends it again (which replaces the entry)
+Two stages (flow 2): every picked reviewer approves (stage "review"), then any one management member gives the
+final approval (stage "management"). A reviewer who requests changes waits for the others; once every reviewer has
+answered, the editor gets all the comments together. Management can send it back at any stage.
+Entries without "flow" were sent before the two stages: any one of their approvers (or management) approves.
+
+pending   waiting for reviewers or management; the product can't be edited (see api/routers/products.py)
+changes   sent back; the editor fixes it and sends it again (which replaces the entry)
 Approving or withdrawing removes the entry; the full history stays in the audit log."""
 import json
 from .timeutil import now_iso
@@ -45,10 +54,20 @@ def is_pending(work_dir, pid):
     return bool(e and e.get("state", "pending") == "pending")
 
 
-def submit(work_dir, pid, name, category, user, note, approvers, group=None):
+def submit(work_dir, pid, name, category, user, note, approvers, group=None, snap=None, kept=None, recheck=None):
+    """Send for review. kept: {email: their approval last time} that still holds (nothing they checked changed);
+    recheck: {email: [their checked sections that changed]} for reviewers asked again because of that.
+    Everyone kept: it goes straight to management."""
+    kept, recheck = kept or {}, recheck or {}
+    reviewers = {e: ({**kept[e], "kept": True} if e in kept else
+                     {"state": "pending", **({"recheck": recheck[e]} if recheck.get(e) else {})}) for e in approvers}
     reg = load(work_dir)
+    all_kept = bool(approvers) and all(e in kept for e in approvers)
     reg[pid] = {"state": "pending", "name": name, "category": category, "by": _person(user), "at": _now(),
-                "note": (note or "").strip(), "approvers": approvers}
+                "note": (note or "").strip(), "approvers": approvers, "flow": 2,
+                "stage": "management" if all_kept else "review", "reviewers": reviewers, "snapshot": snap or {}}
+    if all_kept:
+        reg[pid]["management_at"] = reg[pid]["at"]
     if group:
         reg[pid]["group"] = group
     save(work_dir, reg)
@@ -105,6 +124,77 @@ def group_decide(work_dir, gid, pid, state, user):
     return grp
 
 
+# ---------------------------------------------------------------- two stages (flow 2)
+def two_stage(e) -> bool:
+    return bool(e) and e.get("flow") == 2
+
+
+def reviewer_state(e, email) -> str | None:
+    """This person's answer on a two-stage request: pending / approved / changes, or None (not a reviewer of it)."""
+    r = ((e or {}).get("reviewers") or {}).get((email or "").lower())
+    return r.get("state") if r else None
+
+
+def reviewer_answer(work_dir, pid, user, state, **fields):
+    """Record one reviewer's answer (state "approved" with sections + comment, or "changes" with comments)."""
+    reg = load(work_dir)
+    e = reg.get(pid)
+    if not e:
+        return None
+    e["reviewers"][user["email"].lower()] = {"state": state, "name": user.get("name") or user["email"], "at": _now(),
+                                             **fields}
+    save(work_dir, reg)
+    return e
+
+
+def counts(e) -> dict:
+    """{"approved": n, "changes": n, "pending": n, "total": n} over the picked reviewers."""
+    states = [r.get("state") for r in (e.get("reviewers") or {}).values()]
+    return {k: states.count(k) for k in ("approved", "changes", "pending")} | {"total": len(states)}
+
+
+def to_management(work_dir, pid):
+    """Every reviewer approved: the request moves on to management."""
+    reg = load(work_dir)
+    e = reg.get(pid)
+    if not e:
+        return None
+    e["stage"] = "management"
+    e["management_at"] = _now()
+    save(work_dir, reg)
+    return e
+
+
+def combined_changes(e) -> dict:
+    """Every reviewer's "changes" answer merged into one review for the editor: per section and general, each
+    comment starts with the reviewer's name when more than one reviewer commented."""
+    asked = [(em, r.get("name") or em, r) for em, r in (e.get("reviewers") or {}).items()
+             if r.get("state") == "changes"]
+    many = len(asked) > 1
+    comments: dict[str, list] = {}
+    general = []
+    for _, name, r in asked:
+        for k, v in (r.get("comments") or {}).items():
+            comments.setdefault(k, []).append(f"{name}: {v}" if many else v)
+        if r.get("general"):
+            general.append(f"{name}: {r['general']}" if many else r["general"])
+    by = {"email": asked[0][0], "name": asked[0][1]} if len(asked) == 1 else \
+        {"email": "", "name": ", ".join(n for _, n, _ in asked)}
+    return {"by": by, "comments": {k: "\n".join(v) for k, v in comments.items()}, "general": "\n".join(general)}
+
+
+def send_back(work_dir, pid, review):
+    """Back to the editor with this review ({by, comments, general}). The reviewers' answers stay in the entry."""
+    reg = load(work_dir)
+    e = reg.get(pid)
+    if not e:
+        return None
+    e["state"] = "changes"
+    e["review"] = {**review, "at": _now()}
+    save(work_dir, reg)
+    return e
+
+
 def request_changes(work_dir, pid, reviewer, comments, general):
     """The approver's answer: {section: comment} plus a general comment. The product becomes editable again."""
     reg = load(work_dir)
@@ -121,3 +211,58 @@ def clear(work_dir, pid):
     reg = load(work_dir)
     if reg.pop(pid, None) is not None:
         save(work_dir, reg)
+
+
+# ---------------------------------------------------------------- sending again: keep approvals that still hold
+# Which record fields each review section covers (the editor's steps; frontend/src/editor/inherit.ts STEP_FIELDS).
+# The product image shows in the header. Anything else not listed counts as page layout.
+SECTION_FIELDS = {
+    "header": ["name", "subtitle", "bar_title", "category_plural", "category", "eyebrow", "order", "description",
+               "image"],
+    "tiles": ["tiles", "badges"],
+    "hardware": ["hardware"],
+    "software": ["software"],
+    "ordering": ["ordering", "ordering_mode", "ordering_image"],
+    "physical": ["physical", "use_cases", "ip_rating"],
+    "compliance": ["compliance"],
+    "footer": ["footer"],
+    "layout": ["placement", "density"],
+}
+_NOT_CONTENT = {"id", "variant_of", "overrides", "status", "updated", "approved_at", "created", "conflicts", "_built",
+                "sources", "footer_saved"}
+
+
+def snapshot(rec: dict) -> dict:
+    """A fingerprint per review section of the record as sent: {section: hash}."""
+    import hashlib
+    known = {f for fs in SECTION_FIELDS.values() for f in fs}
+    out = {}
+    for sec, fields in SECTION_FIELDS.items():
+        if sec == "layout":
+            fields = fields + sorted(k for k in rec if k not in known and k not in _NOT_CONTENT and not k.startswith("_"))
+        blob = json.dumps({f: rec.get(f) for f in fields}, sort_keys=True, ensure_ascii=False, default=str)
+        out[sec] = hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
+    return out
+
+
+def changed_since(old_snap: dict | None, rec: dict) -> list[str] | None:
+    """Sections that differ from the snapshot; None when there is no snapshot to compare with."""
+    if not old_snap:
+        return None
+    new = snapshot(rec)
+    return [s for s in SECTION_FIELDS if new.get(s) != old_snap.get(s)]
+
+
+def carry_over(prev: dict | None, rec: dict, picked: list[str], fresh: bool = False) -> dict:
+    """Sending again after "changes": which earlier approvals still hold. A picked reviewer who approved last time
+    keeps the approval when none of the sections they checked has changed since; everyone else reviews again.
+    -> {email: {"keep": bool, "changed": [their checked sections that changed], "before": state last time}}"""
+    out = {}
+    last = (prev or {}).get("reviewers") or {}
+    changed = changed_since((prev or {}).get("snapshot"), rec) if two_stage(prev) else None
+    for e in picked:
+        r = last.get(e) or {}
+        mine = [s for s in r.get("sections") or [] if changed is not None and s in changed]
+        keep = (not fresh and changed is not None and r.get("state") == "approved" and not mine)
+        out[e] = {"keep": keep, "changed": mine, "before": r.get("state")}
+    return out

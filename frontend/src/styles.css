@@ -2491,3 +2491,20 @@ a.btn.primary {
 .aprm .aprm-rev { background: var(--role-approver-bg); }
 .aprm thead .aprm-rev { color: var(--role-approver); }
 .aprm tbody tr:hover td.aprm-rev { background: #e8d8f7; }
+
+/* two-stage review progress (components/ReviewProgress.tsx) */
+.rprog { display: grid; gap: 6px; margin-top: 10px; }
+.rprog-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rprog-step { padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-weight: 600; }
+.rprog-step.now { border-color: var(--pending); color: var(--pending); background: color-mix(in srgb, var(--pending) 10%, #fff); }
+.rprog-step.done { border-color: var(--ok); color: var(--ok); }
+.rprog-arrow { color: var(--muted); }
+.rprog-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; }
+.rprog-icon { flex: none; width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; margin-top: 1px;
+  background: var(--line); color: var(--muted); }
+.rprog-row.approved .rprog-icon { background: var(--ok); color: #fff; }
+.rprog-row.changes .rprog-icon { background: var(--err); color: #fff; }
+.rprog-c { white-space: pre-wrap; overflow-wrap: anywhere; }
+.appr-stage { color: var(--pending); font-weight: 600; margin-top: 2px; }
+.rvp-pill.kept { background: color-mix(in srgb, var(--ok) 10%, #fff); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+.rvp-note { font-weight: 500; opacity: 0.85; }

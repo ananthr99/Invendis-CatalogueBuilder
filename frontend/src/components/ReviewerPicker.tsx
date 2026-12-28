@@ -10,8 +10,11 @@ export const nameOf = (email: string) =>
 
 const MAX_SHOWN = 8;
 
-export function ReviewerPicker({ available, picked, onChange }: {
+export type PickNote = { text: string; kind: "kept" | "again" };
+
+export function ReviewerPicker({ available, picked, onChange, notes }: {
   available: string[]; picked: string[]; onChange: (next: string[]) => void;
+  notes?: Record<string, PickNote>; // sending again: whose approval is kept, who reviews again
 }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
@@ -74,8 +77,9 @@ export function ReviewerPicker({ available, picked, onChange }: {
       {picked.length > 0 && (
         <div className="rvp-pills">
           {picked.map((e) => (
-            <span key={e} className="rvp-pill" title={nameOf(e)}>
+            <span key={e} className={"rvp-pill" + (notes?.[e]?.kind === "kept" ? " kept" : "")} title={nameOf(e)}>
               {e}
+              {notes?.[e] && <span className="rvp-note">· {notes[e].text}</span>}
               <button type="button" aria-label={`Remove ${e}`} title="Remove" onClick={() => remove(e)}>
                 <X size={12} strokeWidth={2.5} />
               </button>

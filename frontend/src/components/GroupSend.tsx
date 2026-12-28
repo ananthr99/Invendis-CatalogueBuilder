@@ -17,6 +17,7 @@ export function GroupSend({ pid, family, familyName, rec, beforeSend, onClose, o
   const [items, setItems] = useState<ProductSummary[] | null>(null);
   const [pick, setPick] = useState<Set<string>>(new Set([pid]));
   const [note, setNote] = useState("");
+  const [fresh, setFresh] = useState(false); // sent back before: ask everyone to review again
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -32,7 +33,7 @@ export function GroupSend({ pid, family, familyName, rec, beforeSend, onClose, o
     setBusy(true);
     try {
       await beforeSend();                              // the open datasheet's latest edits first
-      await api.post(`/api/products/${pid}/submit-group`, { ids: [...pick], note, record: rec, reviewers: picked });
+      await api.post(`/api/products/${pid}/submit-group`, { ids: [...pick], note, record: rec, reviewers: picked, fresh });
       toast(`${pick.size} datasheets sent for review together.`);
       onSent();
     } catch (e: any) { toast(e.message, true); setBusy(false); }
@@ -71,6 +72,12 @@ export function GroupSend({ pid, family, familyName, rec, beforeSend, onClose, o
             ))}
           </div>
           <ReviewerPicker available={available} picked={picked} onChange={onPick} />
+          {(items || []).some((p) => pick.has(p.id) && p.status === "changes") && (
+            <label className="check small">
+              <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} />
+              Ask everyone to review again (otherwise reviewers whose checked sections didn't change keep their approval)
+            </label>
+          )}
           <input className="input" value={note} onChange={(e) => setNote(e.target.value)}
             placeholder="Note for the reviewers (optional): what changed and why" />
         </>

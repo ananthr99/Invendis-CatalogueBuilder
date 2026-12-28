@@ -184,26 +184,97 @@ def _comments_block(review: dict):
 
 
 # ---------------------------------------------------------------- the four emails
+def _asked(rv: dict) -> list:
+    """Who must review now: everyone picked, minus those whose approval was kept from last time."""
+    if rv.get("flow") != 2:
+        return rv.get("approvers") or []
+    return [e for e, r in (rv.get("reviewers") or {}).items() if r.get("state") == "pending"]
+
+
+def _kept_rows(rv: dict) -> list:
+    kept = [r.get("name") or e for e, r in (rv.get("reviewers") or {}).items() if r.get("kept")]
+    again = [(r.get("name") or e.split("@")[0]) + ": " + ", ".join(SECTION_LABELS.get(s, s) for s in r["recheck"])
+             for e, r in (rv.get("reviewers") or {}).items() if r.get("recheck")]
+    return ([("Approval kept", ", ".join(kept) + " (nothing they checked changed)")] if kept else []) + \
+        ([("Changed since you checked", "; ".join(again))] if again else [])
+
+
 def submitted(pid: str, name: str, cat: str, rv: dict):
     by = rv["by"]
-    to = rv.get("approvers") or roles.approvers_for(cat)
+    to = _asked(rv) or roles.approvers_for(cat)
     cc = roles.management() + [by["email"]] + _editors(pid)
     html, text = _page(
-        tone="action", label="Action needed", heading="A datasheet is waiting for your approval",
-        intro=f"{by['name']} has sent {name} for approval. Open it to check the finished datasheet, then approve "
-              "it or request changes.",
+        tone="action", label="Action needed", heading="A datasheet is waiting for your review",
+        intro=f"{by['name']} has sent {name} for review. Open it to check the finished datasheet, then approve "
+              "it (ticking the sections you checked) or request changes. Once every reviewer has approved it, "
+              "management gives the final approval.",
         product=name, category=cat,
-        rows=_variant_of(pid) + [("Sent by", by["name"]), ("Sent on", fmt_ist(rv["at"]))],
+        rows=_variant_of(pid) + [("Sent by", by["name"]), ("Sent on", fmt_ist(rv["at"]))] + _kept_rows(rv),
         note=rv.get("note"), note_by=by["name"],
         button="Review the datasheet", url=mailer.link(f"/review/{pid}"),
-        preheader=f"{by['name']} sent {name} for approval.",
+        preheader=f"{by['name']} sent {name} for review.",
         why="You're receiving this as a reviewer it was sent to, as management, or as its editor.")
-    mailer.queue("submitted", to, cc, f"Approval needed: {name}" + (f" ({cat})" if cat else ""), html, text, pid, name)
+    mailer.queue("submitted", to, cc, f"Review needed: {name}" + (f" ({cat})" if cat else ""), html, text, pid, name)
+
+
+def _reviewed_block(rv: dict):
+    """Who reviewed what: one line per reviewer with the sections they checked and their comment."""
+    lines = [(r.get("name") or e, "Checked: " + ", ".join(SECTION_LABELS.get(s, s) for s in r.get("sections") or [])
+              + (f"\n{r['comment']}" if r.get("comment") else ""))
+             for e, r in (rv.get("reviewers") or {}).items() if r.get("state") == "approved"]
+    return _list_block("Reviewed by", lines) if lines else ("", "")
+
+
+def final_needed(pid: str, name: str, cat: str, rv: dict):
+    """Every reviewer approved: management gives the final approval."""
+    by = rv["by"]
+    block_html, block_text = _reviewed_block(rv)
+    n = len(rv.get("reviewers") or {})
+    html, text = _page(
+        tone="action", label="Final approval needed", heading=f"{name} is ready for your final approval",
+        intro=f"All {n} reviewer{'s' if n != 1 else ''} approved the datasheet {by['name']} sent. Any one member of "
+              "management can now approve it (this builds the PDF and Word files) or request changes.",
+        product=name, category=cat,
+        rows=_variant_of(pid) + [("Sent by", by["name"]), ("Sent on", fmt_ist(rv["at"]))],
+        note=rv.get("note"), note_by=by["name"], extra_html=block_html, extra_text=block_text,
+        button="Give the final approval", url=mailer.link(f"/review/{pid}"),
+        preheader=f"All reviewers approved {name}: it needs the final approval.",
+        why="You're receiving this as management, as a reviewer of this datasheet, or as its editor.")
+    mailer.queue("final", roles.management(), list(rv.get("reviewers") or {}) + [by["email"]] + _editors(pid),
+                 f"Final approval needed: {name}" + (f" ({cat})" if cat else ""), html, text, pid, name)
+
+
+def final_needed_group(gid: str, g: dict):
+    """Every datasheet of a group request has been approved by all its reviewers (or decided): one email."""
+    from core import reviews
+    from .state import S
+    reg = reviews.load(S.work)
+    ready = [it for it in g["items"] if (reg.get(it["id"]) or {}).get("group") == gid
+             and (reg.get(it["id"]) or {}).get("stage") == "management"
+             and (reg.get(it["id"]) or {}).get("state", "pending") == "pending"]
+    if not ready:
+        return
+    by, cat, n = g["by"], g.get("category", ""), len(ready)
+    block_html, block_text = _list_block(f"{n} datasheet{'s' if n != 1 else ''} ready", [(i["name"], "") for i in ready])
+    html, text = _page(
+        tone="action", label="Final approval needed",
+        heading=f"{g['family_name']}: {n} datasheet{'s' if n != 1 else ''} ready for your final approval",
+        intro=f"The reviewers approved the {g['family_name']} datasheets {by['name']} sent together. Any one member "
+              "of management can now approve them (this builds the PDF and Word files) or request changes.",
+        product=f"{g['family_name']} family", category=cat,
+        rows=[("Sent by", by["name"]), ("Sent on", fmt_ist(g["at"]))], note=g.get("note"), note_by=by["name"],
+        extra_html=block_html, extra_text=block_text,
+        button="Give the final approval", url=mailer.link(f"/review-group/{gid}"),
+        preheader=f"The reviewers approved {n} {g['family_name']} datasheets: they need the final approval.",
+        why="You're receiving this as management, as a reviewer of these datasheets, or as an editor.")
+    mailer.queue("final", roles.management(), list(g.get("approvers") or []) + [by["email"]] + _group_editors(g),
+                 f"Final approval needed: {n} datasheets ({g['family_name']})", html, text, g["family"],
+                 g["family_name"])
 
 
 def approved(pid: str, name: str, approval: dict, rv: dict):
     by, editor = approval["by"], rv["by"]
-    cc = _without(roles.management() + _editors(pid), by["email"])
+    cc = _without(roles.management() + list(rv.get("reviewers") or {}) + _editors(pid), by["email"])
     html, text = _page(
         tone="ok", label="Approved", heading=f"{name} is approved",
         intro=f"{by['name']} approved the datasheet you sent. The PDF and Word files are ready to download.",
@@ -219,19 +290,20 @@ def approved(pid: str, name: str, approval: dict, rv: dict):
 def changes_requested(pid: str, name: str, rv: dict):
     review, editor = rv["review"], rv["by"]
     by = review["by"]
-    cc = _without(roles.management() + _editors(pid), by["email"])
+    cc = _without(roles.management() + list(rv.get("reviewers") or {}) + _editors(pid), by["email"],
+                  editor["email"])
     block_html, block_text = _comments_block(review)
     n = len(review.get("comments") or {}) + (1 if review.get("general") else 0)
     html, text = _page(
         tone="err", label="Changes requested", heading=f"{name} needs a few changes",
         intro=f"{by['name']} reviewed the datasheet and asked for the changes below. Make them, then send it for "
-              "approval again.",
+              "review again.",
         product=name,
         rows=_variant_of(pid) + [("Requested by", by["name"]), ("Requested on", fmt_ist(review["at"]))],
         extra_html=block_html, extra_text=block_text,
         button="Make the changes", url=mailer.link(f"/p/{pid}"),
         preheader=f"{by['name']} asked for {n} change{'s' if n != 1 else ''} to {name}.",
-        why="You're receiving this as the editor of this datasheet, or as management.")
+        why="You're receiving this as the editor of this datasheet, as one of its reviewers, or as management.")
     mailer.queue("changes", _without([editor["email"]], by["email"]), cc, f"Changes requested: {name}", html, text,
                  pid, name)
 
@@ -278,7 +350,13 @@ def _group_editors(g: dict) -> list:
 
 def submitted_group(gid: str, g: dict):
     by, cat, n = g["by"], g.get("category", ""), len(g["items"])
-    to = g.get("approvers") or roles.approvers_for(cat)
+    from core import reviews
+    from .state import S
+    reg = reviews.load(S.work)
+    asked = []
+    for it in g["items"]:
+        asked += [e for e in _asked(reg.get(it["id"]) or {}) if e not in asked]
+    to = asked or g.get("approvers") or roles.approvers_for(cat)
     cc = roles.management() + [by["email"]] + _group_editors(g)
     block_html, block_text = _list_block(f"{n} datasheets to review", [(i["name"], "") for i in g["items"]])
     html, text = _page(
