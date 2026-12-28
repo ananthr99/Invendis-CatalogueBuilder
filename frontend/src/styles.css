@@ -2028,6 +2028,22 @@ a.btn.primary {
   border-radius: 8px;
   cursor: pointer;
 }
+.rvp { display: grid; gap: 6px; }
+.rvp-box { position: relative; }
+.rvp-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.rvp-pill { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 10px; border-radius: 999px;
+  background: var(--role-approver-bg); color: var(--role-approver); border: 1px solid color-mix(in srgb, var(--role-approver) 30%, transparent);
+  font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+.rvp-pill button { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: inherit; cursor: pointer; flex: none; }
+.rvp-pill button:hover { background: color-mix(in srgb, var(--role-approver) 18%, transparent); }
+.rvp-pill button:focus-visible { outline: 2px solid var(--info); }
+.rvp-menu { margin-top: 4px; background: #fff; border: 1px solid var(--line-strong); border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(20, 24, 40, 0.10); padding: 4px; max-height: 260px; overflow-y: auto; }
+.rvp-opt { display: flex; flex-direction: column; gap: 1px; padding: 6px 9px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.rvp-opt span { overflow-wrap: anywhere; }
+.rvp-opt.hi { background: var(--role-approver-bg); }
+.rvp-opt.none { cursor: default; }
 .gsend-row.off {
   opacity: 0.5;
   cursor: default;

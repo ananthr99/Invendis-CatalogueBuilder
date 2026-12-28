@@ -39,7 +39,8 @@ import {
 import { Preview } from "./components/Preview";
 import { VariantsPanel } from "./components/VariantsPanel";
 import { GroupSend } from "./components/GroupSend";
-import { Alert, Pill, useUI } from "./ui";
+import { nameOf, ReviewerPicker } from "./components/ReviewerPicker";
+import { Alert, Modal, Pill, useUI } from "./ui";
 import { useAuth } from "./auth";
 import {
   ComplianceSection,
@@ -67,7 +68,7 @@ type Opened = {
   record?: Rec;
   can_approve: boolean;
   approval_required?: boolean; // false: Settings > Approval workflow is off, editors build directly
-  approvers: string[];
+  reviewers_available: string[]; // Settings > Users and approvers > Reviewer, without me: for Send for review
   review?: ReviewInfo;
   variants?: number; // a main product: how many variants its website table lists
   base?: Rec;        // a variant: its main product's record (to compare against)
@@ -130,13 +131,15 @@ export function ProductPage({
   const [ok, setOk] = useState(false);
   const [building, setBuilding] = useState(false);
   const [note, setNote] = useState("");
+  const [picked, setPicked] = useState<string[]>([]); // Send for review: the reviewers chosen
   const [showVariants, setShowVariants] = useState(false);
   const [showGroup, setShowGroup] = useState(false);
+  const [showSend, setShowSend] = useState(false); // the Send for review dialog
   const [rebuilding, setRebuilding] = useState(false);
   const [rjob, setRjob] = useState<Job | null>(null);
   const { user } = useAuth();
-  // sending for approval is off and this person isn't an approver: they build it themselves, nothing to approve
-  const selfBuild = (d?: { approval_required?: boolean }) => d?.approval_required === false && user.role === "editor";
+  // sending for review is off and this person isn't management: they build it themselves, nothing to approve
+  const selfBuild = (d?: { approval_required?: boolean }) => d?.approval_required === false && user.role !== "management";
   const lastSaved = useRef("");
   const recRef = useRef<Rec | null>(null);
   recRef.current = rec;
@@ -157,6 +160,9 @@ export function ProductPage({
           setSection("header");
       }
       setData(d);
+      // the reviewers picked so far, or (sent back with changes) the ones it went to last time
+      const avail = d.reviewers_available || [];
+      setPicked((p) => (p.length ? p : d.review?.approvers || []).filter((e) => avail.includes(e)));
       setRec(d.record || null);
       lastSaved.current = contentKey(d.record || null);
       setSave("saved");
@@ -285,7 +291,7 @@ export function ProductPage({
                 {rebuilding ? <Loader2 size={13} className="spin" /> : <Hammer size={13} />}Approve &amp; rebuild
               </button>
             ) : (
-              <span className="small">An approver can rebuild it, or reopen it and send it for approval.</span>
+              <span className="small">Management can rebuild it, or reopen it and send it for review.</span>
             )}
           </div>
         )}
@@ -563,9 +569,11 @@ export function ProductPage({
     setBuilding(true);
     try {
       await flush(rec); // save the latest edits first
-      await api.post(`/api/products/${pid}/submit`, { record: rec, note });
-      toast(`${rec.name} sent for approval.`);
+      await api.post(`/api/products/${pid}/submit`, { record: rec, note, reviewers: picked });
+      toast(`${rec.name} sent for review to ${picked.map(nameOf).join(", ")}.`);
       setNote("");
+      setPicked([]);
+      setShowSend(false);
       onStatus();
       await load();
     } catch (e: any) {
@@ -578,7 +586,7 @@ export function ProductPage({
     if (
       !(await confirm({
         title: "Withdraw from approval?",
-        body: "The approvers can no longer approve it, and it can be edited again. Send it for approval again when it's ready.",
+        body: "The reviewers can no longer approve it, and it can be edited again. Send it for review again when it's ready.",
         ok: "Withdraw",
       }))
     )
@@ -615,10 +623,10 @@ export function ProductPage({
               </div>
               {rv.note && <div className="review-note">{rv.note}</div>}
               <div className="small muted" style={{ marginTop: 10 }}>
-                Approvers{rv.category ? ` for ${rv.category}` : ""}:{" "}
+                Reviewers:{" "}
                 {rv.approvers.length
-                  ? rv.approvers.join(", ")
-                  : "nobody is listed in approvers.txt"}
+                  ? rv.approvers.map(nameOf).join(", ")
+                  : "nobody"}
               </div>
             </div>
             {data.can_approve ? (
@@ -766,7 +774,7 @@ export function ProductPage({
               </button>
             ))}
             <div className="small" style={{ opacity: 0.85 }}>
-              Make the changes, then send it for approval again.
+              Make the changes, then send it for review again.
             </div>
           </div>
         )}
@@ -880,61 +888,49 @@ export function ProductPage({
 
       <div className="preview-col">
         <div className="prev-top">
-          {reopened && (
-            <div className="row" style={{ justifyContent: "space-between" }}>
-              <span className="small muted">
-                ✏️ Reopened —{" "}
-                {selfBuild(data)
-                  ? "build it again"
-                  : data.can_approve
-                  ? "approve again"
-                  : "send it for approval again"}{" "}
-                to replace the approved files, or keep them as they are.
-              </span>
-              <button
-                className="btn sm"
-                title="Locks the product again without building anything. Your edits stay saved as a draft."
-                onClick={async () => {
-                  await flush(rec);
-                  await api.post(`/api/products/${pid}/keep-delivered`);
-                  onStatus();
-                  await load();
-                }}
-              >
-                <Undo2 size={14} />
-                Keep delivered version
-              </button>
-            </div>
-          )}
-          {reopened && (data.entry!.pdf_exists || data.entry!.docx_exists) && (
-            <div className="row" style={{ gap: 6 }}>
-              <span className="small muted">
-                Last approved version
-                {data.entry!.approval
-                  ? ` (${data.entry!.approval.by.name}, ${fmtWhen(data.entry!.approval.at)})`
-                  : ""}
-                :
-              </span>
-              {data.entry!.pdf_exists && (
-                <a
-                  className="btn sm"
-                  href={apiUrl(`/api/products/${pid}/download/pdf`)}
-                >
-                  <Download size={13} />
-                  PDF
-                </a>
-              )}
-              {data.entry!.docx_exists && (
-                <a
-                  className="btn sm"
-                  href={apiUrl(`/api/products/${pid}/download/docx`)}
-                >
-                  <FileDown size={13} />
-                  Word
-                </a>
-              )}
-            </div>
-          )}
+          {reopened && (() => {
+            const e = data.entry!;
+            const last = "Last approved version" + (e.approval ? ` (${e.approval.by.name}, ${fmtWhen(e.approval.at)})` : "");
+            return (
+              <div className="stack" style={{ gap: 6 }}>
+                <span className="small muted">
+                  ✏️ Reopened —{" "}
+                  {selfBuild(data)
+                    ? "build it again"
+                    : data.can_approve
+                    ? "approve again"
+                    : "send it for review again"}{" "}
+                  to replace the approved files, or keep them as they are.
+                </span>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    className="btn sm"
+                    title="Locks the product again without building anything. Your edits stay saved as a draft."
+                    onClick={async () => {
+                      await flush(rec);
+                      await api.post(`/api/products/${pid}/keep-delivered`);
+                      onStatus();
+                      await load();
+                    }}
+                  >
+                    <Undo2 size={14} />
+                    Keep delivered version
+                  </button>
+                  {e.pdf_exists && (
+                    <a className="btn sm" title={`${last}: PDF`} href={apiUrl(`/api/products/${pid}/download/pdf`)}>
+                      <Download size={13} />
+                      PDF
+                    </a>
+                  )}
+                  {e.docx_exists && (
+                    <a className="btn sm" title={`${last}: Word`} href={apiUrl(`/api/products/${pid}/download/docx`)}>
+                      <FileDown size={13} />
+                      Word
+                    </a>
+                  )}                </div>
+              </div>
+            );
+          })()}
           {data.can_approve ? (
             <div className="row" style={{ justifyContent: "space-between" }}>
               <label className="check">
@@ -968,59 +964,61 @@ export function ProductPage({
               </button>
             </div>
           ) : (
-            <div className="stack" style={{ gap: 6 }}>
-              <input
-                className="input"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder={
-                  asked
-                    ? "Note for the approver (optional): what you changed"
-                    : "Note for the approver (optional): what changed and why"
-                }
-              />
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <span className="small muted">
-                  Approvers:{" "}
-                  {data.approvers.length
-                    ? data.approvers.join(", ")
-                    : "nobody listed in approvers.txt"}
-                </span>
+            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+              {(vinfo || (data.variants || 0) > 0) ? (
+                <button className="linkbtn small" onClick={() => setShowGroup(true)}
+                  title="Send this datasheet together with other variants of the same family: one email, one review">
+                  <Layers size={12} style={{ verticalAlign: -1 }} /> Send several {vinfo ? vinfo.parent_name : rec.name} datasheets together…
+                </button>
+              ) : <span />}
+              <button
+                className="btn success"
+                disabled={!!unresolved.length}
+                onClick={() => setShowSend(true)}
+                title={unresolved.length ? "Resolve the source differences first" : "Pick the reviewers and send"}
+              >
+                <Send size={15} />
+                {asked ? "Send for review again…" : "Send for review…"}
+              </button>
+            </div>
+          )}
+          {showSend && (
+            <Modal
+              title={<span className="row" style={{ gap: 8 }}><Send size={18} />Send {rec.name} for review</span>}
+              onClose={() => !building && setShowSend(false)}
+              footer={<>
+                <span className="small muted spacer">Management is copied on the emails and gives the final approval.</span>
+                <button className="btn" disabled={building} onClick={() => setShowSend(false)}>Cancel</button>
                 <button
                   className="btn success"
-                  disabled={!!unresolved.length || building}
+                  disabled={building || !picked.length}
                   onClick={submit}
-                  title={
-                    unresolved.length
-                      ? "Resolve the source differences first"
-                      : ""
-                  }
+                  title={!picked.length ? "Pick at least one reviewer" : ""}
                 >
-                  {building ? (
-                    <Loader2 size={15} className="spin" />
-                  ) : (
-                    <Send size={15} />
-                  )}
-                  {building
-                    ? "Sending…"
-                    : asked
-                      ? "Send for approval again"
-                      : "Send for approval"}
+                  {building ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
+                  {building ? "Sending…" : asked ? "Send for review again" : "Send for review"}
                 </button>
+              </>}
+            >
+              <div className="stack" style={{ gap: 12 }}>
+                <ReviewerPicker available={data.reviewers_available || []} picked={picked} onChange={setPicked} />
+                <input
+                  className="input"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder={
+                    asked
+                      ? "Note for the reviewers (optional): what you changed"
+                      : "Note for the reviewers (optional): what changed and why"
+                  }
+                />
               </div>
-              {(vinfo || (data.variants || 0) > 0) && (
-                <div className="row" style={{ justifyContent: "flex-end" }}>
-                  <button className="linkbtn small" onClick={() => setShowGroup(true)}
-                    title="Send this datasheet together with other variants of the same family: one email, one review">
-                    <Layers size={12} style={{ verticalAlign: -1 }} /> Send several {vinfo ? vinfo.parent_name : rec.name} datasheets together…
-                  </button>
-                </div>
-              )}
-            </div>
+            </Modal>
           )}
           {showGroup && (
             <GroupSend pid={pid} family={vinfo ? vinfo.parent : pid} familyName={vinfo ? vinfo.parent_name : rec.name}
               rec={rec} beforeSend={() => flush(rec)} onClose={() => setShowGroup(false)}
+              available={data.reviewers_available || []} picked={picked} onPick={setPicked}
               onSent={async () => { setShowGroup(false); onStatus(); await load(); }} />
           )}
           {!data.entry && (

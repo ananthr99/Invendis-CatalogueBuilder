@@ -1,4 +1,4 @@
-// "Awaiting approval" tab: what waits for the signed-in person (approvers: their categories; management: all)
+// "Awaiting approval" tab: what waits for the signed-in person (the reviewers it was sent to; management: all)
 // and what they sent themselves. "Review" opens one product on its own: the finished datasheet with
 // Approve & build, or Request changes with comments per section. The approval email links to #/approvals.
 import { useEffect, useState } from "react";
@@ -593,7 +593,7 @@ export function GroupReviewScreen({ gid, onBack, onDone }: { gid: string; onBack
     setJob(null); setBusy(""); await load(null);
   };
   const withdrawAll = async () => {
-    if (!(await confirm({ title: "Withdraw the whole group?", body: "Every datasheet of this request that is still waiting goes back to draft, and the approvers get one email.", ok: "Withdraw all" }))) return;
+    if (!(await confirm({ title: "Withdraw the whole group?", body: "Every datasheet of this request that is still waiting goes back to draft, and the reviewers get one email.", ok: "Withdraw all" }))) return;
     setBusy("withdraw");
     try { await api.post(`/api/approvals/groups/${gid}/withdraw`); toast("Group withdrawn: the datasheets can be edited again."); onDone(); }
     catch (e: any) { toast(e.message, true); setBusy(""); }

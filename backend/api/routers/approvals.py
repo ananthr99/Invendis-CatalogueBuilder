@@ -1,7 +1,7 @@
 """Approvals tab: what waits for the signed-in person, and what they sent themselves.
 
   to_review  products waiting for approval that this person may approve
-             (reviewers and management: every product, until step 2 picks the reviewers)
+             (the reviewers the editor picked; management: every product)
   mine       products this person sent: still waiting, or sent back with "changes requested"
 Items sent together carry "group": the screen shows them as one request (see the group routes below).
 """
@@ -11,7 +11,7 @@ from core import reviews
 
 from .. import audit, jobs, notify
 from ..state import LOCK, S, all_products, get_product, working_record
-from .products import _approve_one, _can_approve, _can_build, _me
+from .products import _approve_one, _can_build, _can_review, _me
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 
@@ -28,7 +28,7 @@ def approvals(request: Request):
             continue
         item = {**rv, "id": pid, "cat": j.get("cat", "") or rv.get("category", ""),
                 "state": rv.get("state", "pending"), "variant_of": j.get("parent_name")}
-        if item["state"] == "pending" and _can_approve(me, item["cat"]):
+        if item["state"] == "pending" and _can_review(me, pid, rv):
             to_review.append(item)
         if (rv.get("by") or {}).get("email", "").lower() == email:
             mine.append(item)
@@ -60,7 +60,7 @@ def group(gid: str, request: Request):
         rv = reg.get(it["id"]) if (reg.get(it["id"]) or {}).get("group") == gid else None
         items.append({**it, "exists": bool(j), "state": (rv or {}).get("state") or None,
                       "decision": g["decisions"].get(it["id"]), "variant_of": (j or {}).get("parent_name"),
-                      "can_approve": bool(j) and _can_approve(me, (j or {}).get("cat", ""))})
+                      "can_approve": bool(j) and _can_review(me, it["id"], rv)})
     return {**g, "id": gid, "items": items}
 
 
@@ -89,7 +89,7 @@ def approve_all(gid: str, request: Request):
         raise HTTPException(409, "Nothing in this group is waiting for approval.")
     for i in waiting:
         if not _can_build(me, get_product(i["id"]).get("cat", ""), i["id"]):
-            raise HTTPException(403, f"Only an approver for {g['category'] or 'this category'} or management can approve.")
+            raise HTTPException(403, "Only the reviewers it was sent to, or management, can approve.")
     return jobs.start(_approve_all, gid, me)
 
 

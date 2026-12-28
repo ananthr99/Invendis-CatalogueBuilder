@@ -197,7 +197,7 @@ def submitted(pid: str, name: str, cat: str, rv: dict):
         note=rv.get("note"), note_by=by["name"],
         button="Review the datasheet", url=mailer.link(f"/review/{pid}"),
         preheader=f"{by['name']} sent {name} for approval.",
-        why=f"You're receiving this as an approver for {cat or 'this product'}, as management, or as its editor.")
+        why="You're receiving this as a reviewer it was sent to, as management, or as its editor.")
     mailer.queue("submitted", to, cc, f"Approval needed: {name}" + (f" ({cat})" if cat else ""), html, text, pid, name)
 
 
@@ -249,7 +249,7 @@ def withdrawn(pid: str, name: str, cat: str, rv: dict, actor: dict):
         rows=_variant_of(pid) + [("Withdrawn by", who), ("Sent by", by["name"]), ("Sent on", fmt_ist(rv["at"]))],
         button="Open Awaiting approval", url=mailer.link("/approvals"),
         preheader=f"{who} withdrew {name} from approval.",
-        why=f"You're receiving this as an approver for {cat or 'this product'}, as management, or as its editor.")
+        why="You're receiving this as a reviewer it was sent to, as management, or as its editor.")
     mailer.queue("withdrawn", to, cc, f"No longer needs approval: {name}", html, text, pid, name)
 
 
@@ -278,7 +278,7 @@ def _group_editors(g: dict) -> list:
 
 def submitted_group(gid: str, g: dict):
     by, cat, n = g["by"], g.get("category", ""), len(g["items"])
-    to = roles.approvers_for(cat)
+    to = g.get("approvers") or roles.approvers_for(cat)
     cc = roles.management() + [by["email"]] + _group_editors(g)
     block_html, block_text = _list_block(f"{n} datasheets to review", [(i["name"], "") for i in g["items"]])
     html, text = _page(
@@ -290,7 +290,7 @@ def submitted_group(gid: str, g: dict):
         extra_html=block_html, extra_text=block_text,
         button="Review the datasheets", url=mailer.link(f"/review-group/{gid}"),
         preheader=f"{by['name']} sent {n} {g['family_name']} datasheets for approval.",
-        why=f"You're receiving this as an approver for {cat or 'this product'}, as management, or as an editor.")
+        why="You're receiving this as a reviewer they were sent to, as management, or as an editor.")
     mailer.queue("submitted", to, cc, f"Approval needed: {n} datasheets ({g['family_name']})", html, text,
                  g["family"], g["family_name"])
 
@@ -334,7 +334,7 @@ def group_decided(gid: str, g: dict):
 
 def withdrawn_group(gid: str, g: dict, taken: list, actor: dict):
     who = actor.get("name") or actor.get("email")
-    to = _without(roles.approvers_for(g.get("category", "")), actor.get("email"))
+    to = _without(g.get("approvers") or roles.approvers_for(g.get("category", "")), actor.get("email"))
     cc = _without(roles.management() + [g["by"]["email"]] + _group_editors(g), actor.get("email"))
     block_html, block_text = _list_block("Withdrawn", [(i["name"], "") for i in taken])
     html, text = _page(
@@ -345,7 +345,7 @@ def withdrawn_group(gid: str, g: dict, taken: list, actor: dict):
         rows=[("Withdrawn by", who), ("Sent by", g["by"]["name"]), ("Sent on", fmt_ist(g["at"]))],
         extra_html=block_html, extra_text=block_text,
         button="Open Awaiting approval", url=mailer.link("/approvals"),
-        why=f"You're receiving this as an approver for {g.get('category') or 'this product'}, as management, or as an editor.")
+        why="You're receiving this as a reviewer they were sent to, as management, or as an editor.")
     mailer.queue("withdrawn", to, cc, f"No longer needs approval: {len(taken)} {g['family_name']} datasheets",
                  html, text, g["family"], g["family_name"])
 

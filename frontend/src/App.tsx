@@ -35,7 +35,7 @@ const roleHint = (u: User) =>
     : u.role === "management"
     ? "Management: can approve every product"
     : u.role === "reviewer"
-      ? "Reviewer: reviews the datasheets editors send to them; approves own edits directly"
+      ? "Reviewer: reviews the datasheets sent to them; can also edit datasheets and send them for review"
       : "Editor: edits datasheets and sends them for approval";
 
 type View =

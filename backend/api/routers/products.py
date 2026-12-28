@@ -37,20 +37,42 @@ def _me(request: Request) -> dict:
     return getattr(request.state, "user", None) or auth.DEV_USER
 
 
-def _can_approve(me: dict, cat: str) -> bool:
-    """May review someone else's submission: reviewers and management (until step 2 picks the reviewers)."""
-    return me.get("role") == "management" or roles.can_approve(me.get("email", ""), cat)
+def _can_review(me: dict, pid: str, rv: dict | None = None) -> bool:
+    """May review a datasheet that waits for approval: the reviewers the editor picked when sending it, and
+    management. (Requests sent before reviewers were picked carry their category's approvers in the same list.)"""
+    rv = rv if rv is not None else reviews.get(S.work, pid)
+    if not rv or rv.get("state", "pending") != "pending":
+        return False
+    return me.get("role") == "management" or (me.get("email") or "").lower() in (rv.get("approvers") or [])
+
+
+def _pick_reviewers(body: dict, me: dict) -> list[str]:
+    """The reviewers chosen in Send for review: at least one, each ticked as a Reviewer in Settings, never the
+    sender (nobody reviews their own datasheet)."""
+    try:
+        picked = roles.clean_emails(body.get("reviewers") or [])
+    except ValueError as e:
+        raise HTTPException(400, f"{e}.")
+    if not picked:
+        raise HTTPException(400, "Pick at least one reviewer.")
+    mine = (me.get("email") or "").lower()
+    if mine in picked:
+        raise HTTPException(400, "You can't review your own datasheet: pick someone else.")
+    unknown = [e for e in picked if not roles.is_reviewer(e)]
+    if unknown:
+        raise HTTPException(400, f"Not a reviewer (Settings > Users and approvers): {', '.join(unknown)}.")
+    return picked
 
 
 def _can_build(me: dict, cat: str, pid: str) -> bool:
-    """May press Approve & build. Reviewers and management approve their own edits directly, without
-    sending them for approval; a product waiting for approval is approved only by its reviewers (_can_approve).
+    """May press Approve & build. Only management approves its own edits directly, without
+    sending them for approval; a product waiting for approval is approved only by its reviewers (_can_review).
     With the approval workflow off (Settings, admin), everyone builds directly, editors too."""
     if reviews.is_pending(S.work, pid):
-        return _can_approve(me, cat)
+        return _can_review(me, pid)
     if not workflow.approval_required():
         return True
-    return me.get("role") in ("reviewer", "management") or _can_approve(me, cat)
+    return me.get("role") == "management"
 
 
 def _check_editable(pid):
@@ -115,7 +137,8 @@ def open_product(pid: str, request: Request):
         out["record"] = working_record(pid)
     out["can_approve"] = _can_build(_me(request), j.get("cat", ""), pid)
     out["approval_required"] = workflow.approval_required()
-    out["approvers"] = roles.approvers_for(j.get("cat", ""))
+    mine = (_me(request).get("email") or "").lower()
+    out["reviewers_available"] = [e for e in roles.reviewers() if e != mine]   # for Send for review
     rv = reviews.get(S.work, pid)
     if rv:
         out["review"] = rv
@@ -318,17 +341,19 @@ def _approve_one(pid, me, rec):
 
 @router.post("/{pid}/submit")
 def submit(pid: str, request: Request, body: dict = Body(...)):
-    """Send for approval: {"record": {...}, "note": "..."}. The record is saved as the draft and editing is
-    locked until it is approved or withdrawn."""
+    """Send for review: {"record": {...}, "reviewers": [emails], "note": "..."}. The record is saved as the draft
+    and editing is locked until it is approved or withdrawn."""
     j = get_product(pid)
     rec = body.get("record") or {}
     if rec.get("id") != pid:
         raise HTTPException(400, "Record id does not match the product.")
     if [c for c in rec.get("conflicts") or [] if not c.get("choice")]:
         raise HTTPException(400, "Resolve the source differences first (Sources).")
+    me = _me(request)
+    picked = _pick_reviewers(body, me)
     with LOCK:
         _check_can_send(pid, rec)
-        rv = _submit_one(pid, j, rec, _me(request), str(body.get("note") or ""))
+        rv = _submit_one(pid, j, rec, me, str(body.get("note") or ""), picked)
     notify.safely(notify.submitted, pid, rv["name"], j.get("cat", ""), rv)
     return {"status": S.store.status(pid)}
 
@@ -344,7 +369,7 @@ def _check_can_send(pid, rec):
         raise HTTPException(409, f"{_name(pid)} is already waiting for approval.")
 
 
-def _submit_one(pid, j, rec, me, note, group=None):
+def _submit_one(pid, j, rec, me, note, picked, group=None):
     """Save what is sent (a variant: only its differences) and lock it as waiting for approval. Call within LOCK."""
     cat = j.get("cat", "")
     rec["updated"] = now_iso()
@@ -354,18 +379,17 @@ def _submit_one(pid, j, rec, me, note, group=None):
                             "overrides": variants.diff(parent_base(j["parent"]), rec)})
     else:
         S.store.save_draft(rec)
-    approvers = roles.approvers_for(cat)
-    rv = reviews.submit(S.work, pid, rec.get("name") or j.get("name", pid), cat, me, note, approvers, group)
+    rv = reviews.submit(S.work, pid, rec.get("name") or j.get("name", pid), cat, me, note, picked, group)
     audit.log("product.submit", "product", pid, rv["name"],
-              (f"To {', '.join(approvers)}" if approvers else "No approvers listed (approvers.txt)")
-              + (" (in a group request)" if group else ""),
-              {"category": cat, "approvers": approvers, "note": rv["note"], "group": group})
+              f"To {', '.join(picked)}" + (" (in a group request)" if group else ""),
+              {"category": cat, "approvers": picked, "note": rv["note"], "group": group})
     return rv
 
 
 @router.post("/{pid}/submit-group")
 def submit_group(pid: str, request: Request, body: dict = Body(...)):
-    """Send several datasheets of one family in ONE request: {"ids": [...], "note": "...", "record": {...}}.
+    """Send several datasheets of one family in ONE request: {"ids": [...], "reviewers": [emails], "note": "...",
+    "record": {...}}.
     "record" is the open product's current record; the others are sent as saved. One email, one review screen."""
     j0 = get_product(pid)
     family = variants.parent_of(pid) if variants.is_variant(pid) else pid
@@ -375,6 +399,7 @@ def submit_group(pid: str, request: Request, body: dict = Body(...)):
     if len(ids) < 2:
         raise HTTPException(400, "Pick at least two datasheets to send together (or use Send for approval).")
     me = _me(request)
+    picked = _pick_reviewers(body, me)
     note = str(body.get("note") or "")
     gid = f"g{now_iso()[:19].replace('-', '').replace(':', '').replace('T', '')}-{family}"
     with LOCK:
@@ -383,9 +408,10 @@ def submit_group(pid: str, request: Request, body: dict = Body(...)):
             _check_can_send(i, recs[i])
         items = []
         for i in ids:
-            rv = _submit_one(i, get_product(i), recs[i], me, note, gid)
+            rv = _submit_one(i, get_product(i), recs[i], me, note, picked, gid)
             items.append({"id": i, "name": rv["name"]})
-        g = reviews.group_create(S.work, gid, family, fam_j.get("name", family), j0.get("cat", ""), items, me, note)
+        g = reviews.group_create(S.work, gid, family, fam_j.get("name", family), j0.get("cat", ""), items, me, note,
+                                 picked)
     notify.safely(notify.submitted_group, gid, g)
     return {"group": gid, "status": S.store.status(pid)}
 
@@ -414,8 +440,8 @@ def request_changes(pid: str, request: Request, body: dict = Body(...)):
     The product becomes editable again, with the comments shown to the editor."""
     j = get_product(pid)
     me = _me(request)
-    if not _can_approve(me, j.get("cat", "")):
-        raise HTTPException(403, "Only an approver for this category or management can request changes.")
+    if not _can_review(me, pid):
+        raise HTTPException(403, "Only the reviewers it was sent to, or management, can request changes.")
     raw = body.get("comments") or {}
     comments = {k: str(raw[k]).strip()[:2000] for k in REVIEW_SECTIONS if str(raw.get(k) or "").strip()}
     general = str(body.get("general") or "").strip()[:4000]

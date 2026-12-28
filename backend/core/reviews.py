@@ -2,11 +2,11 @@
 
 One entry per product:
   {"state": "pending" | "changes", "name": ..., "category": ..., "by": {"email", "name"}, "at": ISO time,
-   "note": "...", "approvers": [emails],
+   "note": "...", "approvers": [emails: the reviewers picked when sending],
    "review": {"by": {"email", "name"}, "at": ISO time, "comments": {section: text}, "general": "..."}}   (changes only)
 
-pending   waiting for an approver; the product can't be edited (see api/routers/products.py)
-changes   an approver asked for changes; the editor fixes them and sends it again (which replaces the entry)
+pending   waiting for a reviewer; the product can't be edited (see api/routers/products.py)
+changes   a reviewer asked for changes; the editor fixes them and sends it again (which replaces the entry)
 Approving or withdrawing removes the entry; the full history stays in the audit log."""
 import json
 from .timeutil import now_iso
@@ -59,7 +59,7 @@ def submit(work_dir, pid, name, category, user, note, approvers, group=None):
 # Several datasheets of one family (a main product and/or its variants) sent in one request: one email, one review
 # screen. Each item still has its own entry above (locking, statuses, approve / request changes one by one);
 # the group record ties them together and collects the decisions, so one summary email goes out at the end.
-#   {gid: {"family", "family_name", "category", "by", "at", "note", "items": [{"id", "name"}],
+#   {gid: {"family", "family_name", "category", "by", "at", "note", "approvers", "items": [{"id", "name"}],
 #          "decisions": {id: {"state": "approved" | "changes" | "withdrawn", "by", "at"}}, "done": bool}}
 GROUPS = "review_groups.json"
 
@@ -84,10 +84,11 @@ def group_get(work_dir, gid):
     return groups(work_dir).get(gid)
 
 
-def group_create(work_dir, gid, family, family_name, category, items, user, note):
+def group_create(work_dir, gid, family, family_name, category, items, user, note, approvers=None):
     g = groups(work_dir)
     g[gid] = {"family": family, "family_name": family_name, "category": category, "by": _person(user), "at": _now(),
-              "note": (note or "").strip(), "items": items, "decisions": {}, "done": False}
+              "note": (note or "").strip(), "approvers": approvers or [], "items": items, "decisions": {},
+              "done": False}
     _save_groups(work_dir, g)
     return g[gid]
 

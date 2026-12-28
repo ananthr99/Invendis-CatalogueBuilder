@@ -1,15 +1,17 @@
-// Send several datasheets of one family (the main product and/or its variants) for approval in ONE request:
-// one email to the approvers, one review screen, one summary email when all are decided.
+// Send several datasheets of one family (the main product and/or its variants) for review in ONE request:
+// one email to the reviewers picked, one review screen, one summary email when all are decided.
 import { useEffect, useState } from "react";
 import { Layers, Loader2, Send } from "lucide-react";
 import { api, ProductSummary, Rec, Status } from "../api";
 import { Alert, Modal, Pill, useUI } from "../ui";
+import { ReviewerPicker } from "./ReviewerPicker";
 
 const SENDABLE: Status[] = ["new", "draft", "edited", "changes"];   // not completed-and-locked, not already waiting
 
-export function GroupSend({ pid, family, familyName, rec, beforeSend, onClose, onSent }: {
+export function GroupSend({ pid, family, familyName, rec, beforeSend, onClose, onSent, available, picked, onPick }: {
   pid: string; family: string; familyName: string; rec: Rec;
   beforeSend: () => Promise<void>; onClose: () => void; onSent: () => void;
+  available: string[]; picked: string[]; onPick: (next: string[]) => void;
 }) {
   const { toast } = useUI();
   const [items, setItems] = useState<ProductSummary[] | null>(null);
@@ -30,8 +32,8 @@ export function GroupSend({ pid, family, familyName, rec, beforeSend, onClose, o
     setBusy(true);
     try {
       await beforeSend();                              // the open datasheet's latest edits first
-      await api.post(`/api/products/${pid}/submit-group`, { ids: [...pick], note, record: rec });
-      toast(`${pick.size} datasheets sent for approval together.`);
+      await api.post(`/api/products/${pid}/submit-group`, { ids: [...pick], note, record: rec, reviewers: picked });
+      toast(`${pick.size} datasheets sent for review together.`);
       onSent();
     } catch (e: any) { toast(e.message, true); setBusy(false); }
   };
@@ -40,15 +42,16 @@ export function GroupSend({ pid, family, familyName, rec, beforeSend, onClose, o
     <Modal title={<span className="row" style={{ gap: 8 }}><Layers size={18} />Send {familyName} datasheets together</span>}
       onClose={onClose}
       footer={<>
-        <span className="small muted spacer">The approvers get one email and review them on one screen.</span>
+        <span className="small muted spacer">The reviewers get one email and review them on one screen.</span>
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn success" disabled={pick.size < 2 || busy} onClick={send}>
-          {busy ? <Loader2 size={15} className="spin" /> : <Send size={15} />}Send {pick.size} for approval
+        <button className="btn success" disabled={pick.size < 2 || !picked.length || busy} onClick={send}
+          title={!picked.length ? "Pick at least one reviewer" : ""}>
+          {busy ? <Loader2 size={15} className="spin" /> : <Send size={15} />}Send {pick.size} for review
         </button>
       </>}>
       {!items ? <div className="row-msg"><Loader2 className="spin" size={18} />Loading…</div> : (
         <>
-          {sendable.length < 2 && <Alert kind="info">Only {sendable.length} datasheet of the {familyName} family can be sent now. Create more variant datasheets (Variants), or use Send for approval.</Alert>}
+          {sendable.length < 2 && <Alert kind="info">Only {sendable.length} datasheet of the {familyName} family can be sent now. Create more variant datasheets (Variants), or use Send for review.</Alert>}
           <div className="row" style={{ justifyContent: "space-between" }}>
             <span className="small muted">Pick the datasheets to send ({pick.size} selected).</span>
             <div className="row" style={{ gap: 6 }}>
@@ -67,8 +70,9 @@ export function GroupSend({ pid, family, familyName, rec, beforeSend, onClose, o
               </label>
             ))}
           </div>
+          <ReviewerPicker available={available} picked={picked} onChange={onPick} />
           <input className="input" value={note} onChange={(e) => setNote(e.target.value)}
-            placeholder="Note for the approver (optional): what changed and why" />
+            placeholder="Note for the reviewers (optional): what changed and why" />
         </>
       )}
     </Modal>
