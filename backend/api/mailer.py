@@ -234,7 +234,7 @@ def _run_once():
             if not err:
                 cur.update(status="sent", sent_at=now_iso(), last_error="")
             elif cur["attempts"] >= MAX_ATTEMPTS:
-                cur.update(status="failed", last_error=err)
+                cur.update(status="failed", failed_at=now_iso(), last_error=err)
             else:
                 cur.update(last_error=err, next_at=time.time() + BACKOFF[min(cur["attempts"] - 1, len(BACKOFF) - 1)])
             _save(items)
@@ -282,8 +282,11 @@ def status() -> dict:
     queued = [i for i in items if i["status"] == "queued"]
 
     def brief(i):
-        return i and {"subject": i["subject"], "to": i["to"], "at": i.get("sent_at") or i.get("created"),
+        return i and {"subject": i["subject"], "to": i["to"], "at": i.get("sent_at") or i.get("failed_at") or i.get("created"),
                       "error": i.get("last_error", "")}
+    last_sent, last_failed = brief(sent[-1] if sent else None), brief(failed[-1] if failed else None)
+    if last_sent and last_failed and last_sent["at"] >= last_failed["at"]:
+        last_failed = None                          # an older failure (email has worked since): don't show it any more
     problem = ""
     if MODE == "graph":
         missing = [k for k, v in (("MAIL_SENDER", SENDER), ("GRAPH_CERT_PATH", CERT_PATH), ("AZURE_TENANT_ID", TENANT),
@@ -293,6 +296,5 @@ def status() -> dict:
         elif not Path(CERT_PATH).is_file():
             problem = f"No certificate file at {CERT_PATH}"
     return {"mode": MODE, "sender": SENDER, "redirect_to": REDIRECT_TO, "public_url": PUBLIC_URL, "problem": problem,
-            "queued": len(queued), "last_sent": brief(sent[-1] if sent else None),
-            "last_failed": brief(failed[-1] if failed else None),
+            "queued": len(queued), "last_sent": last_sent, "last_failed": last_failed,
             "waiting_error": queued[0]["last_error"] if queued and queued[0].get("last_error") else ""}
