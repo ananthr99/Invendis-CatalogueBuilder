@@ -1,7 +1,9 @@
 """Make the certificate Catalogue Builder uses to send email through Microsoft 365 (Graph), as the Employee Portal does.
 
-Run ON THE SERVER (the private key should never leave it), from the app's backend folder:
-    sudo -u catalogue .venv/bin/python scripts/make_graph_cert.py --out-dir /etc/catalogue-builder
+Run ON THE SERVER (the private key should never leave it), from the app's backend folder, as root
+(/etc/catalogue-builder is root's; backend/var/ is wiped by every deploy), then let the app read the key:
+    sudo .venv/bin/python scripts/make_graph_cert.py --out-dir /etc/catalogue-builder
+    sudo chown root:catalogue /etc/catalogue-builder/graph-mail.pem && sudo chmod 640 /etc/catalogue-builder/graph-mail.pem
 Or locally, to try it:
     .venv\\Scripts\\python.exe scripts\\make_graph_cert.py                 (files in backend/var/graph/)
 Options: --years 1..3 (default 2), --force to replace an existing one (e.g. to renew).

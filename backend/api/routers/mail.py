@@ -1,4 +1,4 @@
-"""Settings > Email (management only): how email is set up, the last sent / failed email, and a test email."""
+"""Settings > Email (management and the admin): how email is set up, the last sent / failed email, and a test email."""
 from fastapi import APIRouter, HTTPException, Request
 
 from .. import audit, mailer, notify
@@ -9,8 +9,8 @@ router = APIRouter(prefix="/api/mail", tags=["email"])
 
 def _management(request: Request) -> dict:
     me = _me(request)
-    if me.get("role") != "management":
-        raise HTTPException(403, "Only management can see the email settings.")
+    if me.get("role") != "management" and not me.get("admin"):
+        raise HTTPException(403, "Only management and the admin can see the email settings.")
     return me
 
 

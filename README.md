@@ -366,7 +366,7 @@ badge instead of Editor; an admin who is also an approver or in management keeps
 | Download approved PDF / Word                    | ✅     | ✅                           | ✅         |
 | Build / download the Master Catalogue           | ✅     | ✅                           | ✅         |
 | Settings → **Users and approvers** (edit the lists) | ❌ | ❌                           | ✅ (and the admin) |
-| Settings → **Email** card                       | ❌     | ❌                           | ✅         |
+| Settings → **Email** card                       | ❌     | ❌                           | ✅ (and the admin) |
 | Settings → **Approval workflow** (on / off)     | ❌     | ❌                           | ❌ (the admin only) |
 
 With the approval workflow turned **off**, editors also **build** (and so download) their own datasheets, and
@@ -694,7 +694,7 @@ text, and a footer saying why the reader received it. Every email also has a pla
 **Testing safely on the server:** set `MAIL_REDIRECT_TO=<your email>`. Every email then goes **only** to you,
 subject `[TEST] …`, with a yellow banner showing who it would have gone to. Remove it to go live.
 
-**Settings → Email** (management only) shows the mode, sender, where links point, the last sent / failed email, and
+**Settings → Email** (management and the admin) shows the mode, sender, where links point, the last sent / failed email, and
 **Send a test email to me**.
 
 ### 4.5 One-time Microsoft 365 setup (IT)
@@ -705,10 +705,13 @@ The same setup as the Employee Portal:
    needed).
 2. On the app's **app registration** (named _Invendis Catalogue Builder_ in Azure): Microsoft Graph **application** permission **Mail.Send**, with
    admin consent.
-3. A **certificate** instead of a client secret. Make it on the server:
+3. A **certificate** instead of a client secret. Make it on the server (as root: `/etc/catalogue-builder` is
+   root's, and `backend/var/` would be wiped by the next deploy), then let the app read the key:
    ```bash
-   sudo -u catalogue /opt/catalogue-builder/app/backend/.venv/bin/python \
+   sudo /opt/catalogue-builder/app/backend/.venv/bin/python \
         /opt/catalogue-builder/app/backend/scripts/make_graph_cert.py --out-dir /etc/catalogue-builder
+   sudo chown root:catalogue /etc/catalogue-builder/graph-mail.pem
+   sudo chmod 640 /etc/catalogue-builder/graph-mail.pem
    ```
    This writes `graph-mail.pem` (private key + certificate: **stays on the server**, `GRAPH_CERT_PATH` points to it)
    and `graph-mail.cer` (public: IT uploads it under _Certificates & secrets_; the script prints the thumbprint to
@@ -831,7 +834,7 @@ deleted; website products can't.
   skipped and named (an approver rebuilds them).
 - **Shared footer**: company details and QR code on every page, plus _rebuild completed products now_.
 - **Logo library**: upload or delete logos for tiles, badges and compliance marks.
-- **Email** (management only): see [§4.4](#44-modes-and-settings).
+- **Email** (management and the admin): see [§4.4](#44-modes-and-settings).
 
 ### 5.8 Downloads
 
@@ -1505,7 +1508,7 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | **Library**          | `GET /meta` · `GET /icons/{name}` · `GET/POST /logos` · `DELETE /logos/{name}` · `GET /master/page/{n}.png` · `POST /compliance/preset-row` · `POST /compliance/defaults`                                                                                                           |
 | **Master Catalogue** | `GET /master-catalogue` · `PUT …/settings` · `POST …/preview` · `POST …/build` · `GET …/download` · `GET …/scan` (approved datasheets + left-out folders)                                                                                                                            |
 | **Admin**            | `GET /completed` · `POST /completed/scan` · `POST /completed/mark` · `POST /jobs/rebuild` · `GET /jobs/{id}` · `GET/PUT /footer/shared`                                                                                                                                             |
-| **Email**            | `GET /mail/status` · `POST /mail/test` (management only)                                                                                                                                                                                                                            |
+| **Email**            | `GET /mail/status` · `POST /mail/test` (management and the admin)                                                                                                                                                                                                                   |
 | **Approval workflow** | `GET /settings/workflow` (everyone) · `PUT /settings/workflow` `{approval_required: true/false}` (the admin only) |
 | **Users and approvers** | `GET /settings/approvers` · `PUT /settings/approvers` `{editors, management, categories: [{name, emails}]}` (admin and management only; without `editors` the editors are left as they are) |
 | **Audit log**        | `GET /audit` (filters, `limit`, `offset`) · `GET /audit/export.csv`                                                                                                                                                                                                                 |
