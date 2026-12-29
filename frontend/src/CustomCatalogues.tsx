@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, Download, Eye, GripVertical, Hammer, Loader2, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { api, apiUrl, fmtWhen, Job, waitJob } from "./api";
 import { JobBar } from "./SettingsPage";
-import { Alert, Card, Field, useUI } from "./ui";
+import { Alert, Card, Field, useUI, When } from "./ui";
 
 type Choice = { id: string; name: string; category: string; pages: number; parent: string | null; parent_name: string;
   variant: boolean; newer: boolean; status: string };
@@ -20,7 +20,6 @@ type Data = { catalogues: Saved[]; choices: Choice[]; defaults: Cover };
 const COVER_FIELDS: [keyof Cover, string][] = [["title_top", "Title line 1"], ["title_main", "Title line 2 (large)"],
   ["year", "Year"], ["tagline", "Tagline"], ["eyebrow", "Label above the title"], ["index_title", "Index page heading"]];
 const dlUrl = (c: Saved) => apiUrl(`/api/catalogues/${encodeURIComponent(c.id)}/download?v=${encodeURIComponent(c.built_at || "")}`);
-const day = (iso: string) => (iso ? fmtWhen(iso).replace(/ \d\d:\d\d:\d\d.*$/, "") : "");
 
 export function CustomCatalogues() {
   const { toast, confirm } = useUI();
@@ -132,10 +131,10 @@ export function CustomCatalogues() {
                       {c.changed > 0 && <div className="cc-note" title="Rebuild to use the latest approved versions">
                         {c.changed} datasheet{c.changed === 1 ? " was" : "s were"} approved again since it was built</div>}
                       {c.unavailable > 0 && <div className="cc-note err">{c.unavailable} datasheet{c.unavailable === 1 ? " isn't" : "s aren't"} approved any more</div>}
-                      {c.built_at !== c.created_at && <div className="small muted">Rebuilt {day(c.built_at)} by {c.built_by?.name}</div>}
+                      {c.built_at !== c.created_at && <div className="small muted">Rebuilt {fmtWhen(c.built_at)} by {c.built_by?.name}</div>}
                     </td>
                     <td data-label="Created by">{c.created_by?.name}</td>
-                    <td data-label="Created" className="db-date" title={fmtWhen(c.created_at)}>{day(c.created_at)}</td>
+                    <td data-label="Created" className="db-date"><When iso={c.created_at} /></td>
                     <td data-label="Contents" className="db-date">{c.product_count} datasheets · {c.page_count} pages</td>
                     <td className="db-dl cc-actions">
                       {c.exists ? <a className="btn sm primary" href={dlUrl(c)} title={c.file_name}><Download size={13} />PDF</a>

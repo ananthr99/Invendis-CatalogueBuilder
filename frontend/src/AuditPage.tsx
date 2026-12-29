@@ -168,7 +168,7 @@ export function AuditPage({ product, names, onProduct, openProduct }: {
         {total > 0 && (
           <div className="pager">
             <div className="row" style={{ gap: 8 }}>
-              <span className="small muted">Showing <b>{page * size + 1}–{Math.min(total, (page + 1) * size)}</b> of <b>{total}</b> · newest first · times in IST</span>
+              <span className="small muted">Showing <b>{page * size + 1}–{Math.min(total, (page + 1) * size)}</b> of <b>{total}</b> · newest first</span>
               <label className="small muted row" style={{ gap: 6 }}>Rows per page
                 <select className="select pg-size" value={size} onChange={(e) => { setSize(Number(e.target.value)); setPage(0); }}>
                   {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}

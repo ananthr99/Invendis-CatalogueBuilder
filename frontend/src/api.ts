@@ -243,12 +243,12 @@ const IST_PARTS = new Intl.DateTimeFormat("en-GB", {
   hourCycle: "h23",
 });
 
-/** "24-12-2026 19:25:03 IST": every time in the app, in India time whatever the viewer's or server's zone. */
+/** "24-12-2026 19:25:03" (24-hour): every time in the app, in India time whatever the viewer's or server's zone. */
 export const fmtWhen = (iso: string) => {
   if (!iso) return "";
   const d = toDate(iso);
   if (isNaN(d.getTime())) return iso;
   const p: Record<string, string> = {};
   for (const x of IST_PARTS.formatToParts(d)) p[x.type] = x.value;
-  return `${p.day}-${p.month}-${p.year} ${p.hour}:${p.minute}:${p.second} IST`;
+  return `${p.day}-${p.month}-${p.year} ${p.hour}:${p.minute}:${p.second}`;
 };

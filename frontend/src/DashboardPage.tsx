@@ -6,7 +6,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { BookOpen, ChevronDown, ChevronRight, Download, FileDown, LayoutDashboard, Library, Loader2, Search } from "lucide-react";
 import { api, apiUrl, fmtWhen } from "./api";
-import { Alert } from "./ui";
+import { Alert, When } from "./ui";
 
 type Stage = { key: "approved" | "needs" | "edited" | "review" | "reviewed" | "approval" | "changes" | "new"; label: string;
   current?: boolean }; // current: still needs its review; its current files stay downloadable
@@ -24,7 +24,6 @@ type Data = { products: Main[]; catalogues: Custom[];
 const SHOW_CATALOGUES = 5;      // newest first; "Show all" for the rest
 
 const dl = (id: string, kind: "pdf" | "docx") => apiUrl(`/api/dashboard/download/${encodeURIComponent(id)}/${kind}`);
-const day = (iso: string | null) => (iso ? fmtWhen(iso).replace(/ \d\d:\d\d:\d\d.*$/, "") : "");
 
 /** Why the downloads are greyed out. */
 const lockedWhy = (r: Row) =>
@@ -39,12 +38,12 @@ function Cells({ r, member, open, variant }: { r: Row; member: boolean; open?: (
     <>
       <td className="db-status" data-label="Status"><span className={`db-pill ${r.status.key}`}>{r.status.label}</span></td>
       <td className="db-created" data-label="Created by">
-        {r.created_by ? <>{r.created_by}<div className="small muted">{day(r.created_at)}</div></>
+        {r.created_by ? <>{r.created_by}<div className="small muted"><When iso={r.created_at} /></div></>
           : <span className="small muted">{r.imported ? "Imported" : "—"}</span>}
       </td>
       <td className="db-reviewed" data-label="Reviewed by">{r.reviewed_by.length ? r.reviewed_by.join(", ") : <span className="small muted">{r.approved ? "—" : ""}</span>}</td>
       <td className="db-approved" data-label="Approved by">{r.approved_by || <span className="small muted">{r.approved ? "—" : "Not approved yet"}</span>}</td>
-      <td className="db-date" data-label="Last approved" title={r.approved_at ? fmtWhen(r.approved_at) : ""}>{day(r.approved_at)}</td>
+      <td className="db-date" data-label="Last approved"><When iso={r.approved_at} /></td>
       <td className="db-dl" data-label="Download">
         {r.status.key === "approved" && r.files_missing && <span className="db-missing" title={lockedWhy(r)}>files missing</span>}
         {r.downloadable ? (
@@ -106,7 +105,7 @@ export function DashboardPage({ member, openProduct }: { member: boolean; openPr
                     <td className="db-name"><BookOpen size={15} className="db-cat-icon" /><b>Master Catalogue</b>
                       <div className="small muted">Every approved product</div></td>
                     <td data-label="Built by">{data.master.exists ? data.master.built_by || "—" : ""}</td>
-                    <td data-label="Built" className="db-date" title={data.master.built_at ? fmtWhen(data.master.built_at) : ""}>{data.master.exists ? day(data.master.built_at || null) : ""}</td>
+                    <td data-label="Built" className="db-date">{data.master.exists ? <When iso={data.master.built_at} /> : ""}</td>
                     <td data-label="Contents">{data.master.exists ? `${data.master.product_count} products · ${data.master.page_count} pages` : <span className="small muted">Not built yet</span>}</td>
                     <td className="db-dl" data-label="Download">
                       {data.master.exists ? <a className="btn sm" href={`${apiUrl("/api/dashboard/master")}?v=${encodeURIComponent(data.master.built_at || "")}`} title={data.master.pdf_name}><Download size={13} />PDF</a>
@@ -116,9 +115,9 @@ export function DashboardPage({ member, openProduct }: { member: boolean; openPr
                   {(allCats ? data.catalogues : data.catalogues.slice(0, SHOW_CATALOGUES)).map((c) => (
                     <tr key={c.id} className="db-main">
                       <td className="db-name"><Library size={15} className="db-cat-icon" /><b>{c.name}</b>
-                        <div className="small muted">Custom catalogue{c.built_at && c.built_at !== c.created_at ? ` · rebuilt ${day(c.built_at)}` : ""}</div></td>
+                        <div className="small muted">Custom catalogue{c.built_at && c.built_at !== c.created_at ? ` · rebuilt ${fmtWhen(c.built_at)}` : ""}</div></td>
                       <td data-label="Created by">{c.created_by || "—"}</td>
-                      <td data-label="Created" className="db-date" title={fmtWhen(c.created_at)}>{day(c.created_at)}</td>
+                      <td data-label="Created" className="db-date"><When iso={c.created_at} /></td>
                       <td data-label="Contents">{c.product_count} datasheets · {c.page_count} pages</td>
                       <td className="db-dl" data-label="Download">
                         {c.exists ? <a className="btn sm" href={`${apiUrl(`/api/dashboard/catalogue/${encodeURIComponent(c.id)}`)}?v=${encodeURIComponent(c.built_at || "")}`} title={c.file_name}><Download size={13} />PDF</a>

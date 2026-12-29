@@ -84,6 +84,8 @@ def _view(e: dict, ds: dict, me: dict) -> dict:
 @router.get("")
 def list_catalogues(request: Request):
     me = _me(request)
+    with LOCK:
+        cc.name_files(S.work)              # files saved as <id>.pdf before: named after the catalogue
     ds = catalogue_data.datasheets()
     saved = sorted(cc.load(S.work).values(), key=lambda e: e.get("created_at") or "", reverse=True)
     return {"catalogues": [_view(e, ds, me) for e in saved], "choices": _choices(ds),
@@ -137,8 +139,9 @@ def _build(progress, cid: str, name: str, cover: dict, ids: list[str], me: dict,
     items, bad = _items(ids, ds, settings)
     if not items:
         raise ValueError("None of the chosen datasheets is approved any more, so there is nothing to build.")
-    out = cc.pdf_path(S.P["output_dir"], cid)
-    part = out.with_suffix(".building.pdf")
+    with LOCK:
+        out = cc.pdf_path(S.P["output_dir"], name, cid, cc.load(S.work))     # output/_catalogues/<name>.pdf
+    part = out.parent / f".{cid}.building.pdf"
     inv, sil = catalogue_data.logos()
     res = build_catalogue_pdf(items, str(part), settings, invendis_logo=inv, silbo_logo=sil,
                               min_density=S.cfg.get("min_density", 0.86), footer_label=_footer(settings),
@@ -149,6 +152,9 @@ def _build(progress, cid: str, name: str, cover: dict, ids: list[str], me: dict,
     with LOCK:
         reg = cc.load(S.work)
         e = reg.get(cid) or {"id": cid, "created_by": _who(me), "created_at": now_iso()}
+        old = Path(e.get("pdf") or "")
+        if old.name and old.resolve() != out.resolve():
+            old.unlink(missing_ok=True)          # its earlier file (named by id, from before)
         e.update(name=name, items=[it["id"] for it in items] if not rebuild else e.get("items", ids),
                  cover=cc.clean_cover(cover), built_by=_who(me), built_at=now_iso(), pdf=str(out),
                  page_count=res["page_count"], product_count=res["product_count"],

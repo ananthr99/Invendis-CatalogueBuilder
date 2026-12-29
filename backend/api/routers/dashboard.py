@@ -19,7 +19,7 @@ from core import completed, reviews
 from core import custom_catalogues as cc
 
 from .. import audit
-from ..state import S, all_products
+from ..state import LOCK, S, all_products
 from . import catalogues, master, products
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -119,6 +119,8 @@ def dashboard():
         m["variants"].sort(key=lambda v: v["name"].lower())
     mc = master._last_build()
     built_by = (mc or {}).get("built_by") or ((_events("master.done").get("master") or [None])[-1] or {}).get("user_name")
+    with LOCK:
+        cc.name_files(S.work)              # files saved as <id>.pdf before: named after the catalogue
     saved = sorted(cc.load(S.work).values(), key=lambda e: e.get("built_at") or e.get("created_at") or "", reverse=True)
     return {"products": rows,
             "master": {"exists": bool(mc and mc.get("exists")), "pdf_name": (mc or {}).get("pdf_name"),

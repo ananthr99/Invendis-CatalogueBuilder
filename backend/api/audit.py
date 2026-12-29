@@ -16,6 +16,7 @@ import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from core.timeutil import fmt_ist
 
 BACKEND = Path(__file__).resolve().parent.parent
 DB = Path(os.environ.get("AUDIT_DB") or BACKEND / "work" / "audit_log.db")
@@ -196,10 +197,10 @@ def export_csv(**filters):
         rows = c.execute(f"SELECT * FROM audit_log{where} ORDER BY last_at DESC, id DESC", args).fetchall()
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["first time (UTC)", "last time (UTC)", "times", "user email", "user name", "action", "item id",
+    w.writerow(["first time", "last time", "times", "user email", "user name", "action", "item id",
                 "item", "summary", "details", "ip"])
     for r in rows:
-        w.writerow([r["at"], r["last_at"], r["count"], r["user_email"], r["user_name"],
+        w.writerow([fmt_ist(r["at"]), fmt_ist(r["last_at"]), r["count"], r["user_email"], r["user_name"],
                     ACTIONS.get(r["action"], r["action"]), r["entity_id"], r["entity_name"], r["summary"],
                     r["detail"] or "", r["ip"]])
     return buf.getvalue()

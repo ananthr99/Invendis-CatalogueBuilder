@@ -30,15 +30,7 @@ NAVY, NAVY_DARK, RED, TEXT, MUTED, LINE = "#000099", "#000066", "#fe0000", "#1c1
 FONT = "'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 
 
-def fmt_ist(iso: str) -> str:
-    """dd-mm-yyyy hh:mm:ss IST, as everywhere in the app (times without an offset were made in India)."""
-    try:
-        d = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
-    except ValueError:
-        return str(iso or "")
-    if d.tzinfo is None:
-        d = d.replace(tzinfo=IST)
-    return d.astimezone(IST).strftime("%d-%m-%Y %H:%M:%S IST")
+from core.timeutil import fmt_ist  # noqa: E402  dd-mm-yyyy hh:mm:ss, India time (also the audit log export)
 
 
 # ---------------------------------------------------------------- recipients

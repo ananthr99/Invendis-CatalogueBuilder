@@ -69,7 +69,7 @@ export function SettingsPage({ meta, refreshMeta, onStatus }: { meta: Meta; refr
           <div className="list-compact">
             {reg?.completed.map((e) => (
               <div key={e.id}>{e.locked !== false ? <Lock size={13} color="var(--ok)" /> : <Pencil size={13} color="var(--info)" />}
-                <b style={{ flex: 1 }}>{e.name || e.id}</b><span className="muted">{fmtWhen(e.generated_at || "").slice(0, 10)}</span><span className="muted" style={{ width: 110 }}>{tag[e.source] || ""}</span></div>
+                <b style={{ flex: 1 }}>{e.name || e.id}</b><span className="muted">{fmtWhen(e.generated_at || "")}</span><span className="muted" style={{ width: 110 }}>{tag[e.source] || ""}</span></div>
             ))}
           </div>
           {reg && reg.not_completed.length > 0 && <Field label="Mark as completed (datasheet made elsewhere)">

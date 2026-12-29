@@ -116,7 +116,7 @@ flowchart LR
 - **Downloads only after approval**: PDF and Word appear once a datasheet is approved; the last approved version
   stays available while a new version is being worked on.
 - **Approve & build** prints a pixel-exact PDF with headless Chromium and writes an editable Word version; the
-  datasheet then shows **"Approved by X on dd-mm-yyyy hh:mm:ss IST"** and is locked.
+  datasheet then shows **"Approved by X on dd-mm-yyyy hh:mm:ss"** and is locked.
 - **Master Catalogue**: design the cover and index, then merge every approved main product's datasheet into one PDF.
 - **Custom catalogues** ([§2.4](#24-how-the-master-catalogue-and-custom-catalogues-are-assembled)): choose any
   approved datasheets (variants too), put them in order, set the cover text, name it and build. Every one built is
@@ -214,7 +214,7 @@ stateDiagram-v2
 | ● **Draft**              | amber  | Edited, not approved                                              | The editor with the saved draft                                           |
 | ● **Awaiting approval**  | orange | Sent for approval. **Nobody can edit it** until approved, sent back or withdrawn | The finished datasheet, who sent it and their note; **Review** for approvers, **Withdraw** for the sender |
 | ● **Changes requested**  | red    | Sent back by the reviewers (all comments together) or management                            | The editor with a red box listing the comments, and **!** badges on the sections to fix |
-| ● **Completed**          | green  | Approved and built. **Locked**: never rebuilt by accident         | "Approved by X on dd-mm-yyyy hh:mm:ss IST", download buttons, _Next to do_ |
+| ● **Completed**          | green  | Approved and built. **Locked**: never rebuilt by accident         | "Approved by X on dd-mm-yyyy hh:mm:ss", download buttons, _Next to do_ |
 | ● **Reopened**           | blue   | Unlocked for changes after approval                               | The editor, plus downloads of the **last approved version**               |
 
 A product can also become _completed_ without being built in this app: _Settings → scan the output folder_ detects
@@ -256,7 +256,8 @@ flowchart LR
   cover's title, year, tagline, label and index heading (address and contact come from the Master Catalogue tab),
   name it and **Build catalogue**. The index groups them by category, in the order the categories first appear.
 - **Saved catalogues**: every custom catalogue built is kept (`work/custom_catalogues.json`, PDFs in
-  `output/_catalogues/`) and listed for everyone added in Settings with its name, who created it and when, and its
+  `output/_catalogues/<name>.pdf`, named as the user named the catalogue; a second one with the same name is
+  `<name> (2).pdf`; ones saved earlier as `<id>.pdf` are renamed when the list is next opened) and listed for everyone added in Settings with its name, who created it and when, and its
   size. **PDF** downloads it as `<name>.pdf`; **Start from this** fills the builder with its datasheets, order and
   cover (as a new catalogue); **Rebuild** builds it again with the latest approved versions, keeping its name, cover
   and order (a note shows when datasheets were approved again since, or aren't approved any more). The creator or
@@ -514,7 +515,7 @@ If an earlier version was approved, its PDF/Word stay downloadable meanwhile.
 │ Awaiting approval                                                        │
 │ ┌ Waiting for you (2) ─────────────────────────────────────────────────┐ │
 │ │  RVXX  [Awaiting approval ⏳]                              [Review]  │ │
-│ │  Router · sent by Priya Nair · 24-12-2026 15:42:10 IST · History     │ │
+│ │  Router · sent by Priya Nair · 24-12-2026 15:42:10     · History     │ │
 │ │  With the reviewers: 1 of 2 approved                                 │ │
 │ └──────────────────────────────────────────────────────────────────────┘ │
 │ ┌ With the reviewers (3)      (management only) ───────────────────────┐ │
@@ -640,13 +641,15 @@ flowchart LR
 - Datasheet files can't be fetched any other way: the general file route (`/api/file`) serves images only.
 - Limit: the on-screen preview can't be protected against screenshots.
 
-### 3.14 "Approved by" and IST times
+### 3.14 "Approved by" and times
 
-A completed product shows **Approved by Rahul Menon on 24-12-2026 19:25:03 IST** and who sent it.
+A completed product shows **Approved by Rahul Menon on 24-12-2026 19:25:03** and who sent it.
 
-- **Every time in the app is dd-mm-yyyy hh:mm:ss IST**, whatever time zone the viewer's PC or the server uses.
+- **Every time in the app is dd-mm-yyyy hh:mm:ss** (24-hour, India time; "IST" is not written), whatever time
+  zone the viewer's PC or the server uses. Dates always come with their time (24-hour): the Dashboard, catalogues, History,
+  the audit log and its Excel export, and emails.
 - New times are stored with their time zone (for example `2026-12-24T19:25:03+05:30`); older times without one were
-  made in India and are read as IST. (The audit log stores UTC; it is shown in IST.)
+  made in India and are read as India time. (The audit log stores UTC; it is shown in India time.)
 - A rebuild after a shared-settings change (footer, template) keeps the original approval.
 
 ### 3.15 Sending several datasheets together (group review)
@@ -1178,7 +1181,7 @@ Invendis-CatalogueBuilder/
 │  │  ├─ CustomCatalogues.tsx    Catalogues: Custom catalogues tab (builder + saved catalogues)
 │  │  ├─ SettingsPage.tsx        Settings (incl. the Email card)
 │  │  ├─ AuditPage.tsx           Audit log
-│  │  ├─ auth.tsx, api.ts        sign-in (keeps the #/… address through sign-in), API calls, IST times
+│  │  ├─ auth.tsx, api.ts        sign-in (keeps the #/… address through sign-in), API calls, India times
 │  │  └─ components/             preview (with zoom / full screen), table editor (row markers), icon picker, logo
 │  │                             library, VariantsPanel (create variants), GroupSend (send several together)
 │  ├─ public/                    logo, favicons
@@ -1341,11 +1344,11 @@ story in readable form, open its **History** page instead ([§5.12](#512-history
 ┌───────┬─────────────────────────┬──────────────┬─────────────────────┬──────────┬──────────────────────────────┐
 │ SL.NO │ WHEN                    │ WHO          │ ACTION              │ PRODUCT  │ DETAILS                      │
 ├───────┼─────────────────────────┼──────────────┼─────────────────────┼──────────┼──────────────────────────────┤
-│     1 │ 24-12-2026 19:25:03 IST │ Rahul Menon  │ [Approved & built]  │ RVXX     │ Built RVXX_Datasheet.pdf …   │
-│     2 │ 24-12-2026 19:25:04 IST │ (email)      │ [Email sent]        │ RVXX     │ Approved: RVXX → priya@…     │
-│     3 │ 24-12-2026 15:42:10 IST │ Priya Nair   │ [Sent for approval] │ RVXX     │ To rahul@…                   │
+│     1 │ 24-12-2026 19:25:03     │ Rahul Menon  │ [Approved & built]  │ RVXX     │ Built RVXX_Datasheet.pdf …   │
+│     2 │ 24-12-2026 19:25:04     │ (email)      │ [Email sent]        │ RVXX     │ Approved: RVXX → priya@…     │
+│     3 │ 24-12-2026 15:42:10     │ Priya Nair   │ [Sent for approval] │ RVXX     │ To rahul@…                   │
 └───────┴─────────────────────────┴──────────────┴─────────────────────┴──────────┴──────────────────────────────┘
- Showing 1–25 of 412 · newest first · times in IST   Rows per page [25 ▾]   « ‹ 1 2 [3] 4 5 … 17 › »   Go to [  ]
+ Showing 1–25 of 412 · newest first   Rows per page [25 ▾]   « ‹ 1 2 [3] 4 5 … 17 › »   Go to [  ]
 ```
 
 | Recorded         | Examples                                                                                                                                                 |
@@ -1762,7 +1765,7 @@ More server-side cases: [docs/DEPLOY_LINUX.md §7](docs/DEPLOY_LINUX.md#7-when-s
 | **Awaiting approval**             | Status while a submission is with its reviewers or management                                                                |
 | **Changes requested**             | Status after it was sent back with comments                                                           |
 | **Withdraw**                      | Take a submission back before it is reviewed                                                                   |
-| **Approved / completed**          | Built and delivered, with "Approved by … on … IST". Locked until reopened                                      |
+| **Approved / completed**          | Built and delivered, with "Approved by … on …". Locked until reopened                                      |
 | **Last approved version**         | The approved files that stay downloadable while a new version is being worked on                               |
 | **Source difference (conflict)**  | A value that differs between the website JSON and the Master PDF. The editor picks one                         |
 | **Density**                       | How compressed the page is. Lowered automatically, down to `min_density`, so that the content fits on one page |

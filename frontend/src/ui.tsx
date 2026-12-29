@@ -14,6 +14,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { fmtWhen } from "./api";
 import type { Status } from "./api";
 
 // ------------------------------------------------------------------ toasts + confirm dialog (app-wide)
@@ -309,4 +310,14 @@ export function Drop({
       />
     </div>
   );
+}
+
+/** A date and time, "dd-mm-yyyy hh:mm:ss" (24-hour, India time). In narrow table cells it wraps only between the date and
+ *  the time. */
+export function When({ iso }: { iso?: string | null }) {
+  if (!iso) return null;
+  const s = fmtWhen(iso);
+  const i = s.indexOf(" ");
+  if (i < 0) return <>{s}</>;
+  return <span className="when-dt"><span>{s.slice(0, i)}</span> <span>{s.slice(i + 1)}</span></span>;
 }
