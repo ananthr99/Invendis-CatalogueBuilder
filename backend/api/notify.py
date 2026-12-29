@@ -116,7 +116,7 @@ def _page(*, tone: str, label: str, heading: str, intro: str, product: str, cate
 <tr><td style="background:{NAVY};height:6px;border-radius:12px 12px 0 0;font-size:0;line-height:0">&nbsp;</td></tr>
 <tr><td style="padding:16px 32px 14px;border-bottom:1px solid {LINE}">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-<td style="vertical-align:middle"><img src="cid:invendis-logo" width="114" height="40" alt="Invendis - Invent, Discover." style="display:block;border:0;outline:none;width:114px;height:40px;font-family:Georgia,'Times New Roman',serif;font-size:22px;font-weight:700;color:{NAVY}"></td>
+<td style="vertical-align:middle"><img src="cid:invendis-logo" width="152" height="54" alt="Invendis - Invent, Discover." style="display:block;border:0;outline:none;width:152px;height:54px;font-family:Georgia,'Times New Roman',serif;font-size:22px;font-weight:700;color:{NAVY}"></td>
 <td align="right" style="vertical-align:middle;font-family:{FONT};font-size:11px;font-weight:700;color:{MUTED};letter-spacing:.12em;text-transform:uppercase">Datasheet&nbsp;Builder</td>
 </tr></table></td></tr>
 
