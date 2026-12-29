@@ -19,6 +19,7 @@ import { NewProductWizard } from "./NewProductWizard";
 import { SettingsPage } from "./SettingsPage";
 import { MasterPage } from "./MasterPage";
 import { AuditPage } from "./AuditPage";
+import { HistoryPage } from "./HistoryPage";
 import { Alert, useUI } from "./ui";
 import { useAuth, type User, type Role } from "./auth";
 
@@ -45,7 +46,8 @@ type View =
   | "review-group"
   | "master"
   | "settings"
-  | "audit";
+  | "audit"
+  | "history";
 const FILTERS: [string, string, (s: Status) => boolean][] = [
   ["all", "All", () => true],
   ["todo", "To do", (s) => s === "new" || s === "draft" || s === "changes"],
@@ -60,6 +62,7 @@ function readHash(): { view: View; pid: string | null } {
     return { view: h, pid: null };
   if (h.startsWith("review-group/")) return { view: "review-group", pid: h.slice(13) }; // #/review-group/<group id>
   if (h.startsWith("review/")) return { view: "review", pid: h.slice(7) }; // #/review/<product id>
+  if (h.startsWith("history/")) return { view: "history", pid: h.slice(8) }; // #/history/<product id>
   if (h === "audit" || h.startsWith("audit/"))
     return { view: "audit", pid: h.slice(6) || null }; // #/audit/<product id>
   return { view: "products", pid: h.startsWith("p/") ? h.slice(2) : null };
@@ -141,7 +144,7 @@ export default function App() {
         ? pid
           ? `/p/${pid}`
           : "/"
-        : (view === "audit" || view === "review") && pid
+        : (view === "audit" || view === "review" || view === "history") && pid
           ? `/${view}/${pid}`
           : `/${view}`;
   };
@@ -313,7 +316,7 @@ export default function App() {
             <span className="nav-label">Settings</span>
           </button>
           <button
-            className={route.view === "audit" ? "on" : ""}
+            className={route.view === "audit" || route.view === "history" ? "on" : ""}
             onClick={() => go("audit")}
             title="Audit log"
           >
@@ -590,6 +593,10 @@ export default function App() {
               refreshMeta={refreshMeta}
               onStatus={refreshList}
             />
+          )}
+          {route.view === "history" && route.pid && (
+            <HistoryPage key={route.pid} pid={route.pid} onBack={() => history.back()}
+              openProduct={(id) => go("products", id)} />
           )}
           {route.view === "audit" && (
             <AuditPage

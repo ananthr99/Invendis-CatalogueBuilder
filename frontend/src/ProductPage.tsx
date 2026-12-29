@@ -1281,7 +1281,7 @@ function LastChange({ pid, refresh }: { pid: string; refresh: string }) {
       ) : (
         "No recorded changes yet · "
       )}
-      <a href={`#/audit/${encodeURIComponent(pid)}`}>History</a>
+      <a href={`#/history/${encodeURIComponent(pid)}`}>History</a>
     </div>
   );
 }

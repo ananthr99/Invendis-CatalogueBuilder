@@ -363,6 +363,25 @@ def _save_variant_draft(vid, rec):
              "changed": variants.changed_parts(ov)}, sections if changed else [])
 
 
+@router.get("/{pid}/history")
+def history(pid: str):
+    """One datasheet's story for its History page: every audit entry about it (oldest first: created, edited,
+    sent for review and to whom, each reviewer's answer, edits during review, final approval, downloads,
+    emails) and where it stands now."""
+    try:
+        name = _name(pid)
+    except Exception:                       # deleted since: its history is still worth reading
+        name = pid
+    rows = audit.query(limit=5000, entity_id=pid)["items"]
+    rows.reverse()
+    entry = completed.load(S.work).get(pid) or {}
+    return {"id": pid, "name": name, "status": S.store.status(pid) if pid in all_products() else "deleted",
+            "variant_of": (all_products().get(pid) or {}).get("parent_name"),
+            "review": reviews.get(S.work, pid), "approval": entry.get("approval"),
+            "events": [{k: r[k] for k in ("id", "at", "last_at", "count", "user_email", "user_name", "action",
+                                         "action_label", "summary", "detail")} for r in rows]}
+
+
 @router.get("/{pid}/lock")
 def lock_status(pid: str, request: Request):
     """Who is editing this datasheet: {"editing_by": {"email", "name", "since"} or None, "mine": bool}."""

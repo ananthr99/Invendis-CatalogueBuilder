@@ -233,7 +233,7 @@ function Row({
         </div>
         <div className="small muted">
           {it.cat || "No category"} · sent{mine ? "" : <> by <b>{it.by.name}</b></>}{" "}
-          · {fmtWhen(it.at)}
+          · {fmtWhen(it.at)} · <a href={`#/history/${encodeURIComponent(it.id)}`}>History</a>
         </div>
         {it.state === "changes" && r ? (
           <div className="small appr-changes">
@@ -472,6 +472,7 @@ export function ReviewScreen({
             <div className="small muted" style={{ marginTop: 4 }}>
               {data.cat}
               {data.variant && <> · variant of <b>{data.variant.parent_name}</b> ({Object.entries(data.variant.attrs).map(([k, v]) => `${k}: ${v || "—"}`).join(" · ")})</>}
+              {" "}· <a href={`#/history/${encodeURIComponent(pid)}`}>History</a>
             </div>
           </div>
         </div>
