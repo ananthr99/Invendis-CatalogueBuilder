@@ -23,9 +23,9 @@ with a cover page and a clickable index.
 </tr>
 </table>
 
-> **Release status.** The live server runs branch `main`. The two-stage review, the Dashboard and the History page
-> were built on branch `feature/review-flow` and go live when it is merged into `main` and deployed (see
-> [§19 Roadmap](#19-roadmap-and-pending-work)). This README describes the app **with** them.
+> **Release status.** The live server runs `main`. The two-stage review, the Dashboard and the History page are in
+> `main` and go live with the next deploy (see [§19 Roadmap](#19-roadmap-and-pending-work)). This README describes
+> the app **with** them.
 
 ---
 
@@ -1709,9 +1709,9 @@ flowchart LR
 | ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1–6                      | Done    | Roles · send for approval · review & request changes · approved-only downloads · approved by (IST) · emails · audit log pagination                                   |
 | Variant datasheets       | Done    | V1 variants in the app · V2 inheritance markers · V3 pre-fill · no ordering on variants · V4 individual approval · V5 group approval · V6 main product changed → needs update · V7 batch rebuild + docs. Also: preview zoom, full-width pages |
-| Two-stage review         | Done (branch `feature/review-flow`) | Reviewer role · reviewer picker · all reviewers then management · approvals kept on re-send · editing during review, one at a time · change reviewers, approve anyway · what changed since it was sent back · History page · Dashboard for everyone at Invendis |
+| Two-stage review         | Done    | Reviewer role · reviewer picker · all reviewers then management · approvals kept on re-send · editing during review, one at a time · change reviewers, approve anyway · what changed since it was sent back · History page · Dashboard for everyone at Invendis |
 | 7. Existing products     | Pending | The 53 current products become _Awaiting approval_, with **one summary email per approver**. Decision pending: whether their current files stay downloadable until re-approved |
-| 8. Server and release    | In progress | Done: `ADMIN_EMAILS`, the shared mailbox, Mail.Send, the certificate, Graph email tested. Left: merge `feature/review-flow` into `main` and deploy; tick reviewers and management in Settings; check Azure _Assignment required_ is off for the Dashboard; test the flow with `MAIL_REDIRECT_TO`, then remove it |
+| 8. Server and release    | In progress | Done: `ADMIN_EMAILS`, the shared mailbox, Mail.Send, the certificate, Graph email tested. Left: deploy; tick reviewers and management in Settings; check Azure _Assignment required_ is off for the Dashboard; test the flow with `MAIL_REDIRECT_TO`, then remove it |
 
 **IT:** the shared mailbox, Mail.Send, the certificate and the access policy are done (§4.5). For the Dashboard,
 the enterprise application must not require user assignment. Optional: an internal DNS name (suggested
