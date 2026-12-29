@@ -2739,6 +2739,7 @@ a.btn.primary {
   .audit-tbl tr.arow td { display: block; border: 0; padding: 0 !important; min-width: 0; width: auto !important; }
   .audit-tbl tr.arow td.sl { display: none; }
   .audit-tbl tr.arow td.details { grid-column: 1 / -1; }
+  .audit-tbl tr.arow td.when small { white-space: normal; }
   .audit-tbl tr.arow td[data-label]::before { content: attr(data-label); display: block; font-size: 10.5px; font-weight: 700;
     color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 2px; }
   .audit-tbl tr.detail, .audit-tbl tr.detail td { display: block; width: 100%; }
@@ -2758,3 +2759,27 @@ a.btn.primary {
   .viewer-shell .nav button .nav-label { display: inline; }
   .viewer-shell .user-box .signout { display: inline-flex; }
 }
+
+/* Audit log: what changed, in words (AuditPage.tsx) */
+.chg-list { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12.5px; line-height: 1.45; }
+.chg-list li { overflow-wrap: anywhere; }
+.chg-old { color: #9b1c1c; text-decoration: line-through; text-decoration-color: color-mix(in srgb, #9b1c1c 45%, transparent); }
+.chg-new { color: #11643a; }
+.chg-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.chg-tbl th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 6px 8px; background: #f7f9fc; }
+.chg-tbl td { padding: 6px 8px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; white-space: pre-line; }
+.chg-tbl td.chg-old { text-decoration: none; }
+.chg-tbl td:first-child { white-space: nowrap; color: var(--muted); }
+.kv-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 0; font-size: 12.5px; }
+.kv-list dt { color: var(--muted); font-weight: 600; }
+.kv-list dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .chg-tbl thead { display: none; }
+  .chg-tbl tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border-top: 1px solid var(--line); }
+  .chg-tbl td { border: 0; }
+  .chg-tbl td:first-child, .chg-tbl td:nth-child(2) { white-space: normal; }
+  .kv-list { grid-template-columns: minmax(0, 1fr); }
+  .kv-list dd { margin-bottom: 4px; }
+}
+.hist-changes { margin-top: 3px; }
+.hist-changes .chg-list { margin-top: 2px; }

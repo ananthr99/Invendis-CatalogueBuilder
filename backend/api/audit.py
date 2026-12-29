@@ -116,6 +116,16 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def merge_changes(old: list, new: list, limit: int = 120) -> list:
+    """Edits folded into one audit row: each change keeps its first "before" and its latest "after"; changes that
+    went back to how they were are dropped."""
+    out = {(c.get("part"), c.get("what")): dict(c) for c in old}
+    for c in new:
+        k = (c.get("part"), c.get("what"))
+        out[k] = {**c, "before": out[k].get("before")} if k in out else dict(c)
+    return [c for c in out.values() if c.get("before") != c.get("after")][:limit]
+
+
 def log(action, entity="", entity_id="", entity_name="", summary="", detail=None, user=None, merge=False):
     """Record one action. user defaults to whoever is making the current request.
     merge=True: fold into this person's previous row for the same action + entity if it is recent."""
@@ -136,6 +146,8 @@ def log(action, entity="", entity_id="", entity_name="", summary="", detail=None
                     new = detail or {}
                     if "changed" in new:
                         new = {**old, **new, "changed": sorted(set(old.get("changed", [])) | set(new["changed"]))}
+                    if "changes" in new:          # several autosaves in one row: first "before", latest "after"
+                        new["changes"] = merge_changes(old.get("changes") or [], new["changes"])
                     c.execute("UPDATE audit_log SET last_at=?, count=count+1, detail=?, summary=? WHERE id=?",
                               (now, json.dumps(new), summary or row["summary"], row["id"]))
                     return
@@ -191,6 +203,36 @@ def query(limit=50, offset=0, **filters):
             "actions": [{"key": k, "label": v} for k, v in ACTIONS.items()]}
 
 
+KEY_NAMES = {"pdf": "PDF", "docx": "Word", "density": "Text size", "overflow_px": "Overflow (px)",
+             "requested_by": "Requested by", "group": "Group request", "items": "Datasheets", "left_out": "Left out",
+             "page_count": "Pages", "product_count": "Products", "pdf_name": "PDF"}
+
+
+def detail_text(raw) -> str:
+    """The details in words for the Excel export: one change per line ("Hardware table · RAM: 128MB -> 256MB"),
+    then any other details as "Name: value"."""
+    try:
+        d = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return str(raw or "")
+    if not isinstance(d, dict):
+        return "" if d is None else str(d)
+    val = lambda v: ", ".join(map(str, v)) if isinstance(v, list) else str(v)  # noqa: E731
+    lines = []
+    for c in d.get("changes") or []:
+        if c.get("part") == "Moved row":
+            lines.append(f"{c.get('what')} moved from {c.get('before')} to {c.get('after')}")
+            continue
+        head = c.get("part", "") + (f" · {c['what']}" if c.get("what") and c.get("what") != c.get("part") else "")
+        b, a = c.get("before"), c.get("after")
+        lines.append(f"{head} = {a}" if b is None else f"{head} (was {b})" if a is None else f"{head}: {b} -> {a}")
+    for k, v in d.items():
+        if k == "changes" or (k == "changed" and d.get("changes")) or v in (None, "", []):
+            continue
+        lines.append(f"{'Parts changed' if k == 'changed' else KEY_NAMES.get(k) or k.replace('_', ' ').capitalize()}: {val(v)}")
+    return "\n".join(lines)
+
+
 def export_csv(**filters):
     where, args = _where(**filters)
     with _lock, _conn() as c:
@@ -202,5 +244,5 @@ def export_csv(**filters):
     for r in rows:
         w.writerow([fmt_ist(r["at"]), fmt_ist(r["last_at"]), r["count"], r["user_email"], r["user_name"],
                     ACTIONS.get(r["action"], r["action"]), r["entity_id"], r["entity_name"], r["summary"],
-                    r["detail"] or "", r["ip"]])
+                    detail_text(r["detail"]), r["ip"]])
     return buf.getvalue()

@@ -1012,11 +1012,16 @@ product page, on the review screen, or in Awaiting approval. It tells its story 
 
 - **Summary:** created by / when (or _imported_), last approved by / when, where it stands now, number of review
   rounds.
+- **Changes since the last approval:** everything different in the datasheet now, compared with its last approved
+  version (never approved: with how it started from the sources), change by change: _Hardware table · RAM:
+  1 GB DDR4 → 2 GB DDR4_, rows added / removed, rows moved between tables, the changed part of long texts.
+- **Every edit and every approval lists what it changed:** an edit (its saves together), and an approval compared
+  with the previous approved version. Edits saved before this was added only name the sections they touched.
 - **Review rounds** (newest first; the colour shows how each ended: approved, sent back, withdrawn, open): _Sent for
   review_ to whom (and whose approval was kept), each reviewer's answer with the **sections they checked** or their
   comments, edits during review and approval resets, reviewer changes, _Every reviewer approved_, and the final
   approval (with the files), _Approve anyway_ (with the reason), sent back (with the comments) or withdrawn.
-- **Outside rounds:** created, reopened, edits (merged: _Edited (11 saves): Physical & use cases, Software_),
+- **Outside rounds:** created, reopened, edits (merged: _Edited (11 saves)_ with its changes),
   images, discards, variants created or rebuilt, taking over editing.
 - **Filters:** Edits (on), **Emails** (off; each email shows under the step that sent it), Downloads (off).
   **Export (CSV)** for that datasheet, and a link to its raw audit log entries.
@@ -1359,14 +1364,24 @@ story in readable form, open its **History** page instead ([§5.12](#512-history
 | Email            | **email sent**, **email failed** (with the reason), test email                                                                                           |
 | Workspace        | batch rebuilds, shared footer changes (old → new values), logos added/deleted, datasheets marked completed, failed background jobs                       |
 | Master Catalogue | settings saved, builds, downloads                                                                                                                        |
+| Custom catalogues | built, rebuilt, downloaded, deleted                                                                                                                     |
 
-- **Columns:** Sl.No (1 = newest, continuing across pages), When (IST), Who, Action, Product (link, plus _only this
+- **Columns:** Sl.No (1 = newest, continuing across pages), When, Who, Action, Product (link, plus _only this
   product_ to filter), Details. Click a row for everything else (first/last time, item id, IP address, full detail).
+- **Details in words.** An edit lists **what changed**: _Hardware table · RAM: 1 GB DDR4 → 2 GB DDR4_,
+  _Software table · row added: VPN = WireGuard_, _row removed: PPTP (was Yes)_, _Remote Management moved from
+  Software table to Management Function table_, or the changed part of a long text (_…dependable connectivity.
+  Extra sentence._). The row shows the first three; opened, every change as **Part · What · Before · After**, and
+  other details (files built, reviewers, emails …) as labelled lines instead of raw data. The Excel export has the
+  same, one change per line. **Approved & built** lists what the approval changed since the previous approved
+  version. Edits saved before this was added only name the sections they changed; opening one shows what is
+  different now from the last approved version instead.
 - **Pagination:** first / previous / numbered pages / next / last, **rows per page** 25, 50 or 100 (remembered),
   and **Go to page**.
 - **Filters:** search, person, action (single or group), product and dates. **Export to Excel (CSV)**.
 - Autosave runs every few seconds, so one person's edits to one product within 30 minutes are merged into one
-  "Edited" row (number of saves, first and last time, sections changed).
+  "Edited" row (number of saves, first and last time); its changes add up: each keeps its first _before_ and latest
+  _after_, and a change that was undone drops out.
 - Stored in `backend/work/audit_log.db` (SQLite, path set by `AUDIT_DB`), times in UTC. Entries can't be edited or
   deleted from the app.
 

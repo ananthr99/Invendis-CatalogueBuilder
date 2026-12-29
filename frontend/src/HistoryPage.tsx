@@ -11,6 +11,7 @@ import { Alert, Card, Pill } from "./ui";
 import { nameOf } from "./components/ReviewerPicker";
 import { stageText } from "./components/ReviewProgress";
 import { STEP_FIELDS, stepOf } from "./editor/inherit";
+import { Change, ChangeList, ChangesSinceApproval } from "./components/Changes";
 
 type Ev = {
   id: number; at: string; last_at: string; count: number; user_email: string; user_name: string;
@@ -71,7 +72,7 @@ function lines(ev: Ev): string[] {
     case "product.review_ok": return [`Checked: ${sections(d.sections)}`, ...(d.comment ? [`Comment: ${d.comment}`] : [])];
     case "product.review_changes": return comments(d.comments, d.general);
     case "product.changes": return comments(d.comments, d.general);
-    case "product.edit": return d.changed?.length ? [`Changed: ${sections(d.changed)}`] : [];
+    case "product.edit": return d.changes?.length ? [] : d.changed?.length ? [`Changed: ${sections(d.changed)} (details weren't recorded for edits this old)`] : [];
     case "product.reviewers": return [...(d.added?.length ? [`Added: ${names(d.added)}`] : []), ...(d.removed?.length ? [`Taken off: ${names(d.removed)}`] : [])];
     case "product.approve_anyway": return [`Without waiting for: ${names(d.waiting_for) || "nobody"}`, `Reason: ${d.reason}`];
     case "product.approve": return d.pdf ? [`Files: ${d.pdf}${d.docx ? `, ${d.docx}` : ""}`] : [ev.summary];
@@ -138,6 +139,12 @@ function Item({ ev, mails, inRound = true }: { ev: Ev; mails: Ev[]; inRound?: bo
           <span className="small muted"> · {fmtWhen(ev.at)}{ev.count > 1 && ev.last_at !== ev.at ? ` – ${fmtWhen(ev.last_at)}` : ""}</span>
         </div>
         {lines(ev).map((l, i) => <div key={i} className="small hist-line">{l}</div>)}
+        {Array.isArray(ev.detail?.changes) && ev.detail.changes.length > 0 && (
+          <div className="hist-changes">
+            {ev.action !== "product.edit" && <div className="small muted">What {ev.action.endsWith("approve") ? "this approval changed" : "changed"} since the previous approved version:</div>}
+            <ChangeList changes={ev.detail.changes as Change[]} />
+          </div>
+        )}
         {mails.map((m) => (
           <div key={m.id} className={`small hist-mail ${m.action === "mail.failed" ? "fail" : ""}`}>
             <Mail size={11} style={{ verticalAlign: -1 }} /> {m.action === "mail.failed" ? "Email failed: " : "Email: "}{m.summary}
@@ -195,6 +202,13 @@ export function HistoryPage({ pid, onBack, openProduct }: { pid: string; onBack:
             <div><span className="small muted">Review rounds</span><div>{rounds}</div></div>
           </div>
         </Card>
+
+        {data.status !== "deleted" && (
+          <Card title="Changes since the last approval"
+            sub="Everything that is different in the datasheet now, compared with its last approved version.">
+            <ChangesSinceApproval pid={pid} table={false} />
+          </Card>
+        )}
 
         <div className="row hist-filters">
           <label className="check small"><input type="checkbox" checked={edits} onChange={(e) => setEdits(e.target.checked)} />Edits</label>

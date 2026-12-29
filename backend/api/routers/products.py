@@ -1,11 +1,12 @@
 """Products: list + status, the editor record, autosave, approve & build, lock/reopen, images, new products."""
+import copy
 import json
 from pathlib import Path
 
 from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from core import completed, custom_products, record_diff, reviews, variants
+from core import compliance, completed, custom_products, record_diff, reviews, variants
 from core.docx_export import build_docx
 from core.render import build_catalogue, safe_name
 from core.sources import content_key, find_images
@@ -164,6 +165,31 @@ def _edited_during_review(pid, j, me, fields):
 
 # sections an approver can comment on (the editor's step names; "general" is separate)
 REVIEW_SECTIONS = ("header", "tiles", "hardware", "software", "management", "ordering", "physical", "compliance", "footer", "layout")
+
+
+def _approved_record(pid):
+    """The last approved version of a datasheet as a full record (a variant: its main product's approved record +
+    its approved overrides), or None when it was never approved in the app."""
+    try:
+        if variants.is_variant(pid):
+            doc = S.store.approved(pid)
+            if not doc:
+                return None
+            return variant_record(pid, parent_base(variants.parent_of(pid)), doc.get("overrides") or {})
+        rec = S.store.approved(pid)
+        return compliance.normalize(copy.deepcopy(rec), S.cfg) if rec else None
+    except Exception as e:  # noqa: BLE001
+        print(f"approved record of {pid} failed: {e}")
+        return None
+
+
+def _audit_changes(before, after):
+    """What a save changed, in words, for the audit log (never fails the save)."""
+    try:
+        return record_diff.audit_changes(before, after)
+    except Exception as e:  # noqa: BLE001
+        print(f"audit change list failed: {e}")
+        return []
 
 
 def _changed_sections(new, old):
@@ -338,8 +364,8 @@ def save_draft(pid: str, request: Request, rec: dict = Body(...)):
                 rec["updated"] = now_iso()
                 rec["status"] = "draft"
                 S.store.save_draft(rec)
-                audit.log("product.edit", "product", pid, rec.get("name") or _name(pid),
-                          "Draft saved", {"changed": sections}, merge=True)
+                audit.log("product.edit", "product", pid, rec.get("name") or _name(pid), "Draft saved",
+                          {"changed": sections, "changes": _audit_changes(cur or fresh_record(j), rec)}, merge=True)
             out = {"saved": changed, "status": S.store.status(pid), "updated": rec.get("updated")}
         if out["saved"]:
             edit_locks.acquire(pid, me)
@@ -360,7 +386,10 @@ def _save_variant_draft(vid, rec):
     if changed:
         S.store.save_draft(doc)
         sections = sorted(k for k in set(ov) | set(cur_ov or {}) if ov.get(k) != (cur_ov or {}).get(k))
-        audit.log("product.edit", "product", vid, _name(vid), "Draft saved", {"changed": sections}, merge=True)
+        base = parent_base(parent)
+        audit.log("product.edit", "product", vid, _name(vid), "Draft saved",
+                  {"changed": sections, "changes": _audit_changes(variant_record(vid, base, cur_ov or {}),
+                                                                  variant_record(vid, base, ov))}, merge=True)
     return ({"saved": changed, "status": S.store.status(vid), "updated": doc["updated"] if changed else None,
              "changed": variants.changed_parts(ov)}, sections if changed else [])
 
@@ -405,6 +434,23 @@ def history(pid: str):
             "review": reviews.get(S.work, pid), "approval": entry.get("approval"),
             "events": [{k: r[k] for k in ("id", "at", "last_at", "count", "user_email", "user_name", "action",
                                          "action_label", "summary", "detail")} for r in rows]}
+
+
+@router.get("/{pid}/changes-since-approval")
+def changes_since_approval(pid: str):
+    """What the datasheet's current version changes compared with its last approved version (History, and audit
+    entries saved before edits recorded their changes). Never approved: compared with how it started (the sources).
+    -> {"basis": "approved" | "sources", "approved_at", "changes": [{part, what, before, after}]}"""
+    j = get_product(pid)
+    before = _approved_record(pid)
+    entry = completed.load(S.work).get(pid) or {}
+    basis = "approved"
+    if before is None:
+        basis = "sources"
+        before = fresh_record(j) if not variants.is_variant(pid) else None
+    changes = record_diff.audit_changes(before, working_record(pid), limit=300) if before else []
+    return {"basis": basis, "approved_at": (entry.get("approval") or {}).get("at") or entry.get("generated_at"),
+            "changes": changes}
 
 
 @router.get("/{pid}/lock")
@@ -483,6 +529,7 @@ def _approve_one(pid, me, rec, force=False):
         out_dir = Path(S.P["output_dir"]) / safe_name(base) / "variants" / safe_name(rec)
     else:
         out_dir = Path(S.P["output_dir"]) / safe_name(rec)
+    before = _approved_record(pid)          # the previous approved version: what this approval changes
     info = build_catalogue(rec, S.cfg, out_dir, master=not is_var)
     info["docx"] = build_docx(rec, S.cfg, out_dir, info)
     with LOCK:
@@ -512,7 +559,9 @@ def _approve_one(pid, me, rec, force=False):
     audit.log("product.approve", "product", pid, rec["name"], f"Built {Path(info['pdf']).name} and Word",
               {"pdf": Path(info["pdf"]).name, "docx": Path(info["docx"]).name,
                "density": info.get("density", 1), "overflow_px": info.get("overflow_px", 0),
-               "requested_by": rv["by"]["email"] if rv else None, "group": (rv or {}).get("group")})
+               "requested_by": rv["by"]["email"] if rv else None, "group": (rv or {}).get("group"),
+               # what changed since the previous approved version (none: the first approval)
+               **({"changes": _audit_changes(before, rec)} if before else {})})
     return ({"density": info.get("density", 1), "overflow_px": info.get("overflow_px", 0),
              "pdf_name": Path(info["pdf"]).name, "docx_name": Path(info["docx"]).name}, S.store.status(pid))
 

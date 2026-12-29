@@ -1,8 +1,9 @@
 // Audit log: who did what, and when. Read-only; every signed-in editor can open it.
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Download, Loader2, RefreshCw, Search, X } from "lucide-react";
-import { api, apiUrl, fmtWhen } from "./api";
+import { api, apiUrl, fmtWhen, sectionLabel } from "./api";
 import { Alert, Field } from "./ui";
+import { Change, ChangeLine, ChangesSinceApproval, ChangeTable } from "./components/Changes";
 
 interface Entry {
   id: number; at: string; last_at: string; count: number; user_email: string; user_name: string;
@@ -22,7 +23,69 @@ function pageList(cur: number, pages: number): number[] {
 }
 const GROUPS: [string, string][] = [
   ["product.", "All product actions"], ["auth.", "Sign-ins and sign-outs"], ["master.", "Master Catalogue"],
+  ["catalogue.", "Custom catalogues"],
 ];
+
+// ---- details in words (instead of the raw data)
+const FIELD_NAMES: Record<string, string> = {
+  management: "Management Function", physical: "Physical & use cases", use_cases: "Use cases", badges: "Highlights",
+  ordering_mode: "Ordering table / image", ordering_image: "Ordering image", placement: "Section placement",
+  density: "Text size", order: "Position", eyebrow: "Red labels", bar_title: "Header bar title",
+  category_plural: "Header bar category", ip_rating: "IP rating", image: "Product image",
+};
+const KEY_NAMES: Record<string, string> = {
+  pdf: "PDF", docx: "Word", density: "Text size", overflow_px: "Overflow (px)", requested_by: "Requested by",
+  group: "Group request", items: "Datasheets", left_out: "Left out", to: "To", cc: "Cc", subject: "Subject",
+  error: "Error", reviewers: "Reviewers", sections: "Sections", comment: "Comment", reason: "Reason", note: "Note",
+  page_count: "Pages", product_count: "Products", categories: "Categories", pdf_name: "PDF", built_at: "Built",
+};
+const fieldName = (k: string) => FIELD_NAMES[k] || sectionLabel(k).replace(/^./, (c) => c.toUpperCase());
+const keyName = (k: string) => KEY_NAMES[k] || k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const val = (v: any): string =>
+  v == null || v === "" ? "—" : typeof v === "boolean" ? (v ? "yes" : "no")
+  : Array.isArray(v) ? v.map(val).join(", ")
+  : typeof v === "object" ? Object.entries(v).map(([k, x]) => `${keyName(k)}: ${val(x)}`).join("; ") : String(v);
+
+/** The Details column: the summary, then what changed (the first few) or which parts changed. */
+function DetailSummary({ e }: { e: Entry }) {
+  const ch: Change[] = Array.isArray(e.detail?.changes) ? e.detail.changes : [];
+  const parts: string[] = Array.isArray(e.detail?.changed) ? e.detail.changed : [];
+  return (
+    <>
+      {e.summary}
+      {ch.length > 0 ? (
+        <ul className="chg-list">
+          {ch.slice(0, 3).map((c, i) => <li key={i}><ChangeLine c={c} /></li>)}
+          {ch.length > 3 && <li className="muted">+ {ch.length - 3} more change{ch.length - 3 === 1 ? "" : "s"} (click the row)</li>}
+        </ul>
+      ) : parts.length > 0 && <div>{parts.map((c) => <span key={c} className="chg">{fieldName(c)}</span>)}</div>}
+    </>
+  );
+}
+
+/** The opened row: every change as Before → After, and any other details as labelled lines. */
+function DetailFull({ e }: { e: Entry }) {
+  const d = e.detail;
+  if (!d || typeof d !== "object") return <span className="small muted">{d ? String(d) : "No further details."}</span>;
+  const ch: Change[] = Array.isArray(d.changes) ? d.changes : [];
+  const rest = Object.entries(d).filter(([k, v]) => k !== "changes" && !(k === "changed" && ch.length) && v != null && v !== "");
+  return (
+    <div className="stack" style={{ gap: 10 }}>
+      {ch.length > 0 && <ChangeTable changes={ch} />}
+      {!ch.length && e.action === "product.edit" && e.entity === "product" && e.entity_id && (
+        <ChangesSinceApproval pid={e.entity_id}
+          intro="This edit was saved before the log recorded each change, so only the sections it touched are known." />
+      )}
+      {rest.length > 0 && (
+        <dl className="kv-list">
+          {rest.map(([k, v]) => <Fragment key={k}><dt>{k === "changed" ? "Parts changed" : keyName(k)}</dt>
+            <dd>{k === "changed" && Array.isArray(v) ? v.map(fieldName).join(", ") : val(v)}</dd></Fragment>)}
+        </dl>
+      )}
+      {!ch.length && !rest.length && e.action !== "product.edit" && <span className="small muted">No further details.</span>}
+    </div>
+  );
+}
 
 /** Local calendar day -> UTC ISO bound for the API. */
 const dayStart = (d: string) => (d ? new Date(`${d}T00:00:00`).toISOString() : "");
@@ -146,16 +209,14 @@ export function AuditPage({ product, names, onProduct, openProduct }: {
                           : e.entity === "product" && e.entity_name ? e.entity_name
                           : <span className="muted">—</span>}
                         </td>
-                        <td className="details" data-label="Details">{e.summary}
-                          {Array.isArray(e.detail?.changed) && e.detail.changed.length > 0 && <div>{e.detail.changed.map((c: string) => <span key={c} className="chg">{c}</span>)}</div>}
-                        </td>
+                        <td className="details" data-label="Details"><DetailSummary e={e} /></td>
                       </tr>
                       {open === e.id && (
                         <tr className="detail"><td colSpan={6}>
                           <div className="small muted" style={{ marginBottom: 6 }}>
                             First: {fmtWhen(e.at)} · Last: {fmtWhen(e.last_at)} · Action key <span className="kbd">{e.action}</span>{e.entity_id && <> · Item id <span className="kbd">{e.entity_id}</span></>}{e.ip && <> · IP {e.ip}</>}
                           </div>
-                          {e.detail ? <pre>{JSON.stringify(e.detail, null, 2)}</pre> : <span className="small muted">No further details.</span>}
+                          <DetailFull e={e} />
                         </td></tr>
                       )}
                     </Fragment>

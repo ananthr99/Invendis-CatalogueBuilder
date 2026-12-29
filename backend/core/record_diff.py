@@ -137,7 +137,65 @@ def diff(before: dict, after: dict) -> list:
             b, a = before.get(f), after.get(f)
             if json.dumps(b, sort_keys=True, default=str) == json.dumps(a, sort_keys=True, default=str):
                 continue
+            num = (int, float)
+            if isinstance(b, num) and isinstance(a, num) and not isinstance(b, bool) and float(b) == float(a):
+                continue                # 1.0 and 1 (e.g. the text size): the same
             changes = [c for c in _field(f, b, a) if c["before"] != c["after"]]
             if changes:
                 out.append({"section": sec, "field": f, "label": LABELS.get(f, f), "changes": changes})
     return out
+
+
+def _cut(v, n):
+    if v is None:
+        return None
+    v = str(v)
+    return v if len(v) <= n else v[: n - 1].rstrip() + "…"
+
+
+def _around(b, a, n, ctx=50):
+    """Long texts: the part that changed, with a little text either side ("…was 128MB and…"), so a short
+    before / after still shows the difference."""
+    if b is None or a is None or (len(str(b)) <= n and len(str(a)) <= n):
+        return _cut(b, n), _cut(a, n)
+    b, a = str(b), str(a)
+    i = 0
+    while i < min(len(b), len(a)) and b[i] == a[i]:
+        i += 1
+    j = 0
+    while j < min(len(b), len(a)) - i and b[-1 - j] == a[-1 - j]:
+        j += 1
+    start = max(0, i - ctx)
+
+    def part(t):
+        end = min(len(t), len(t) - j + ctx)
+        return ("…" if start > 0 else "") + t[start:end] + ("…" if end < len(t) else "")
+    return _cut(part(b), n), _cut(part(a), n)
+
+
+def audit_changes(before: dict | None, after: dict, limit: int = 80, cut: int = 240) -> list:
+    """What an edit changed, for the audit log: [{"part": "Software table", "what": "row added: VPN", "before",
+    "after"}] (before None = added, after None = removed). A row taken out of one table and put in another with the
+    same name and value (e.g. Software -> Management Function) is one change: {"part": "Moved row", "what": name,
+    "before": "Software table", "after": "Management Function table"}. Long texts are shortened."""
+    flat = [{"part": g["label"], "field": g["field"], **c} for g in diff(before or {}, after or {}) for c in g["changes"]]
+    gone = {}
+    for c in flat:
+        if c["field"] in KV_TABLES and c["what"].startswith("row removed: "):
+            gone.setdefault((c["what"][13:], c["before"]), c)
+    out, used = [], set()
+    for c in flat:
+        if c["field"] in KV_TABLES and c["what"].startswith("row added: "):
+            name = c["what"][11:]
+            src = gone.get((name, str(c["after"] or "").removesuffix(" (hidden)")))
+            if src and src["field"] != c["field"] and id(src) not in used:
+                used.add(id(src))
+                out.append({"part": "Moved row", "what": name, "before": src["part"], "after": c["part"]})
+                continue
+        out.append(c)
+    out = [c for c in out if id(c) not in used]
+    res = []
+    for c in out[:limit]:
+        b, a = _around(c["before"], c["after"], cut)
+        res.append({"part": c["part"], "what": c["what"], "before": b, "after": a})
+    return res
