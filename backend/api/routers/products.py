@@ -204,7 +204,8 @@ def open_product(pid: str, request: Request):
         pdf, docx = completed.files(entry)
         out["entry"] = {**entry, "source_text": SOURCE_TEXT.get(entry.get("source"), ""),
                         "pdf_exists": bool(pdf), "docx_exists": bool(docx),
-                        "pdf_name": pdf.name if pdf else None, "docx_name": docx.name if docx else None,
+                        "pdf_name": download_name(pid, entry, "pdf") if pdf else None,
+                        "docx_name": download_name(pid, entry, "docx") if docx else None,
                         "has_saved_record": bool(S.store.approved(pid))}
         if not entry.get("approval") and entry.get("source") == "app":
             # approved before approvals were recorded with the files: the audit log still knows who it was
@@ -952,6 +953,13 @@ def delivered_png(pid: str):
                     headers={"Cache-Control": "no-cache"})
 
 
+def download_name(pid: str, entry: dict, kind: str) -> str:
+    """What a download is called: <NAME>_Datasheet.pdf / .docx, also for files built before the rename that are
+    still <NAME>_Catalogue.* on disk (or have another name)."""
+    base = "_".join(p for p in safe_name({"name": entry.get("name") or _name(pid)}).split("_") if p)  # no "__"
+    return f"{base or pid}_Datasheet.{'pdf' if kind == 'pdf' else 'docx'}"
+
+
 @router.get("/{pid}/download/{kind}")
 def download(pid: str, kind: str):
     entry = completed.load(S.work).get(pid)
@@ -963,9 +971,10 @@ def download(pid: str, kind: str):
         raise HTTPException(404, "File not found.")
     mt = "application/pdf" if kind == "pdf" else \
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    audit.log("product.download", "product", pid, entry.get("name") or _name(pid), f"{kind.upper()}: {f.name}")
+    name = download_name(pid, entry, kind)
+    audit.log("product.download", "product", pid, entry.get("name") or _name(pid), f"{kind.upper()}: {name}")
     # no-store: the URL stays the same after a rebuild, so a cached copy would show the previous version
-    return FileResponse(f, media_type=mt, filename=f.name, headers={"Cache-Control": "no-store"})
+    return FileResponse(f, media_type=mt, filename=name, headers={"Cache-Control": "no-store"})
 
 
 # ------------------------------------------------------------------ new products (not on the website)

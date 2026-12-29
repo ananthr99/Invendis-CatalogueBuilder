@@ -88,7 +88,8 @@ def dashboard():
                 # recorded as approved, but its PDF / Word are no longer where the record says (moved or deleted)
                 "files_missing": bool(e) and not (pdf or docx),
                 "approved": bool(pdf or docx) or bool(appr), "pdf": bool(pdf), "docx": bool(docx),
-                "pdf_name": pdf.name if pdf else None, "docx_name": docx.name if docx else None,
+                "pdf_name": products.download_name(pid, e, "pdf") if pdf else None,
+                "docx_name": products.download_name(pid, e, "docx") if docx else None,
                 "approved_at": approved_at if e else None,
                 "approved_by": ((appr.get("by") or {}).get("name") or (last or {}).get("user_name")
                                 or ("Delivered before the app" if e.get("source") == "detected" else None))
