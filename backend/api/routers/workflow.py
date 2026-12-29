@@ -1,7 +1,7 @@
 """Settings > Approval workflow: turn "send for approval" on or off (the admin only; everyone can read it)."""
 from fastapi import APIRouter, Body, HTTPException, Request
 
-from core import reviews
+from core import completed, reviews
 
 from .. import audit, workflow
 from ..state import S
@@ -12,12 +12,33 @@ router = APIRouter(prefix="/api/settings/workflow", tags=["workflow"])
 
 def _view() -> dict:
     waiting = [i for i, r in reviews.load(S.work).items() if r.get("state", "pending") == "pending"]
-    return {**workflow.settings(), "pending": len(waiting)}
+    reg = completed.load(S.work)
+    return {**workflow.settings(), "pending": len(waiting),
+            "datasheets": len(reg), "needs_review": sum(1 for e in reg.values() if e.get("needs_review"))}
 
 
 @router.get("")
 def get_workflow(request: Request):
     return _view()
+
+
+@router.post("/require-review")
+def require_review(request: Request, body: dict = Body(default={})):
+    """The admin: every delivered datasheet needs a review (its current files stay downloadable until the new
+    version is approved). {"undo": true}: take the mark off the ones not yet sent for review, locking them again."""
+    me = _me(request)
+    if not me.get("admin"):
+        raise HTTPException(403, "Only the admin can do this.")
+    if (body or {}).get("undo"):
+        busy = set(reviews.load(S.work))   # waiting for review or sent back: they stay in the review
+        done = completed.undo_require_review(S.work, skip=busy)
+        audit.log("settings.require_review", "settings", "workflow", "Approval workflow",
+                  f"Review requirement taken off {len(done)} datasheet(s) not yet sent for review", {"undone": done})
+    else:
+        done = completed.require_review(S.work)
+        audit.log("settings.require_review", "settings", "workflow", "Approval workflow",
+                  f"Every datasheet needs a review: {len(done)} marked", {"marked": done})
+    return {**_view(), "changed": len(done)}
 
 
 @router.put("")

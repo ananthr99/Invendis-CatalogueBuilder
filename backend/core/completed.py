@@ -44,6 +44,8 @@ def mark(work_dir, pid, name, pdf="", docx="", source="app", when=None, approval
                 "generated_at": when or now_iso(), "locked": True}
     if approval or prev.get("approval"):
         reg[pid]["approval"] = approval or prev["approval"]
+    if not approval and prev.get("needs_review"):     # a rebuild isn't a review: it still needs one
+        reg[pid].update(needs_review=True, needs_review_at=prev.get("needs_review_at"), locked=prev.get("locked", False))
     save(work_dir, reg)
 
 
@@ -65,6 +67,39 @@ def set_locked(work_dir, pid, locked):
         if not locked:
             reg[pid]["reopened_at"] = now_iso()
         save(work_dir, reg)
+
+
+def require_review(work_dir) -> list[str]:
+    """Settings > Approval workflow > Require a review for every datasheet: every delivered datasheet (main product
+    or variant) is marked "needs review" and opened for editing. Its current PDF / Word stay downloadable until the
+    new version is approved, which clears the mark (mark() with an approval). Returns the ids marked."""
+    reg = load(work_dir)
+    done = []
+    for pid, e in reg.items():
+        if not e.get("needs_review"):
+            e.update(needs_review=True, needs_review_at=now_iso(), locked=False)
+            done.append(pid)
+    save(work_dir, reg)
+    return done
+
+
+def undo_require_review(work_dir, skip=()) -> list[str]:
+    """Take the "needs review" mark off again and lock them as delivered, except the ids in skip (already sent
+    for review, or sent back). Returns the ids put back."""
+    reg = load(work_dir)
+    done = []
+    for pid, e in reg.items():
+        if e.get("needs_review") and pid not in skip:
+            e.pop("needs_review", None)
+            e.pop("needs_review_at", None)
+            e["locked"] = True
+            done.append(pid)
+    save(work_dir, reg)
+    return done
+
+
+def needs_review(work_dir, pid) -> bool:
+    return bool((load(work_dir).get(pid) or {}).get("needs_review"))
 
 
 def remove(work_dir, pid):

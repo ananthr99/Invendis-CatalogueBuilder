@@ -220,6 +220,7 @@ def open_product(pid: str, request: Request):
     out["can_review"] = _reviewer_turn(_me(request), pid)                  # approve as a reviewer
     out["can_send_back"] = _can_send_back(_me(request), pid)               # request changes
     out["can_edit"] = _can_edit(_me(request), pid)                         # may change it now (review rules)
+    out["needs_review"] = completed.needs_review(S.work, pid)              # Settings: every datasheet needs a review
     out["can_change_reviewers"] = _can_change_reviewers(_me(request), pid)
     out["can_approve_anyway"] = _can_approve_anyway(_me(request), pid)
     out["editing_by"] = edit_locks.held_by_other(pid, _me(request))        # someone else is editing it
@@ -855,8 +856,12 @@ def reopen(pid: str):
 
 @router.post("/{pid}/keep-delivered")
 def keep_delivered(pid: str, request: Request):
-    """Lock again without building anything; edits stay saved as a draft."""
+    """Lock again without building anything; edits stay saved as a draft. Not for a datasheet that needs its
+    review (Settings > Approval workflow): only an approval locks it again."""
     _check_editable(pid, _me(request))
+    if completed.needs_review(S.work, pid):
+        raise HTTPException(409, "This datasheet needs a review: send it for review. Its current files stay "
+                                 "downloadable until the new version is approved.")
     with LOCK:
         completed.set_locked(S.work, pid, True)
     audit.log("product.keep_delivered", "product", pid, _name(pid), "Locked again without rebuilding")

@@ -1,13 +1,17 @@
-// Dashboard (the landing page): every approved datasheet, variants nested under their main product, with who
-// created, reviewed and approved it, and PDF / Word downloads; plus the latest Master Catalogue.
+// Dashboard (the landing page): every datasheet that is approved or being worked on, variants nested under their
+// main product, with its status (a pill), who created, reviewed and approved it, and PDF / Word downloads (only
+// while it is Approved); plus the latest Master Catalogue.
 // Everyone signed in sees it, including viewers (any @invendis.com account not added in Settings).
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { BookOpen, ChevronDown, ChevronRight, Download, FileDown, LayoutDashboard, Loader2, Search } from "lucide-react";
 import { api, apiUrl, fmtWhen } from "./api";
 import { Alert } from "./ui";
 
+type Stage = { key: "approved" | "needs" | "edited" | "review" | "reviewed" | "approval" | "changes" | "new"; label: string;
+  current?: boolean }; // current: still needs its review; its current files stay downloadable
 type Row = {
-  id: string; name: string; cat: string; approved: boolean; pdf: boolean; docx: boolean;
+  id: string; name: string; cat: string; status: Stage; downloadable: boolean; files_missing?: boolean;
+  approved: boolean; pdf: boolean; docx: boolean;
   pdf_name: string | null; docx_name: string | null; approved_at: string | null; approved_by: string | null;
   sent_by: string | null; reviewed_by: string[]; created_by: string | null; created_at: string | null; imported: boolean;
 };
@@ -17,19 +21,38 @@ type Data = { products: Main[]; master: { exists: boolean; pdf_name?: string; bu
 const dl = (id: string, kind: "pdf" | "docx") => apiUrl(`/api/dashboard/download/${encodeURIComponent(id)}/${kind}`);
 const day = (iso: string | null) => (iso ? fmtWhen(iso).replace(/ \d\d:\d\d:\d\d.*$/, "") : "");
 
+/** Why the downloads are greyed out. */
+const lockedWhy = (r: Row) =>
+  r.status.key === "approved" && r.files_missing
+    ? "The approved PDF and Word files are missing on the server (moved or deleted). Management can rebuild them from the datasheet's page."
+    : !r.approved ? "Not approved yet: downloads become available once it is approved"
+    : `A new version is ${r.status.key === "edited" ? "being edited" : r.status.key === "changes" ? "being changed" : "being reviewed"}: `
+      + "downloads return once it is approved";
+
 function Cells({ r, member, open, variant }: { r: Row; member: boolean; open?: (id: string) => void; variant?: boolean }) {
   return (
     <>
+      <td className="db-status"><span className={`db-pill ${r.status.key}`}>{r.status.label}</span></td>
       <td className="db-created">
         {r.created_by ? <>{r.created_by}<div className="small muted">{day(r.created_at)}</div></>
           : <span className="small muted">{r.imported ? "Imported" : "—"}</span>}
       </td>
       <td className="db-reviewed">{r.reviewed_by.length ? r.reviewed_by.join(", ") : <span className="small muted">{r.approved ? "—" : ""}</span>}</td>
-      <td className="db-approved">{r.approved_by || <span className="small muted">{r.approved ? "—" : variant ? "" : "Not approved"}</span>}</td>
+      <td className="db-approved">{r.approved_by || <span className="small muted">{r.approved ? "—" : "Not approved yet"}</span>}</td>
       <td className="db-date" title={r.approved_at ? fmtWhen(r.approved_at) : ""}>{day(r.approved_at)}</td>
       <td className="db-dl">
-        {r.pdf && <a className="btn sm" href={dl(r.id, "pdf")} title={r.pdf_name || "PDF"}><Download size={13} />PDF</a>}
-        {r.docx && <a className="btn sm" href={dl(r.id, "docx")} title={r.docx_name || "Word"}><FileDown size={13} />Word</a>}
+        {r.status.key === "approved" && r.files_missing && <span className="db-missing" title={lockedWhy(r)}>files missing</span>}
+        {r.downloadable ? (
+          <>
+            {r.pdf && <a className="btn sm" href={dl(r.id, "pdf")} title={(r.status.current ? "Current version, not yet reviewed: " : "") + (r.pdf_name || "PDF")}><Download size={13} />PDF</a>}
+            {r.docx && <a className="btn sm" href={dl(r.id, "docx")} title={(r.status.current ? "Current version, not yet reviewed: " : "") + (r.docx_name || "Word")}><FileDown size={13} />Word</a>}
+          </>
+        ) : (
+          <>
+            <button className="btn sm" disabled title={lockedWhy(r)}><Download size={13} />PDF</button>
+            <button className="btn sm" disabled title={lockedWhy(r)}><FileDown size={13} />Word</button>
+          </>
+        )}
         {member && open && (
           <a className="linkbtn small db-hist" href={`#/history/${encodeURIComponent(r.id)}`} title="Who did what, when">History</a>
         )}
@@ -62,7 +85,8 @@ export function DashboardPage({ member, openProduct }: { member: boolean; openPr
       <div className="page-inner db-page">
         <h1 className="page-title"><LayoutDashboard size={22} style={{ verticalAlign: -3, marginRight: 8 }} />Datasheets</h1>
         <div className="small muted" style={{ marginTop: -6, marginBottom: 14 }}>
-          Every approved product datasheet and the Master Catalogue, ready to download. Only approved versions are listed.
+          Every product datasheet and its status, and the Master Catalogue. PDF and Word can be downloaded while a
+          datasheet is <b>Approved</b>; while a new version is being edited or reviewed they are greyed out.
         </div>
         {err && <Alert kind="err">{err}</Alert>}
         {!data ? <div className="row-msg"><Loader2 className="spin" size={18} />Loading…</div> : (
@@ -96,12 +120,12 @@ export function DashboardPage({ member, openProduct }: { member: boolean; openPr
               <table className="db">
                 <thead>
                   <tr>
-                    <th className="db-name">Product</th><th>Category</th><th>Created by</th><th>Reviewed by</th>
+                    <th className="db-name">Product</th><th>Category</th><th>Status</th><th>Created by</th><th>Reviewed by</th>
                     <th>Approved by</th><th>Last approved</th><th>Download</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {!rows.length && <tr><td colSpan={7} className="small muted db-none">No datasheets match.</td></tr>}
+                  {!rows.length && <tr><td colSpan={8} className="small muted db-none">No datasheets match.</td></tr>}
                   {rows.map(({ p, vs }) => {
                     const expanded = open[p.id] ?? !!q.trim();
                     return (

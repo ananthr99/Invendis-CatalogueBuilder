@@ -2581,3 +2581,16 @@ a.btn.primary {
 .db-hist { margin-left: 4px; }
 .db-date { white-space: nowrap; }
 .db-none { padding: 16px !important; }
+.db-status { white-space: nowrap; }
+.db-pill { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; white-space: nowrap; border: 1px solid transparent; }
+.db-pill.approved { background: color-mix(in srgb, var(--ok) 12%, #fff); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
+.db-pill.edited { background: #fff5d6; color: #8a5a00; border-color: #f0d68a; }
+.db-pill.review, .db-pill.reviewed { background: var(--pending-bg); color: var(--pending); border-color: color-mix(in srgb, var(--pending) 30%, transparent); }
+.db-pill.approval { background: #e6eefc; color: var(--info); border-color: color-mix(in srgb, var(--info) 30%, transparent); }
+.db-pill.changes { background: var(--err-bg); color: var(--err); border-color: color-mix(in srgb, var(--err) 30%, transparent); }
+.db-pill.new { background: #eef1f7; color: var(--muted); }
+.db-dl .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.db-missing { display: block; font-size: 11px; font-weight: 600; color: var(--err); margin-bottom: 3px; }
+.db-pill.needs { background: #fdecf3; color: #a3195b; border-color: #f2b8d2; }
+.needs-review-note { color: #a3195b; }
+.wf-review { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }

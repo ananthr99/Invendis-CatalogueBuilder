@@ -1,14 +1,18 @@
-"""Dashboard: the repository of approved datasheets and the Master Catalogue, for everyone signed in, including
-viewers (anyone with a work email on VIEWER_DOMAINS, see api/auth.py). View and download only.
+"""Dashboard: the repository of datasheets and the Master Catalogue, for everyone signed in, including viewers
+(anyone with a work email on VIEWER_DOMAINS, see api/auth.py). View and download only.
 
-  GET /api/dashboard                       every product with an approved datasheet, variants nested under their
-                                           main product: created by, reviewed by, approved by, last approved
-  GET /api/dashboard/download/{id}/{kind}  the approved PDF or Word file
+  GET /api/dashboard                       every datasheet that is approved or being worked on, variants nested
+                                           under their main product: its status (a pill), created by, reviewed by,
+                                           approved by, last approved
+  GET /api/dashboard/download/{id}/{kind}  the approved PDF or Word file, only while the status is Approved (not
+                                           while a newer version is being edited or reviewed)
   GET /api/dashboard/master                the latest Master Catalogue PDF
 """
 from fastapi import APIRouter
 
-from core import completed
+from fastapi import HTTPException
+
+from core import completed, reviews
 
 from .. import audit
 from ..state import S, all_products
@@ -23,6 +27,35 @@ def _events(action: str) -> dict[str, list]:
     for r in reversed(audit.query(limit=100000, action=action)["items"]):
         out.setdefault(r["entity_id"], []).append(r)
     return out
+
+
+def stage(pid: str) -> dict:
+    """The status pill: {"key", "label", "current"}. Downloadable: "approved", and any datasheet that still needs
+    its first review ("current": its current files stay available until the new version is approved)."""
+    st = S.store.status(pid)
+    if completed.needs_review(S.work, pid):
+        if st in ("edited", "draft", "approved"):
+            return {"key": "needs", "label": "Needs review", "current": True}
+        return {**_flow(pid, st), "current": True}
+    return _flow(pid, st)
+
+
+def _flow(pid: str, st: str) -> dict:
+    if st == "approved":
+        return {"key": "approved", "label": "Approved"}
+    if st in ("edited", "draft"):
+        return {"key": "edited", "label": "Edited"}
+    if st == "changes":
+        return {"key": "changes", "label": "Changes requested"}
+    if st == "pending":
+        rv = reviews.get(S.work, pid) or {}
+        if not reviews.two_stage(rv) or rv.get("stage") == "management":
+            return {"key": "approval", "label": "Pending approval"}
+        n = reviews.counts(rv)
+        if n["approved"]:
+            return {"key": "reviewed", "label": f"Reviewed {n['approved']} of {n['total']}"}
+        return {"key": "review", "label": "Review requested"}
+    return {"key": "new", "label": "Not started"}
 
 
 @router.get("")
@@ -49,13 +82,17 @@ def dashboard():
                     if start <= r["at"] <= end and r["user_name"] not in reviewed:
                         reviewed.append(r["user_name"] or r["user_email"])
         c = (created.get(pid) or [None])[0]
+        st = stage(pid)
         return {"id": pid, "name": e.get("name") or j.get("name", pid), "cat": j.get("cat", ""),
-                "approved": bool(pdf or docx), "pdf": bool(pdf), "docx": bool(docx),
+                "status": st, "downloadable": (st["key"] == "approved" or bool(st.get("current"))) and bool(pdf or docx),
+                # recorded as approved, but its PDF / Word are no longer where the record says (moved or deleted)
+                "files_missing": bool(e) and not (pdf or docx),
+                "approved": bool(pdf or docx) or bool(appr), "pdf": bool(pdf), "docx": bool(docx),
                 "pdf_name": pdf.name if pdf else None, "docx_name": docx.name if docx else None,
-                "approved_at": approved_at if (pdf or docx) else None,
+                "approved_at": approved_at if e else None,
                 "approved_by": ((appr.get("by") or {}).get("name") or (last or {}).get("user_name")
                                 or ("Delivered before the app" if e.get("source") == "detected" else None))
-                               if (pdf or docx) else None,
+                               if e else None,
                 "sent_by": (appr.get("requested_by") or {}).get("name"),
                 "reviewed_by": reviewed,
                 "created_by": (c or {}).get("user_name"), "created_at": (c or {}).get("at"),
@@ -65,12 +102,13 @@ def dashboard():
     for pid, j in prods.items():
         if not j.get("parent"):
             mains[pid] = {**info(pid, j), "variants": []}
+    shown = lambda r: r["approved"] or r["status"]["key"] != "new"     # approved, or someone is working on it
     for pid, j in prods.items():
         if j.get("parent") and j["parent"] in mains:
             v = info(pid, j)
-            if v["approved"]:
+            if shown(v):
                 mains[j["parent"]]["variants"].append(v)
-    rows = [m for m in mains.values() if m["approved"] or m["variants"]]
+    rows = [m for m in mains.values() if shown(m) or m["variants"]]
     rows.sort(key=lambda m: (m["cat"].lower(), m["name"].lower()))
     for m in rows:
         m["variants"].sort(key=lambda v: v["name"].lower())
@@ -83,7 +121,12 @@ def dashboard():
 
 @router.get("/download/{pid}/{kind}")
 def download(pid: str, kind: str):
-    """The approved file only (what completed.json points at), logged like any download."""
+    """The approved file (what completed.json points at), logged like any download. Not while a newer version is
+    being edited or reviewed: the Dashboard only hands out what is currently approved."""
+    st = stage(pid)
+    if st["key"] != "approved" and not st.get("current"):
+        raise HTTPException(409, f"Not available while the datasheet is {st['label'].lower()}: it can be downloaded "
+                                 "again once the new version is approved.")
     return products.download(pid, kind)
 
 

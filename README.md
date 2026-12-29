@@ -650,7 +650,21 @@ applied at once, logged as _Turned send for approval on/off_.
 While it is off, sending for review is hidden and refused by the server; datasheets **already waiting** stay with
 their reviewers; no review emails. Saved in `work/workflow.json` (not in git); without that file it is **on**.
 
-### 3.17 Requests sent before the two-stage review
+### 3.17 Reviewing every existing datasheet
+
+**Settings → Approval workflow → Require a review for every datasheet** (the admin only, with a confirmation,
+logged as _Every datasheet needs a review_) marks every delivered datasheet, main products and variants, as
+**Needs review** and opens it for editing:
+
+- Editors check each one and **send it for review**; it becomes _Approved_ again only through the review (its
+  **Keep delivered version** button is gone, and the server refuses it). Management can still build directly.
+- **Nothing is deleted:** the current PDF and Word stay downloadable (product page and Dashboard, marked _not yet
+  reviewed_) and stay in the Master Catalogue until the new version is approved. No emails are sent.
+- The Dashboard shows a **Needs review** pill, then the review's steps once it is sent.
+- **Take it off** puts the ones not yet sent for review back to approved and locked; those already in a review stay.
+- A batch rebuild doesn't clear the mark; only an approval does.
+
+### 3.18 Requests sent before the two-stage review
 
 Datasheets that were already waiting when the two-stage review was installed keep the **old rule**: any one of the
 approvers they were sent to (their category's approvers), or management, approves or sends them back. Everything
@@ -917,13 +931,18 @@ isn't added in Settings, [§9](#9-sign-in-and-access-control)). It is the reposi
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Only approved versions** are listed (work in progress stays on the Products page). Variants are nested under
-  their main product (the arrow opens them; a search opens them by itself).
+- Every datasheet that is **approved or being worked on** is listed (products nobody has started are not), with a
+  **Status** pill: _Needs review_ ([§3.17](#317-reviewing-every-existing-datasheet)) · _Edited_ (reopened or a draft) · _Review requested_ · _Reviewed 1 of 2_ (some reviewers approved)
+  · _Pending approval_ (every reviewer approved, with management) · _Changes requested_ · _Approved_. Variants are
+  nested under their main product (the arrow opens them; a search opens them by itself).
+- **PDF / Word download only while the status is _Approved_** (or the datasheet still needs its first review, when
+  its current files stay available). While a new version is being edited or reviewed (or it was never approved) the
+  buttons are greyed out, with the reason on hover, and the server refuses the download too.
 - **Created by** is _Imported_ for products that came from the website / Master Catalogue. **Reviewed by** = the
   reviewers who approved in the round that led to the last approval. Datasheets delivered before the app show
   _Delivered before the app_ and the date they were generated.
-- **PDF / Word** download the approved files (logged in the audit log). **Search** covers product, category and
-  people; a category filter; a count.
+- Downloads are logged in the audit log. **Search** covers product, category and people; a category filter; a
+  count.
 - People added in Settings also get links to the editor and to each datasheet's **History**.
 
 ### 5.12 History of a datasheet
@@ -1602,8 +1621,8 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | Area                 | Main routes                                                                                                                                                                                                                                                                         |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Auth**             | `GET /auth/config` · `POST /auth/login` · `GET /auth/me` (incl. role: editor / reviewer / management / viewer, `admin`) · `POST /auth/logout` · `GET/POST /auth/act-as` (local only) |
-| **Dashboard**        | `GET /dashboard` (approved datasheets, variants nested, created / reviewed / approved by, Master Catalogue) · `GET /dashboard/download/{id}/{pdf\|docx}` · `GET /dashboard/master` |
-| **Products**         | `GET /products` · `GET /products/{id}` · `PUT /products/{id}/draft` (autosave) · `POST …/approve` · `POST …/reopen` · `POST …/keep-delivered` · `POST …/discard` · `POST …/reimport` · `GET …/download/{pdf\|docx}` · `POST /products` (new) · `DELETE /products/{id}`              |
+| **Dashboard**        | `GET /dashboard` (datasheets approved or in progress, variants nested, status, created / reviewed / approved by, Master Catalogue) · `GET /dashboard/download/{id}/{pdf\|docx}` (only while Approved) · `GET /dashboard/master` |
+| **Products**         | `GET /products` · `GET /products/{id}` · `PUT /products/{id}/draft` (autosave) · `POST …/approve` · `POST …/reopen` · `POST …/keep-delivered` · `POST …/discard` · `POST …/reimport` · `GET …/download/{pdf\|`GET /dashboard` (datasheets approved or in progress, variants nested, status, created / reviewed / approved by, Master Catalogue) · `GET /dashboard/download/{id}/{pdf|docx}` (only while Approved) · `POST /products` (new) · `DELETE /products/{id}`              |
 | **Review**           | `POST /products/{id}/submit` `{record, reviewers, note, fresh?}` · `POST …/submit-group` · `POST …/resend-preview` (whose approval would be kept) · `POST …/review-approve` `{sections, comment}` · `POST …/request-changes` `{comments, general}` · `POST …/reviewers` `{add, remove}` · `POST …/approve-anyway` `{record, reason}` · `POST …/withdraw` · `GET …/changes` (what changed since it was sent back) · `GET …/history` (the History page) · `GET/POST …/lock`, `POST …/unlock` (one editor at a time) · `GET /approvals` (`to_review`, `in_review`, `mine`) · `GET /approvals/groups/{gid}` · `POST /approvals/groups/{gid}/review-approve` · `POST /approvals/groups/{gid}/approve` (final, background job) · `POST /approvals/groups/{gid}/withdraw` |
 | **Variants**         | `GET /products/{id}/variants` (the variants table + which have datasheets) · `POST /products/{id}/variants` (create: `parts`, `all` or `custom`) · `POST /products/{vid}/prefill` (fill in from the variant's row) · `POST /products/{vid}/rebuild` · `POST /products/{id}/rebuild-variants` (background job) · `DELETE /products/{vid}`. A variant's id is `<main>~<part>`, e.g. `rtsxx~rts04-1` |
 | **Images**           | `GET /products/{id}/images` · `POST …/image` · `POST …/ordering-image` · `GET …/delivered.png` · `GET /file` (images only)                                                                                                                                                          |
@@ -1710,7 +1729,7 @@ flowchart LR
 | 1–6                      | Done    | Roles · send for approval · review & request changes · approved-only downloads · approved by (IST) · emails · audit log pagination                                   |
 | Variant datasheets       | Done    | V1 variants in the app · V2 inheritance markers · V3 pre-fill · no ordering on variants · V4 individual approval · V5 group approval · V6 main product changed → needs update · V7 batch rebuild + docs. Also: preview zoom, full-width pages |
 | Two-stage review         | Done    | Reviewer role · reviewer picker · all reviewers then management · approvals kept on re-send · editing during review, one at a time · change reviewers, approve anyway · what changed since it was sent back · History page · Dashboard for everyone at Invendis |
-| 7. Existing products     | Pending | The 53 current products become _Awaiting approval_, with **one summary email per approver**. Decision pending: whether their current files stay downloadable until re-approved |
+| 7. Existing products     | Done | **Require a review for every datasheet** (Settings, admin): all become _Needs review_; current files stay downloadable until re-approved ([§3.17](#317-reviewing-every-existing-datasheet)). Replaces the plan below: | The 53 current products become _Awaiting approval_, with **one summary email per approver**. Decision pending: whether their current files stay downloadable until re-approved |
 | 8. Server and release    | In progress | Done: `ADMIN_EMAILS`, the shared mailbox, Mail.Send, the certificate, Graph email tested. Left: deploy; tick reviewers and management in Settings; check Azure _Assignment required_ is off for the Dashboard; test the flow with `MAIL_REDIRECT_TO`, then remove it |
 
 **IT:** the shared mailbox, Mail.Send, the certificate and the access policy are done (§4.5). For the Dashboard,

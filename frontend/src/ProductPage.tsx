@@ -75,6 +75,7 @@ type Opened = {
   can_send_back?: boolean; // may request changes
   can_edit?: boolean;      // may change it now (while it waits for review: its reviewers and management)
   can_change_reviewers?: boolean; // the sender or management: add / take off reviewers while it waits
+  needs_review?: boolean;  // Settings: every datasheet needs a review; current files stay downloadable until approved
   editing_by?: Holder | null; // someone else is editing it right now
   approval_required?: boolean; // false: Settings > Approval workflow is off, editors build directly
   reviewers_available: string[]; // Settings > Users and approvers > Reviewer, without me: for Send for review
@@ -1056,17 +1057,24 @@ export function ProductPage({
             const last = "Last approved version" + (e.approval ? ` (${e.approval.by.name}, ${fmtWhen(e.approval.at)})` : "");
             return (
               <div className="stack" style={{ gap: 6 }}>
-                <span className="small muted">
-                  ✏️ Reopened —{" "}
-                  {selfBuild(data)
-                    ? "build it again"
-                    : data.can_approve
-                    ? "approve again"
-                    : "send it for review again"}{" "}
-                  to replace the approved files, or keep them as they are.
-                </span>
+                {data.needs_review ? (
+                  <span className="small needs-review-note">
+                    <b>Needs review.</b> Check it, then send it for review; it is approved again only through the review.
+                    Its current files stay downloadable until the new version is approved.
+                  </span>
+                ) : (
+                  <span className="small muted">
+                    ✏️ Reopened —{" "}
+                    {selfBuild(data)
+                      ? "build it again"
+                      : data.can_approve
+                      ? "approve again"
+                      : "send it for review again"}{" "}
+                    to replace the approved files, or keep them as they are.
+                  </span>
+                )}
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                  <button
+                  {!data.needs_review && <button
                     className="btn sm"
                     title="Locks the product again without building anything. Your edits stay saved as a draft."
                     onClick={async () => {
@@ -1078,7 +1086,7 @@ export function ProductPage({
                   >
                     <Undo2 size={14} />
                     Keep delivered version
-                  </button>
+                  </button>}
                   {e.pdf_exists && (
                     <a className="btn sm" title={`${last}: PDF`} href={apiUrl(`/api/products/${pid}/download/pdf`)}>
                       <Download size={13} />
