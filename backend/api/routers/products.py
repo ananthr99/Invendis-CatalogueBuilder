@@ -5,13 +5,13 @@ from pathlib import Path
 from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from core import completed, custom_products, reviews, variants
+from core import completed, custom_products, record_diff, reviews, variants
 from core.docx_export import build_docx
 from core.render import build_catalogue, safe_name
 from core.sources import content_key, find_images
 from core.timeutil import now_iso
 
-from .. import audit, auth, notify, roles, workflow
+from .. import audit, auth, edit_locks, notify, roles, workflow
 from ..state import (LOCK, S, SOURCE_TEXT, all_products, deep, fresh_record, get_master, get_product, is_locked,
                      next_to_review, parent_base, pdf_page_png, products, variant_doc, variant_outdated,
                      variant_overrides, variant_record, working_record)
@@ -37,26 +37,129 @@ def _me(request: Request) -> dict:
     return getattr(request.state, "user", None) or auth.DEV_USER
 
 
-def _can_approve(me: dict, cat: str) -> bool:
-    """May review someone else's submission: approvers of this category, and management."""
-    return me.get("role") == "management" or roles.can_approve(me.get("email", ""), cat)
+def _waiting(pid: str, rv: dict | None = None) -> dict | None:
+    """The review request if the datasheet is waiting (pending), else None."""
+    rv = rv if rv is not None else reviews.get(S.work, pid)
+    return rv if rv and rv.get("state", "pending") == "pending" else None
+
+
+def _old_rules(me: dict, rv: dict) -> bool:
+    """A request sent before the two stages: any one of its approvers, or management, decides it."""
+    return me.get("role") == "management" or (me.get("email") or "").lower() in (rv.get("approvers") or [])
+
+
+def _reviewer_turn(me: dict, pid: str, rv: dict | None = None) -> bool:
+    """Two stages, first stage: this person is a picked reviewer who hasn't answered yet."""
+    rv = _waiting(pid, rv)
+    return bool(rv) and reviews.two_stage(rv) and rv.get("stage") == "review" \
+        and reviews.reviewer_state(rv, me.get("email")) == "pending"
+
+
+def _final_turn(me: dict, pid: str, rv: dict | None = None) -> bool:
+    """May give the final approval (Approve & build) of a waiting datasheet: management once every reviewer
+    approved; on an older request, any of its approvers or management."""
+    rv = _waiting(pid, rv)
+    if not rv:
+        return False
+    if not reviews.two_stage(rv):
+        return _old_rules(me, rv)
+    return rv.get("stage") == "management" and me.get("role") == "management"
+
+
+def _can_send_back(me: dict, pid: str, rv: dict | None = None) -> bool:
+    """May request changes: a reviewer who hasn't answered yet, or management at any stage."""
+    rv = _waiting(pid, rv)
+    if not rv:
+        return False
+    if not reviews.two_stage(rv):
+        return _old_rules(me, rv)
+    return me.get("role") == "management" or _reviewer_turn(me, pid, rv)
+
+
+def _can_review(me: dict, pid: str, rv: dict | None = None) -> bool:
+    """Something for this person to do on a waiting datasheet (it is listed under "Waiting for you")."""
+    return _reviewer_turn(me, pid, rv) or _final_turn(me, pid, rv)
+
+
+def _pick_reviewers(body: dict, me: dict) -> list[str]:
+    """The reviewers chosen in Send for review: at least one, each ticked as a Reviewer in Settings, never the
+    sender (nobody reviews their own datasheet)."""
+    try:
+        picked = roles.clean_emails(body.get("reviewers") or [])
+    except ValueError as e:
+        raise HTTPException(400, f"{e}.")
+    if not picked:
+        raise HTTPException(400, "Pick at least one reviewer.")
+    mine = (me.get("email") or "").lower()
+    if mine in picked:
+        raise HTTPException(400, "You can't review your own datasheet: pick someone else.")
+    unknown = [e for e in picked if not roles.is_reviewer(e)]
+    if unknown:
+        raise HTTPException(400, f"Not a reviewer (Settings > Users and approvers): {', '.join(unknown)}.")
+    return picked
 
 
 def _can_build(me: dict, cat: str, pid: str) -> bool:
-    """May press Approve & build. Approvers (any category) and management approve their own edits directly, without
-    sending them for approval; a product waiting for approval is approved only by its reviewers (_can_approve).
-    With the approval workflow off (Settings, admin), everyone builds directly, editors too."""
+    """May press Approve & build. Only management approves its own edits directly, without sending them for
+    review; a datasheet waiting for review gets its final approval from management once every reviewer approved
+    (_final_turn). With the approval workflow off (Settings, admin), everyone builds directly, editors too."""
     if reviews.is_pending(S.work, pid):
-        return _can_approve(me, cat)
+        return _final_turn(me, pid)
     if not workflow.approval_required():
         return True
-    return me.get("role") in ("approver", "management") or _can_approve(me, cat)
+    return me.get("role") == "management"
 
 
-def _check_editable(pid):
-    """No changes while the product waits for approval (after "changes requested" it is editable again)."""
-    if reviews.is_pending(S.work, pid):
+def _review_editor(me: dict, pid: str, rv: dict | None = None) -> bool:
+    """May edit a datasheet while it waits for review: its picked reviewers and management while it is with the
+    reviewers; only management once it is with management. Older requests: nobody (withdraw to edit)."""
+    rv = _waiting(pid, rv)
+    if not rv or not reviews.two_stage(rv):
+        return False
+    if me.get("role") == "management":
+        return True
+    return rv.get("stage") == "review" and (me.get("email") or "").lower() in (rv.get("reviewers") or {})
+
+
+def _check_editable(pid, me: dict | None = None, during_review: bool = False):
+    """No changes while the datasheet waits for review, except (during_review) by those _review_editor allows;
+    and none while someone else is editing it (api/edit_locks.py). After "changes requested" it is editable."""
+    rv = _waiting(pid)
+    if rv and not (during_review and me is not None and _review_editor(me, pid, rv)):
+        if reviews.two_stage(rv) and rv.get("stage") == "management":
+            raise HTTPException(409, "This datasheet is with management for the final approval: only management can "
+                                     "edit it now.")
+        if reviews.two_stage(rv):
+            raise HTTPException(409, "This datasheet is being reviewed: only its reviewers and management can edit "
+                                     "it now. Withdraw it to make changes yourself.")
         raise HTTPException(409, "This product is waiting for approval. Withdraw it to make changes.")
+    if me is not None:
+        h = edit_locks.held_by_other(pid, me)
+        if h:
+            raise HTTPException(409, f"{h['name']} is editing this datasheet right now. You can view it; editing "
+                                     "opens again when they're done.")
+
+
+def _can_edit(me: dict, pid: str) -> bool:
+    """For the product page: may this person change the datasheet now (ignoring who else is editing)?"""
+    return not is_locked(pid) and (not reviews.is_pending(S.work, pid) or _review_editor(me, pid))
+
+
+def _edited_during_review(pid, j, me, fields):
+    """A save while it waits for review: note the sections per person; reviewers who had approved one of them
+    are asked to check again (email), and it goes back to the reviewers if it was with management."""
+    sections = reviews.fields_to_sections(fields)
+    if not sections or not _waiting(pid):
+        return
+    with LOCK:
+        reset = reviews.record_edit(S.work, pid, me, sections)
+    if reset:
+        rv = reviews.get(S.work, pid)
+        audit.log("product.review_reset", "product", pid, j.get("name", pid),
+                  f"{me.get('name') or me.get('email')} changed {', '.join(sections)}: "
+                  f"{', '.join(rv['reviewers'][e].get('name') or e for e in reset)} must check again",
+                  {"sections": sections, "reset": reset, "group": rv.get("group")})
+        notify.safely(notify.recheck, pid, rv.get("name") or j.get("name", pid), rv, reset, me)
 
 
 # sections an approver can comment on (the editor's step names; "general" is separate)
@@ -113,9 +216,16 @@ def open_product(pid: str, request: Request):
     out["locked"] = bool(entry and entry.get("locked", True))
     if not out["locked"]:
         out["record"] = working_record(pid)
-    out["can_approve"] = _can_build(_me(request), j.get("cat", ""), pid)
+    out["can_approve"] = _can_build(_me(request), j.get("cat", ""), pid)   # Approve & build (final approval)
+    out["can_review"] = _reviewer_turn(_me(request), pid)                  # approve as a reviewer
+    out["can_send_back"] = _can_send_back(_me(request), pid)               # request changes
+    out["can_edit"] = _can_edit(_me(request), pid)                         # may change it now (review rules)
+    out["can_change_reviewers"] = _can_change_reviewers(_me(request), pid)
+    out["can_approve_anyway"] = _can_approve_anyway(_me(request), pid)
+    out["editing_by"] = edit_locks.held_by_other(pid, _me(request))        # someone else is editing it
     out["approval_required"] = workflow.approval_required()
-    out["approvers"] = roles.approvers_for(j.get("cat", ""))
+    mine = (_me(request).get("email") or "").lower()
+    out["reviewers_available"] = [e for e in roles.reviewers() if e != mine]   # for Send for review
     rv = reviews.get(S.work, pid)
     if rv:
         out["review"] = rv
@@ -204,27 +314,36 @@ def rebuild_variants(pid: str, request: Request):
 
 
 @router.put("/{pid}/draft")
-def save_draft(pid: str, rec: dict = Body(...)):
-    """Autosave: store the record as a draft when what the page shows has changed."""
-    get_product(pid)
+def save_draft(pid: str, request: Request, rec: dict = Body(...)):
+    """Autosave: store the record as a draft when what the page shows has changed. Saving a change takes the
+    edit hold (one person edits at a time); while it waits for review, its reviewers and management may edit."""
+    j = get_product(pid)
+    me = _me(request)
     if rec.get("id") != pid:
         raise HTTPException(400, "Record id does not match the product.")
     with LOCK:
         if is_locked(pid):
             raise HTTPException(409, "This product is completed and locked. Reopen it to edit.")
-        _check_editable(pid)
+        _check_editable(pid, me, during_review=True)
         if variants.is_variant(pid):
-            return _save_variant_draft(pid, rec)
-        cur = S.store.draft(pid) or S.store.approved(pid)
-        changed = cur is None or content_key(rec) != content_key(cur) or rec.get("density") != cur.get("density")
-        if changed:
-            sections = _changed_sections(rec, cur)
-            rec["updated"] = now_iso()
-            rec["status"] = "draft"
-            S.store.save_draft(rec)
-            audit.log("product.edit", "product", pid, rec.get("name") or _name(pid),
-                      "Draft saved", {"changed": sections}, merge=True)
-        return {"saved": changed, "status": S.store.status(pid), "updated": rec.get("updated")}
+            out, sections = _save_variant_draft(pid, rec)
+        else:
+            cur = S.store.draft(pid) or S.store.approved(pid)
+            changed = cur is None or content_key(rec) != content_key(cur) or rec.get("density") != cur.get("density")
+            sections = []
+            if changed:
+                sections = _changed_sections(rec, cur)
+                rec["updated"] = now_iso()
+                rec["status"] = "draft"
+                S.store.save_draft(rec)
+                audit.log("product.edit", "product", pid, rec.get("name") or _name(pid),
+                          "Draft saved", {"changed": sections}, merge=True)
+            out = {"saved": changed, "status": S.store.status(pid), "updated": rec.get("updated")}
+        if out["saved"]:
+            edit_locks.acquire(pid, me)
+    if out["saved"]:
+        _edited_during_review(pid, j, me, sections)
+    return out
 
 
 def _save_variant_draft(vid, rec):
@@ -240,8 +359,80 @@ def _save_variant_draft(vid, rec):
         S.store.save_draft(doc)
         sections = sorted(k for k in set(ov) | set(cur_ov or {}) if ov.get(k) != (cur_ov or {}).get(k))
         audit.log("product.edit", "product", vid, _name(vid), "Draft saved", {"changed": sections}, merge=True)
-    return {"saved": changed, "status": S.store.status(vid), "updated": doc["updated"] if changed else None,
-            "changed": variants.changed_parts(ov)}
+    return ({"saved": changed, "status": S.store.status(vid), "updated": doc["updated"] if changed else None,
+             "changed": variants.changed_parts(ov)}, sections if changed else [])
+
+
+@router.get("/{pid}/changes")
+def changes_since_returned(pid: str):
+    """Sent again after "changes": what changed since it went back to the editor, section by section, next to
+    what was asked. -> {"available", "returned_at", "general": [asked], "sections": [{"section", "asked": [...],
+    "fields": [diff]}], "asked_unchanged": [sections asked about where nothing changed]}"""
+    get_product(pid)
+    rv = reviews.get(S.work, pid) or {}
+    prev, before = rv.get("previous"), reviews.returned(S.work, pid)
+    if not prev or not before:
+        return {"available": False}
+    asked_c = (prev.get("review") or {}).get("comments") or {}
+    general = [x for x in str((prev.get("review") or {}).get("general") or "").splitlines() if x.strip()]
+    d = record_diff.diff(before["record"], working_record(pid))
+    order = list(reviews.SECTION_FIELDS)
+    secs = sorted({x["section"] for x in d} | set(asked_c), key=lambda s: order.index(s) if s in order else 99)
+    out = [{"section": s, "asked": [x for x in str(asked_c.get(s) or "").splitlines() if x.strip()],
+            "fields": [x for x in d if x["section"] == s]} for s in secs]
+    return {"available": True, "returned_at": prev.get("returned_at"), "asked_by": (prev.get("review") or {}).get("by"),
+            "general": general, "sections": out,
+            "asked_unchanged": [x["section"] for x in out if x["asked"] and not x["fields"]]}
+
+
+@router.get("/{pid}/history")
+def history(pid: str):
+    """One datasheet's story for its History page: every audit entry about it (oldest first: created, edited,
+    sent for review and to whom, each reviewer's answer, edits during review, final approval, downloads,
+    emails) and where it stands now."""
+    try:
+        name = _name(pid)
+    except Exception:                       # deleted since: its history is still worth reading
+        name = pid
+    rows = audit.query(limit=5000, entity_id=pid)["items"]
+    rows.reverse()
+    entry = completed.load(S.work).get(pid) or {}
+    return {"id": pid, "name": name, "status": S.store.status(pid) if pid in all_products() else "deleted",
+            "variant_of": (all_products().get(pid) or {}).get("parent_name"),
+            "review": reviews.get(S.work, pid), "approval": entry.get("approval"),
+            "events": [{k: r[k] for k in ("id", "at", "last_at", "count", "user_email", "user_name", "action",
+                                         "action_label", "summary", "detail")} for r in rows]}
+
+
+@router.get("/{pid}/lock")
+def lock_status(pid: str, request: Request):
+    """Who is editing this datasheet: {"editing_by": {"email", "name", "since"} or None, "mine": bool}."""
+    me = _me(request)
+    h = edit_locks.holder(pid)
+    return {"editing_by": edit_locks.held_by_other(pid, me), "mine": bool(h and not edit_locks.held_by_other(pid, me))}
+
+
+@router.post("/{pid}/lock")
+def lock_take(pid: str, request: Request, body: dict = Body(default={})):
+    """Take or keep the edit hold (the page's heartbeat while someone edits). {"take": true}: management or the
+    admin take over someone else's hold. -> {"ok": bool, "editing_by": the other holder or None}"""
+    me = _me(request)
+    if not _can_edit(me, pid):
+        raise HTTPException(409, "You can't edit this datasheet now.")
+    take = bool((body or {}).get("take")) and (me.get("role") == "management" or bool(me.get("admin")))
+    before = edit_locks.held_by_other(pid, me)
+    other = edit_locks.acquire(pid, me, take=take)
+    if take and before and not other:
+        audit.log("product.lock_take", "product", pid, _name(pid), f"Took over editing from {before['name']}",
+                  {"from": before["email"]})
+    return {"ok": other is None, "editing_by": other}
+
+
+@router.post("/{pid}/unlock")
+def lock_release(pid: str, request: Request):
+    """Leaving the page: let others edit (also sent by the browser when the tab closes)."""
+    edit_locks.release(pid, _me(request))
+    return {"ok": True}
 
 
 @router.post("/{pid}/approve")
@@ -264,17 +455,22 @@ def _group_decision(rv, pid, state, me):
     return True
 
 
-def _approve_one(pid, me, rec):
-    """Build and approve one datasheet (the Approve & build button, and a group's "Approve all")."""
+def _approve_one(pid, me, rec, force=False):
+    """Build and approve one datasheet (the Approve & build button, and a group's "Approve all").
+    force: management's "Approve anyway" (checked by the caller), without waiting for every reviewer."""
     j = get_product(pid)
     is_var = variants.is_variant(pid)
     if is_var:
         rec = variants.no_ordering({**rec, "id": pid, "variant_of": j["parent"]})
-    if not _can_build(me, j.get("cat", ""), pid):
+    if not force and not _can_build(me, j.get("cat", ""), pid):
+        rv = reviews.get(S.work, pid)
         if reviews.is_pending(S.work, pid):
-            raise HTTPException(403, "This product is waiting for approval by an approver for "
-                                     f"{j.get('cat') or 'its category'} or management.")
-        raise HTTPException(403, "Editors can't approve: send it for approval instead.")
+            if reviews.two_stage(rv) and rv.get("stage") == "review":
+                n = reviews.counts(rv)
+                raise HTTPException(403, f"Still with the reviewers ({n['approved']} of {n['total']} approved): "
+                                         "management gives the final approval once all of them have.")
+            raise HTTPException(403, "Only management gives the final approval.")
+        raise HTTPException(403, "Only management builds directly: send it for review instead.")
     if [c for c in rec.get("conflicts") or [] if not c.get("choice")]:
         raise HTTPException(400, "Resolve the source differences first (Sources).")
     if is_locked(pid):
@@ -305,6 +501,7 @@ def _approve_one(pid, me, rec):
                     "at": rec["approved_at"], "requested_by": rv["by"] if rv else None}
         completed.mark(S.work, pid, rec["name"], info["pdf"], info["docx"], "app", approval=approval)
         reviews.clear(S.work, pid)
+        edit_locks.release(pid, me)
     # someone sent it for approval: tell them (before the log entry, which resets "editors since approval").
     # In a group request, one summary email goes out when every item is decided.
     if rv and not _group_decision(rv, pid, "approved", me):
@@ -318,18 +515,24 @@ def _approve_one(pid, me, rec):
 
 @router.post("/{pid}/submit")
 def submit(pid: str, request: Request, body: dict = Body(...)):
-    """Send for approval: {"record": {...}, "note": "..."}. The record is saved as the draft and editing is
-    locked until it is approved or withdrawn."""
+    """Send for review: {"record": {...}, "reviewers": [emails], "note": "..."}. The record is saved as the draft
+    and editing is locked until it is approved or withdrawn."""
     j = get_product(pid)
     rec = body.get("record") or {}
     if rec.get("id") != pid:
         raise HTTPException(400, "Record id does not match the product.")
     if [c for c in rec.get("conflicts") or [] if not c.get("choice")]:
         raise HTTPException(400, "Resolve the source differences first (Sources).")
+    me = _me(request)
+    picked = _pick_reviewers(body, me)
     with LOCK:
         _check_can_send(pid, rec)
-        rv = _submit_one(pid, j, rec, _me(request), str(body.get("note") or ""))
-    notify.safely(notify.submitted, pid, rv["name"], j.get("cat", ""), rv)
+        rv = _submit_one(pid, j, rec, me, str(body.get("note") or ""), picked, fresh=bool(body.get("fresh")))
+        edit_locks.release(pid, me)         # the reviewers may edit it now
+    if rv.get("stage") == "management":     # every approval still holds
+        notify.safely(notify.final_needed, pid, rv["name"], j.get("cat", ""), rv)
+    else:
+        notify.safely(notify.submitted, pid, rv["name"], j.get("cat", ""), rv)
     return {"status": S.store.status(pid)}
 
 
@@ -344,9 +547,23 @@ def _check_can_send(pid, rec):
         raise HTTPException(409, f"{_name(pid)} is already waiting for approval.")
 
 
-def _submit_one(pid, j, rec, me, note, group=None):
-    """Save what is sent (a variant: only its differences) and lock it as waiting for approval. Call within LOCK."""
+def _submit_one(pid, j, rec, me, note, picked, group=None, fresh=False):
+    """Save what is sent (a variant: only its differences) and lock it as waiting for review. Call within LOCK.
+    Sent again after "changes": reviewers whose checked sections are unchanged keep their approval (unless
+    fresh: everyone reviews again); if that is everyone, it goes straight to management."""
     cat = j.get("cat", "")
+    prev = reviews.get(S.work, pid)
+    prev = prev if prev and prev.get("state") == "changes" else None
+    carry = reviews.carry_over(prev, rec, picked, fresh)
+    kept = {e: prev["reviewers"][e] for e, c in carry.items() if c["keep"]}
+    recheck = {e: c["changed"] for e, c in carry.items() if c["changed"]}
+    snap = reviews.snapshot(rec)
+    previous = None
+    if prev and prev.get("review"):         # what was asked last time, and which sections changed since
+        before = reviews.returned(S.work, pid)
+        changed = sorted({d["section"] for d in record_diff.diff(before["record"], rec)}) if before else None
+        previous = {"review": prev["review"], "returned_at": (before or {}).get("at") or prev["review"].get("at"),
+                    "changed_sections": changed}
     rec["updated"] = now_iso()
     rec["status"] = "draft"
     if variants.is_variant(pid):            # what the approver reviews: the variant's differences, saved now
@@ -354,18 +571,22 @@ def _submit_one(pid, j, rec, me, note, group=None):
                             "overrides": variants.diff(parent_base(j["parent"]), rec)})
     else:
         S.store.save_draft(rec)
-    approvers = roles.approvers_for(cat)
-    rv = reviews.submit(S.work, pid, rec.get("name") or j.get("name", pid), cat, me, note, approvers, group)
+    rv = reviews.submit(S.work, pid, rec.get("name") or j.get("name", pid), cat, me, note, picked, group,
+                        snap=snap, kept=kept, recheck=recheck, previous=previous)
+    asked = [e for e in picked if e not in kept]
     audit.log("product.submit", "product", pid, rv["name"],
-              (f"To {', '.join(approvers)}" if approvers else "No approvers listed (approvers.txt)")
+              (f"To {', '.join(asked)}" if asked else "Every reviewer's approval still holds: to management")
+              + (f"; approval kept: {', '.join(kept)}" if kept and asked else "")
               + (" (in a group request)" if group else ""),
-              {"category": cat, "approvers": approvers, "note": rv["note"], "group": group})
+              {"category": cat, "approvers": picked, "kept": list(kept), "recheck": recheck, "note": rv["note"],
+               "group": group, "fresh": bool(fresh)})
     return rv
 
 
 @router.post("/{pid}/submit-group")
 def submit_group(pid: str, request: Request, body: dict = Body(...)):
-    """Send several datasheets of one family in ONE request: {"ids": [...], "note": "...", "record": {...}}.
+    """Send several datasheets of one family in ONE request: {"ids": [...], "reviewers": [emails], "note": "...",
+    "record": {...}}.
     "record" is the open product's current record; the others are sent as saved. One email, one review screen."""
     j0 = get_product(pid)
     family = variants.parent_of(pid) if variants.is_variant(pid) else pid
@@ -375,6 +596,7 @@ def submit_group(pid: str, request: Request, body: dict = Body(...)):
     if len(ids) < 2:
         raise HTTPException(400, "Pick at least two datasheets to send together (or use Send for approval).")
     me = _me(request)
+    picked = _pick_reviewers(body, me)
     note = str(body.get("note") or "")
     gid = f"g{now_iso()[:19].replace('-', '').replace(':', '').replace('T', '')}-{family}"
     with LOCK:
@@ -383,11 +605,28 @@ def submit_group(pid: str, request: Request, body: dict = Body(...)):
             _check_can_send(i, recs[i])
         items = []
         for i in ids:
-            rv = _submit_one(i, get_product(i), recs[i], me, note, gid)
+            rv = _submit_one(i, get_product(i), recs[i], me, note, picked, gid, fresh=bool(body.get("fresh")))
             items.append({"id": i, "name": rv["name"]})
-        g = reviews.group_create(S.work, gid, family, fam_j.get("name", family), j0.get("cat", ""), items, me, note)
-    notify.safely(notify.submitted_group, gid, g)
+        g = reviews.group_create(S.work, gid, family, fam_j.get("name", family), j0.get("cat", ""), items, me, note,
+                                 picked)
+    if any(reviews.get(S.work, it["id"]).get("stage") == "review" for it in items):
+        notify.safely(notify.submitted_group, gid, g)
+    else:                                   # every approval still holds, for every datasheet
+        notify.safely(notify.final_needed_group, gid, g)
     return {"group": gid, "status": S.store.status(pid)}
+
+
+@router.post("/{pid}/resend-preview")
+def resend_preview(pid: str, body: dict = Body(...)):
+    """For the Send for review dialog after "changes": {"record": {...}, "reviewers": [emails]} ->
+    {"reviewers": {email: {"keep", "changed", "before"}}, "compared": bool}. Nothing is saved."""
+    get_product(pid)
+    prev = reviews.get(S.work, pid)
+    prev = prev if prev and prev.get("state") == "changes" else None
+    rec = body.get("record") or working_record(pid)
+    picked = [e for e in (body.get("reviewers") or []) if isinstance(e, str)]
+    return {"reviewers": reviews.carry_over(prev, rec, [e.lower() for e in picked]),
+            "compared": bool(prev and reviews.two_stage(prev) and prev.get("snapshot"))}
 
 
 @router.post("/{pid}/withdraw")
@@ -408,29 +647,201 @@ def withdraw(pid: str, request: Request):
     return {"status": S.store.status(pid)}
 
 
-@router.post("/{pid}/request-changes")
-def request_changes(pid: str, request: Request, body: dict = Body(...)):
-    """The approver sends it back: {"comments": {section: text}, "general": "..."} (at least one comment).
-    The product becomes editable again, with the comments shown to the editor."""
+def _sent_back(pid, j, rv, me):
+    """It went back to the editor: keep a copy of it as it is now (the "before" for the reviewers next time),
+    log it, and email (one summary for a group request)."""
+    try:
+        reviews.save_returned(S.work, pid, working_record(pid))
+    except Exception as e:                  # never stop a send-back over the comparison copy
+        print(f"review_versions: couldn't save {pid}: {e}")
+    rev = rv["review"]
+    parts = list(rev.get("comments") or {}) + (["general"] if rev.get("general") else [])
+    audit.log("product.changes", "product", pid, j.get("name", pid),
+              f"Sent back to {rv['by']['name']} by {rev['by']['name']}: {', '.join(parts)}",
+              {"comments": rev.get("comments"), "general": rev.get("general"), "requested_by": rv["by"]["email"],
+               "reviewers": {e: r.get("state") for e, r in (rv.get("reviewers") or {}).items()},
+               "group": rv.get("group")})
+    if not _group_decision(rv, pid, "changes", me):
+        notify.safely(notify.changes_requested, pid, rv.get("name") or j.get("name", pid), rv)
+
+
+def _after_answer(pid, j, me):
+    """A reviewer answered. Everyone approved: on to management. Everyone answered and someone asked for changes:
+    back to the editor with all the comments together. Otherwise keep waiting for the others."""
+    with LOCK:
+        rv = reviews.get(S.work, pid)
+        n = reviews.counts(rv)
+        if n["pending"]:
+            return rv
+        if n["changes"]:
+            rv = reviews.send_back(S.work, pid, reviews.combined_changes(rv))
+            moved = None
+        else:
+            rv = moved = reviews.to_management(S.work, pid)
+    if moved:
+        audit.log("product.to_management", "product", pid, rv.get("name") or j.get("name", pid),
+                  f"All {n['total']} reviewer{'s' if n['total'] != 1 else ''} approved: waiting for management",
+                  {"reviewers": list(rv.get("reviewers") or {}), "group": rv.get("group")})
+        g = rv.get("group")
+        if not g:
+            notify.safely(notify.final_needed, pid, rv.get("name") or j.get("name", pid), j.get("cat", ""), rv)
+        elif not any(r.get("group") == g and r.get("state", "pending") == "pending" and r.get("stage") == "review"
+                     for r in reviews.load(S.work).values()):
+            notify.safely(notify.final_needed_group, g, reviews.group_get(S.work, g))   # the group's last one
+    else:
+        _sent_back(pid, j, rv, me)
+    return rv
+
+
+def _sections(raw, j) -> list:
+    keep = [k for k in REVIEW_SECTIONS if not (j.get("parent") and k == "ordering")]
+    return [k for k in keep if k in (raw or [])]
+
+
+@router.post("/{pid}/review-approve")
+def review_approve(pid: str, request: Request, body: dict = Body(...)):
+    """A picked reviewer approves: {"sections": [the sections they checked], "comment": "..."}. Builds nothing:
+    once every reviewer has approved, it moves to management for the final approval."""
     j = get_product(pid)
     me = _me(request)
-    if not _can_approve(me, j.get("cat", "")):
-        raise HTTPException(403, "Only an approver for this category or management can request changes.")
+    if not _reviewer_turn(me, pid):
+        raise HTTPException(403, "Only a reviewer it was sent to, who hasn't answered yet, can approve it here.")
+    sections = _sections(body.get("sections"), j)
+    if not sections:
+        raise HTTPException(400, "Tick the sections you checked.")
+    comment = str(body.get("comment") or "").strip()[:2000]
+    with LOCK:
+        if not _reviewer_turn(me, pid):
+            raise HTTPException(409, "This datasheet isn't waiting for your review any more.")
+        reviews.reviewer_answer(S.work, pid, me, "approved", sections=sections, comment=comment,
+                                snap=reviews.snapshot(working_record(pid)))   # what they approved (step 4)
+    audit.log("product.review_ok", "product", pid, j.get("name", pid),
+              f"Reviewed and approved: {', '.join(sections)}" + (f". {comment}" if comment else ""),
+              {"sections": sections, "comment": comment, "group": (reviews.get(S.work, pid) or {}).get("group")})
+    rv = _after_answer(pid, j, me)
+    return {"status": S.store.status(pid), "review": rv}
+
+
+def _can_change_reviewers(me: dict, pid: str, rv: dict | None = None) -> bool:
+    """The person who sent it, or management, may add or take off reviewers while it waits (two stages only)."""
+    rv = _waiting(pid, rv)
+    return bool(rv) and reviews.two_stage(rv) and (
+        me.get("role") == "management" or (me.get("email") or "").lower() == rv["by"]["email"].lower())
+
+
+def _can_approve_anyway(me: dict, pid: str, rv: dict | None = None) -> bool:
+    """Management may give the final approval while reviewers still haven't all approved (logged, with a reason)."""
+    rv = _waiting(pid, rv)
+    return bool(rv) and reviews.two_stage(rv) and rv.get("stage") == "review" and me.get("role") == "management"
+
+
+@router.post("/{pid}/reviewers")
+def change_reviewers(pid: str, request: Request, body: dict = Body(...)):
+    """Add or take off reviewers while it waits: {"add": [emails], "remove": [emails]} (the sender or management).
+    New reviewers are emailed; removed ones are told they needn't review it. At least one reviewer stays. If the
+    rest have all approved, it moves on to management."""
+    j = get_product(pid)
+    me = _me(request)
+    if not _can_change_reviewers(me, pid):
+        raise HTTPException(403, "Only the person who sent it, or management, can change the reviewers.")
+    try:
+        add, remove = roles.clean_emails(body.get("add")), roles.clean_emails(body.get("remove"))
+    except ValueError as e:
+        raise HTTPException(400, f"{e}.")
+    with LOCK:
+        rv = _waiting(pid)
+        if not rv:
+            raise HTTPException(409, "This datasheet isn't waiting for review any more.")
+        cur = set(rv.get("reviewers") or {})
+        add = [e for e in add if e not in cur]
+        remove = [e for e in remove if e in cur and e not in add]
+        if not add and not remove:
+            return {"status": S.store.status(pid), "review": rv, "changed": False}
+        sender = rv["by"]["email"].lower()
+        if sender in add:
+            raise HTTPException(400, f"{rv['by']['name']} sent it, so they can't review it.")
+        unknown = [e for e in add if not roles.is_reviewer(e)]
+        if unknown:
+            raise HTTPException(400, f"Not a reviewer (Settings > Users and approvers): {', '.join(unknown)}.")
+        if not (cur - set(remove)) | set(add):
+            raise HTTPException(400, "Keep at least one reviewer (or withdraw it).")
+        gone = {e: rv["reviewers"][e] for e in remove}
+        rv = reviews.change_reviewers(S.work, pid, add, remove)
+    name = rv.get("name") or j.get("name", pid)
+    audit.log("product.reviewers", "product", pid, name,
+              ", ".join([f"+{e}" for e in add] + [f"-{e}" for e in remove]),
+              {"added": add, "removed": remove, "group": rv.get("group")})
+    if add:
+        notify.safely(notify.reviewers_added, pid, name, j.get("cat", ""), rv, add, me)
+    if gone:
+        notify.safely(notify.reviewers_removed, pid, name, rv, list(gone), me)
+    if rv.get("stage") == "review" and not reviews.counts(rv)["pending"]:
+        rv = _after_answer(pid, j, me)          # the rest have all answered
+    return {"status": S.store.status(pid), "review": rv, "changed": True}
+
+
+@router.post("/{pid}/approve-anyway")
+def approve_anyway(pid: str, request: Request, body: dict = Body(...)):
+    """Management: final approval without waiting for every reviewer. {"record": {...}, "reason": "..."}.
+    Logged with the reason and who hadn't approved yet; builds the PDF and Word files like Approve & build."""
+    me = _me(request)
+    if not _can_approve_anyway(me, pid):
+        raise HTTPException(403, "Only management can approve it before every reviewer has (while it is with them).")
+    reason = str(body.get("reason") or "").strip()[:1000]
+    if not reason:
+        raise HTTPException(400, "Say why it is approved without waiting for every reviewer.")
+    rv = reviews.get(S.work, pid)
+    waiting = [e for e, r in (rv.get("reviewers") or {}).items() if r.get("state") != "approved"]
+    with LOCK:
+        reviews.mark_override(S.work, pid, me, reason, waiting)
+    j = get_product(pid)
+    audit.log("product.approve_anyway", "product", pid, rv.get("name") or j.get("name", pid),
+              f"Approved without waiting for {', '.join(waiting) or 'nobody'}: {reason}",
+              {"reason": reason, "waiting_for": waiting, "group": rv.get("group")})
+    info, status = _approve_one(pid, me, body.get("record") or working_record(pid), force=True)
+    return {"info": info, "status": status, "next_to_review": next_to_review(pid)}
+
+
+@router.post("/{pid}/request-changes")
+def request_changes(pid: str, request: Request, body: dict = Body(...)):
+    """Request changes: {"comments": {section: text}, "general": "..."} (at least one comment).
+    A reviewer's answer waits for the other reviewers (the editor then gets all the comments together);
+    management sends it back at once. Older requests: back to the editor at once."""
+    j = get_product(pid)
+    me = _me(request)
+    if not _can_send_back(me, pid):
+        raise HTTPException(403, "Only the reviewers it was sent to (before they answer), or management, can "
+                                 "request changes.")
     raw = body.get("comments") or {}
     comments = {k: str(raw[k]).strip()[:2000] for k in REVIEW_SECTIONS if str(raw.get(k) or "").strip()}
     general = str(body.get("general") or "").strip()[:4000]
     if not comments and not general:
         raise HTTPException(400, "Write at least one comment so the editor knows what to change.")
     with LOCK:
-        if not reviews.is_pending(S.work, pid):
+        rv = _waiting(pid)
+        if not rv:
             raise HTTPException(409, "This product isn't waiting for approval.")
-        rv = reviews.request_changes(S.work, pid, me, comments, general)
-    parts = list(comments) + (["general"] if general else [])
-    audit.log("product.changes", "product", pid, j.get("name", pid),
-              f"Sent back to {rv['by']['name']}: {', '.join(parts)}",
-              {"comments": comments, "general": general, "requested_by": rv["by"]["email"], "group": rv.get("group")})
-    if not _group_decision(rv, pid, "changes", me):
-        notify.safely(notify.changes_requested, pid, rv.get("name") or j.get("name", pid), rv)
+        as_reviewer = _reviewer_turn(me, pid, rv)
+        if as_reviewer:
+            reviews.reviewer_answer(S.work, pid, me, "changes", comments=comments, general=general)
+        elif reviews.two_stage(rv):         # management: back to the editor now, with any reviewer comments so far
+            both = {**rv, "reviewers": {**(rv.get("reviewers") or {}),
+                                        " management": {"state": "changes", "name": me.get("name") or me["email"],
+                                                        "comments": comments, "general": general}}}
+            review = reviews.combined_changes(both)
+            if review["by"]["email"] == " management":
+                review["by"]["email"] = me["email"]
+            rv = reviews.send_back(S.work, pid, review)
+        else:
+            rv = reviews.request_changes(S.work, pid, me, comments, general)
+    if as_reviewer:
+        parts = list(comments) + (["general"] if general else [])
+        audit.log("product.review_changes", "product", pid, j.get("name", pid),
+                  f"Reviewed: asks for changes to {', '.join(parts)}",
+                  {"comments": comments, "general": general, "group": (rv or {}).get("group")})
+        _after_answer(pid, j, me)
+    else:
+        _sent_back(pid, j, rv, me)
     return {"status": S.store.status(pid)}
 
 
@@ -443,9 +854,9 @@ def reopen(pid: str):
 
 
 @router.post("/{pid}/keep-delivered")
-def keep_delivered(pid: str):
+def keep_delivered(pid: str, request: Request):
     """Lock again without building anything; edits stay saved as a draft."""
-    _check_editable(pid)
+    _check_editable(pid, _me(request))
     with LOCK:
         completed.set_locked(S.work, pid, True)
     audit.log("product.keep_delivered", "product", pid, _name(pid), "Locked again without rebuilding")
@@ -453,10 +864,10 @@ def keep_delivered(pid: str):
 
 
 @router.post("/{pid}/discard")
-def discard(pid: str):
+def discard(pid: str, request: Request):
     """Discard my edits and rebuild from sources."""
     j = get_product(pid)
-    _check_editable(pid)
+    _check_editable(pid, _me(request))
     with LOCK:
         S.store.discard_draft(pid)
     if variants.is_variant(pid):            # back to the last approved version, or the main product + its row
@@ -467,12 +878,12 @@ def discard(pid: str):
 
 
 @router.post("/{pid}/reimport")
-def reimport(pid: str, body: dict = Body(...)):
+def reimport(pid: str, request: Request, body: dict = Body(...)):
     """Rebuild the record from the chosen Master Catalogue pages (edits are discarded)."""
     j = get_product(pid)
     if variants.is_variant(pid):
         raise HTTPException(400, "A variant takes its sources from its main product: re-import there.")
-    _check_editable(pid)
+    _check_editable(pid, _me(request))
     mc = get_master()
     if not mc:
         raise HTTPException(400, "Master Catalogue PDF not found.")
@@ -507,20 +918,20 @@ def _save_upload(up: UploadFile, stem: str, replace_glob: str | None = None):
 
 
 @router.post("/{pid}/image")
-def upload_image(pid: str, file: UploadFile = File(...)):
+def upload_image(pid: str, request: Request, file: UploadFile = File(...)):
     get_product(pid)
-    _check_editable(pid)
+    _check_editable(pid, _me(request), during_review=True)
     path = _save_upload(file, pid)
     audit.log("product.image", "product", pid, _name(pid), Path(path).name)
     return {"path": path}
 
 
 @router.post("/{pid}/ordering-image")
-def upload_ordering_image(pid: str, file: UploadFile = File(...)):
+def upload_ordering_image(pid: str, request: Request, file: UploadFile = File(...)):
     get_product(pid)
     if variants.is_variant(pid):
         raise HTTPException(400, "A variant datasheet has no ordering information.")
-    _check_editable(pid)
+    _check_editable(pid, _me(request), during_review=True)
     path = _save_upload(file, f"{pid}_ordering", f"{pid}_ordering.*")
     audit.log("product.ordering_image", "product", pid, _name(pid), Path(path).name)
     return {"path": path}
@@ -693,13 +1104,13 @@ def create_variants(pid: str, request: Request, body: dict = Body(...)):
 
 
 @router.post("/{pid}/prefill")
-def prefill_variant(pid: str, body: dict = Body(...)):
+def prefill_variant(pid: str, request: Request, body: dict = Body(...)):
     """Fill a variant's current record in from its row (title, subtitle, tiles, highlights, cellular / Wi-Fi /
     RS485 … rows, ordering). Returns the record; the editor shows it and autosave stores it."""
     j = get_product(pid)
     if not variants.is_variant(pid):
         raise HTTPException(400, "Only variant datasheets are filled in from a variants table.")
-    _check_editable(pid)
+    _check_editable(pid, _me(request))
     rec = body.get("record") or working_record(pid)
     return {"record": variants.apply_details(rec, j["variant"], j["parent_name"]),
             "details": variants.details(j["variant"].get("attrs") or {})}

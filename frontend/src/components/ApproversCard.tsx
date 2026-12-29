@@ -4,23 +4,25 @@ import { useAuth } from "../auth";
 import { api } from "../api";
 import { Alert, Card, useUI } from "../ui";
 
-type Lists = { editors: string[]; management: string[]; categories: { name: string; emails: string[] }[]; admins: string[] };
+type Col = "editors" | "reviewers" | "management";
+type Lists = Record<Col, string[]> & { admins: string[] };
+const COLS: { key: Col; label: string; cls: string; tip: string }[] = [
+  { key: "editors", label: "Editor", cls: "aprm-ed", tip: "edits datasheets and sends them for review" },
+  { key: "reviewers", label: "Reviewer", cls: "aprm-rev", tip: "can be picked by an editor to review a datasheet" },
+  { key: "management", label: "Management", cls: "aprm-mgmt", tip: "gives the final approval; copied on review emails" },
+];
 const EMAIL = /^[^@\s,;:#]+@[^@\s,;:#]+\.[^@\s,;:#]+$/;
-const MGMT = "Management";
-const EDITOR = "Editor";
 const sorted = (a: string[]) => [...a].sort();
-const same = (a: Lists, b: Lists) =>
-  JSON.stringify([sorted(a.editors), sorted(a.management), a.categories.map((c) => sorted(c.emails))]) ===
-  JSON.stringify([sorted(b.editors), sorted(b.management), b.categories.map((c) => sorted(c.emails))]);
+const same = (a: Lists, b: Lists) => COLS.every(({ key }) => JSON.stringify(sorted(a[key])) === JSON.stringify(sorted(b[key])));
 /** Everyone on any list: the admin first, then management, then by email. */
 const peopleOf = (l: Lists) => {
-  const all = new Set([...l.admins, ...l.management, ...l.categories.flatMap((c) => c.emails), ...l.editors]);
+  const all = new Set([...l.admins, ...l.management, ...l.reviewers, ...l.editors]);
   const rank = (e: string) => (l.admins.includes(e) ? 2 : 0) + (l.management.includes(e) ? 1 : 0);
   return [...all].sort((a, b) => rank(b) - rank(a) || a.localeCompare(b));
 };
 
 /** Settings > Users and approvers (admin and management): a table with a row per person and a column per role
- *  (Admin, read-only; Editor; Management; each product category). No tick at all = can't sign in. */
+ *  (Admin, read-only; Editor; Reviewer; Management). No tick at all = can't sign in. */
 export function ApproversCard() {
   const { toast } = useUI();
   const { user } = useAuth();
@@ -37,17 +39,11 @@ export function ApproversCard() {
   const me = user.email.toLowerCase();
   const lockedMe = !user.admin; // management can't take themselves out of Management (the admin always keeps access)
 
-  const listOf = (col: string) =>
-    col === EDITOR ? lists.editors : col === MGMT ? lists.management : lists.categories.find((c) => c.name === col)!.emails;
-  const has = (col: string, email: string) => listOf(col).includes(email);
-  const setCol = (col: string, f: (e: string[]) => string[]) =>
-    setLists(col === EDITOR ? { ...lists, editors: f(lists.editors) } : col === MGMT ? { ...lists, management: f(lists.management) }
-      : { ...lists, categories: lists.categories.map((c) => (c.name === col ? { ...c, emails: f(c.emails) } : c)) });
-  const toggle = (col: string, email: string) =>
-    setCol(col, (e) => (e.includes(email) ? e.filter((x) => x !== email) : [...e, email]));
+  const toggle = (col: Col, email: string) =>
+    setLists({ ...lists, [col]: lists[col].includes(email) ? lists[col].filter((x) => x !== email) : [...lists[col], email] });
   const removePerson = (email: string) => {
-    setLists({ ...lists, editors: lists.editors.filter((x) => x !== email), management: lists.management.filter((x) => x !== email),
-      categories: lists.categories.map((c) => ({ ...c, emails: c.emails.filter((x) => x !== email) })) });
+    setLists({ ...lists, editors: lists.editors.filter((x) => x !== email), reviewers: lists.reviewers.filter((x) => x !== email),
+      management: lists.management.filter((x) => x !== email) });
     if (!lists.admins.includes(email)) setPeople(people.filter((p) => p !== email)); // the admin's row always stays
   };
   const addPeople = () => {
@@ -61,39 +57,38 @@ export function ApproversCard() {
   const save = async () => {
     setBusy(true);
     try {
-      const d = await api.put<Lists & { changed: number }>("/api/settings/approvers", { editors: lists.editors, management: lists.management, categories: lists.categories });
+      const d = await api.put<Lists & { changed: number }>("/api/settings/approvers",
+        { editors: lists.editors, reviewers: lists.reviewers, management: lists.management });
       reset(d);
       toast(d.changed ? "Saved. It applies at once (people see their new role when they refresh)." : "Nothing changed.");
     } catch (e: any) { toast(e.message, true); } finally { setBusy(false); }
   };
 
-  const cols = [EDITOR, MGMT, ...lists.categories.map((c) => c.name)];
-  const count = (col: string) => listOf(col).length;
   const isAdmin = (p: string) => lists.admins.includes(p);
-  const untickedRows = people.filter((p) => !isAdmin(p) && !cols.some((c) => has(c, p)));
+  const untickedRows = people.filter((p) => !isAdmin(p) && !COLS.some(({ key }) => lists[key].includes(p)));
 
   return (
     <Card title={<span className="row" style={{ gap: 7 }}><Users size={16} />Users and approvers</span>}
-      sub="Who can use Datasheet Builder, and who approves what. Editor: signs in, edits datasheets and sends them for approval. Management approves any product; a category with nobody ticked is approved by management. Approvers and management can sign in without the Editor tick. Only the admin and management see this."
+      sub="Who can use Datasheet Builder. Editor: edits datasheets and sends them for review. Reviewer: an editor picks one or more reviewers when sending; all of them must approve. Management: any one of them gives the final approval, and all of them are copied on review emails. Only the admin and management see this."
       right={<div className="row" style={{ gap: 6 }}>
         <button className="btn" disabled={(!dirty && untickedRows.length === 0) || busy} onClick={() => reset(saved)}><RotateCcw size={15} />Discard</button>
         <button className="btn primary" disabled={!dirty || busy} onClick={save}>{busy ? <Loader2 size={15} className="spin" /> : <Save size={15} />}Save</button>
       </div>}>
       <div className="stack" style={{ gap: 10 }}>
         <div className="small muted"><ShieldCheck size={13} style={{ verticalAlign: -2 }} /> The <b>Admin</b> column is set on the server
-          (ADMIN_EMAILS), so it can't be changed here. The admin can always sign in and change this table, but edits or approves only where ticked.</div>
+          (ADMIN_EMAILS), so it can't be changed here. The admin can always sign in and change this table, but edits or reviews only where ticked.</div>
         <div className="aprm-wrap">
           <table className="aprm">
             <thead>
               <tr>
                 <th className="aprm-person">Person</th>
                 <th className="aprm-admin" title="Set on the server (ADMIN_EMAILS)">Admin</th>
-                {cols.map((c) => <th key={c} className={c === MGMT ? "aprm-mgmt" : c === EDITOR ? "aprm-ed" : undefined}>{c}</th>)}
+                {COLS.map((c) => <th key={c.key} className={c.cls} title={`${c.label}: ${c.tip}`}>{c.label}</th>)}
                 <th className="aprm-act" aria-label="Remove" />
               </tr>
             </thead>
             <tbody>
-              {people.length === 0 && <tr><td colSpan={cols.length + 3} className="muted small aprm-none">Nobody yet. Add a person below, then tick what they do.</td></tr>}
+              {people.length === 0 && <tr><td colSpan={COLS.length + 3} className="muted small aprm-none">Nobody yet. Add a person below, then tick what they do.</td></tr>}
               {people.map((p) => {
                 const none = untickedRows.includes(p);
                 const self = lockedMe && p === me && saved.management.includes(me);
@@ -108,15 +103,15 @@ export function ApproversCard() {
                         aria-label={`${p} ${isAdmin(p) ? "is" : "is not"} the admin`}
                         title="Set on the server (ADMIN_EMAILS), not here">{isAdmin(p) && <Check size={14} strokeWidth={3} />}</span>
                     </td>
-                    {cols.map((c) => {
-                      const on = has(c, p);
-                      const lock = self && c === MGMT;
+                    {COLS.map((c) => {
+                      const on = lists[c.key].includes(p);
+                      const lock = self && c.key === "management";
                       return (
-                        <td key={c} className={c === MGMT ? "aprm-mgmt" : c === EDITOR ? "aprm-ed" : undefined}>
+                        <td key={c.key} className={c.cls}>
                           <button className={"aprm-tick" + (on ? " on" : "")} disabled={lock} aria-pressed={on}
-                            aria-label={c === EDITOR ? `${p} is an editor` : `${p} approves ${c}`}
-                            title={lock ? "You can't take yourself out of Management" : `${on ? "Untick" : "Tick"}: ${p} — ${c === EDITOR ? "editor" : c}`}
-                            onClick={() => toggle(c, p)}>{on && <Check size={14} strokeWidth={3} />}</button>
+                            aria-label={`${p}: ${c.label}`}
+                            title={lock ? "You can't take yourself out of Management" : `${on ? "Untick" : "Tick"}: ${p} — ${c.label} (${c.tip})`}
+                            onClick={() => toggle(c.key, p)}>{on && <Check size={14} strokeWidth={3} />}</button>
                         </td>
                       );
                     })}
@@ -132,11 +127,11 @@ export function ApproversCard() {
               <tr>
                 <td className="aprm-person small muted">Total</td>
                 <td className="aprm-admin small muted">{lists.admins.length || "–"}</td>
-                {cols.map((c) => {
-                  const n = count(c);
-                  return <td key={c} className={"small " + (c === MGMT ? "aprm-mgmt " : c === EDITOR ? "aprm-ed " : "") + (n ? "muted" : c === MGMT ? "aprm-warn" : "muted")}
-                    title={n ? undefined : c === MGMT ? "Nobody in Management" : c === EDITOR ? "No editors" : "Nobody ticked: management approves"}>
-                    {n || (c === MGMT ? "none!" : c === EDITOR ? "-" : "mgmt")}</td>;
+                {COLS.map((c) => {
+                  const n = lists[c.key].length;
+                  const warn = !n && c.key !== "editors";
+                  return <td key={c.key} className={`small ${c.cls} ${warn ? "aprm-warn" : "muted"}`}
+                    title={n ? undefined : `Nobody ticked as ${c.label}`}>{n || (warn ? "none!" : "-")}</td>;
                 })}
                 <td />
               </tr>
@@ -150,7 +145,8 @@ export function ApproversCard() {
           <button className="btn" disabled={!text.trim()} onClick={addPeople}><UserPlus size={15} />Add person</button>
           {err && <span className="small" style={{ color: "var(--err)" }}>{err}</span>}
         </div>
-        {lists.management.length === 0 && <Alert kind="warn">Nobody is in Management: categories with no approvers can't be approved by anyone.</Alert>}
+        {lists.reviewers.length === 0 && <Alert kind="warn">Nobody is a Reviewer: editors have nobody to send datasheets to for review.</Alert>}
+        {lists.management.length === 0 && <Alert kind="warn">Nobody is in Management: nobody can give the final approval.</Alert>}
         {dirty && <Alert kind="info">You have unsaved changes.</Alert>}
       </div>
     </Card>

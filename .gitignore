@@ -21,6 +21,8 @@ backend/work/reviews.json
 backend/work/workflow.json
 backend/work/workflow.tmp
 backend/work/review_groups.json
+# the datasheet as it was sent back, to show reviewers what changed (data; the server keeps its own)
+backend/work/review_versions/
 # which variant datasheets exist (data; the server keeps its own)
 backend/work/variants.json
 # approved variant datasheets and their built files (made in the app; the server keeps its own)

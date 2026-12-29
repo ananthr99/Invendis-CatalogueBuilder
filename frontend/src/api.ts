@@ -39,7 +39,20 @@ export interface Person {
   email: string;
   name: string;
 }
-/** An approval request (backend work/reviews.json). */
+/** One picked reviewer's answer on a two-stage request. */
+export interface ReviewerAnswer {
+  state: "pending" | "approved" | "changes";
+  name?: string;
+  at?: string;
+  sections?: string[];               // approved: the sections they checked
+  comment?: string;                  // approved: optional comment
+  comments?: Record<string, string>; // changes: per section
+  general?: string;                  // changes
+  kept?: boolean;                    // sent again: this approval was kept (nothing they checked changed)
+  recheck?: string[];                // their checked sections that changed (sent again, or edited during review)
+  changed_by?: string;               // edited during review by this person, so they check again
+}
+/** A review request (backend work/reviews.json). */
 export interface ReviewInfo {
   state: "pending" | "changes";
   name: string;
@@ -49,6 +62,10 @@ export interface ReviewInfo {
   note: string;
   approvers: string[];
   group?: string; // sent together with other datasheets (a group request)
+  flow?: 2; // two stages: every picked reviewer approves, then management (older requests: one approval)
+  stage?: "review" | "management";
+  reviewers?: Record<string, ReviewerAnswer>;
+  edits?: Record<string, { name: string; sections: string[]; at?: string }>; // edited during review, per person
   review?: {
     by: Person;
     at: string;
@@ -76,6 +93,7 @@ export interface GroupInfo {
 }
 export interface Approvals {
   to_review: ApprovalItem[];
+  in_review?: ApprovalItem[]; // management: still with the reviewers
   mine: ApprovalItem[];
   groups?: Record<string, GroupInfo>;
 }

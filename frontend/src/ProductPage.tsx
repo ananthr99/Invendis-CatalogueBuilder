@@ -19,6 +19,7 @@ import {
   Send,
   Trash2,
   Undo2,
+  UserCog,
 } from "lucide-react";
 import {
   api,
@@ -39,7 +40,10 @@ import {
 import { Preview } from "./components/Preview";
 import { VariantsPanel } from "./components/VariantsPanel";
 import { GroupSend } from "./components/GroupSend";
-import { Alert, Pill, useUI } from "./ui";
+import { nameOf, ReviewerPicker, type PickNote } from "./components/ReviewerPicker";
+import { ReviewProgress, stageText } from "./components/ReviewProgress";
+import { ChangeReviewers } from "./components/ChangeReviewers";
+import { Alert, Modal, Pill, useUI } from "./ui";
 import { useAuth } from "./auth";
 import {
   ComplianceSection,
@@ -56,6 +60,7 @@ import {
 
 import { changedFields, FIELD_LABEL, resetFields, stepOf } from "./editor/inherit";
 
+type Holder = { email: string; name: string; since: string };
 type Opened = {
   id: string;
   status: Status;
@@ -65,9 +70,14 @@ type Opened = {
   cat: string;
   next_to_review: string | null;
   record?: Rec;
-  can_approve: boolean;
+  can_approve: boolean;    // Approve & build (final approval, or management's own edits)
+  can_review?: boolean;    // a picked reviewer who hasn't answered yet
+  can_send_back?: boolean; // may request changes
+  can_edit?: boolean;      // may change it now (while it waits for review: its reviewers and management)
+  can_change_reviewers?: boolean; // the sender or management: add / take off reviewers while it waits
+  editing_by?: Holder | null; // someone else is editing it right now
   approval_required?: boolean; // false: Settings > Approval workflow is off, editors build directly
-  approvers: string[];
+  reviewers_available: string[]; // Settings > Users and approvers > Reviewer, without me: for Send for review
   review?: ReviewInfo;
   variants?: number; // a main product: how many variants its website table lists
   base?: Rec;        // a variant: its main product's record (to compare against)
@@ -130,16 +140,25 @@ export function ProductPage({
   const [ok, setOk] = useState(false);
   const [building, setBuilding] = useState(false);
   const [note, setNote] = useState("");
+  const [picked, setPicked] = useState<string[]>([]); // Send for review: the reviewers chosen
   const [showVariants, setShowVariants] = useState(false);
   const [showGroup, setShowGroup] = useState(false);
+  const [showSend, setShowSend] = useState(false); // the Send for review dialog
+  const [fresh, setFresh] = useState(false);        // sending again: ask everyone to review again
+  const [notes, setNotes] = useState<Record<string, PickNote>>({}); // sending again: kept / reviews again
   const [rebuilding, setRebuilding] = useState(false);
   const [rjob, setRjob] = useState<Job | null>(null);
   const { user } = useAuth();
-  // sending for approval is off and this person isn't an approver: they build it themselves, nothing to approve
-  const selfBuild = (d?: { approval_required?: boolean }) => d?.approval_required === false && user.role === "editor";
+  // sending for review is off and this person isn't management: they build it themselves, nothing to approve
+  const selfBuild = (d?: { approval_required?: boolean }) => d?.approval_required === false && user.role !== "management";
   const lastSaved = useRef("");
   const recRef = useRef<Rec | null>(null);
   recRef.current = rec;
+  // one person edits at a time (backend api/edit_locks.py): we hold it after our first saved change
+  const holding = useRef(false);
+  const [otherBy, setOtherBy] = useState<Holder | null>(null); // someone else is editing it
+  const [editing, setEditing] = useState(false);              // editing a datasheet that waits for review
+  const [showReviewers, setShowReviewers] = useState(false);  // the Change reviewers dialog
 
   const firstLoad = useRef(true);
   const load = useCallback(
@@ -157,6 +176,10 @@ export function ProductPage({
           setSection("header");
       }
       setData(d);
+      setOtherBy(d.editing_by || null);
+      // the reviewers picked so far, or (sent back with changes) the ones it went to last time
+      const avail = d.reviewers_available || [];
+      setPicked((p) => (p.length ? p : d.review?.approvers || []).filter((e) => avail.includes(e)));
       setRec(d.record || null);
       lastSaved.current = contentKey(d.record || null);
       setSave("saved");
@@ -179,13 +202,18 @@ export function ProductPage({
       const key = contentKey(r);
       setSave("saving");
       try {
-        await api.put(`/api/products/${r.id}/draft`, r);
+        const res = await api.put<{ saved: boolean }>(`/api/products/${r.id}/draft`, r);
         lastSaved.current = key;
+        if (res?.saved) holding.current = true;
         setSave((s) => (s === "saving" ? "saved" : s));
         onStatus();
       } catch (e: any) {
         setSave("error");
         toast(`Couldn't save: ${e.message}`, true);
+        // someone else started editing it: switch to their view
+        api.get<{ editing_by: Holder | null }>(`/api/products/${r.id}/lock`)
+          .then((d) => { if (d.editing_by) { holding.current = false; setOtherBy(d.editing_by); } })
+          .catch(() => {});
       }
     },
     [onStatus, toast],
@@ -221,6 +249,52 @@ export function ProductPage({
     },
     [onStatus],
   );
+
+  // ---- one editor at a time: keep our hold alive, watch for others, let go when leaving
+  useEffect(() => {
+    setEditing(false);
+    const release = () => {
+      if (!holding.current) return;
+      holding.current = false;
+      try { navigator.sendBeacon(apiUrl(`/api/products/${pid}/unlock`)); } catch { /* best effort */ }
+    };
+    let wasOther = false;
+    const tick = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        if (holding.current) {
+          const d = await api.post<{ ok: boolean; editing_by: Holder | null }>(`/api/products/${pid}/lock`, {});
+          if (!d.ok) { holding.current = false; setOtherBy(d.editing_by); wasOther = true; }
+        } else {
+          const d = await api.get<{ editing_by: Holder | null }>(`/api/products/${pid}/lock`);
+          setOtherBy(d.editing_by);
+          if (d.editing_by) wasOther = true;
+          else if (wasOther) { wasOther = false; await load(); } // they're done: show their latest version
+        }
+      } catch { /* offline or no longer editable: ignore */ }
+    };
+    const t = setInterval(tick, 20000);
+    addEventListener("pagehide", release);
+    return () => { clearInterval(t); removeEventListener("pagehide", release); release(); };
+  }, [pid]); // eslint-disable-line
+
+  // Send for review after "changes": ask the server whose approval still holds (nothing they checked changed)
+  const resending = showSend && data?.status === "changes" && data?.review?.flow === 2;
+  useEffect(() => {
+    if (!resending || !rec) { setNotes({}); return; }
+    const t = setTimeout(() => {
+      api.post<{ reviewers: Record<string, { keep: boolean; changed: string[]; before?: string }>; compared: boolean }>(
+        `/api/products/${pid}/resend-preview`, { record: rec, reviewers: picked })
+        .then((d) => setNotes(Object.fromEntries(Object.entries(d.reviewers).map(([e, c]) => [e,
+          fresh ? { kind: "again" as const, text: "reviews again" }
+          : c.keep ? { kind: "kept" as const, text: "approval kept: nothing they checked changed" }
+          : c.changed.length ? { kind: "again" as const, text: `reviews again: ${c.changed.map(sectionLabel).join(", ")} changed` }
+          : c.before === "changes" ? { kind: "again" as const, text: "checks your changes" }
+          : { kind: "again" as const, text: "reviews" }]))))
+        .catch(() => setNotes({}));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [resending, picked, fresh]); // eslint-disable-line
 
   if (!data)
     return (
@@ -285,7 +359,7 @@ export function ProductPage({
                 {rebuilding ? <Loader2 size={13} className="spin" /> : <Hammer size={13} />}Approve &amp; rebuild
               </button>
             ) : (
-              <span className="small">An approver can rebuild it, or reopen it and send it for approval.</span>
+              <span className="small">Management can rebuild it, or reopen it and send it for review.</span>
             )}
           </div>
         )}
@@ -314,7 +388,7 @@ export function ProductPage({
           <Layers size={14} />Variants · {data.variants}
         </button>
       )}
-      {!data.locked && data.status !== "pending" && <SaveState s={save} />}
+      {!data.locked && (data.status !== "pending" || editing) && !otherBy && <SaveState s={save} />}
       <button
         className="iconbtn"
         disabled={!nav.prev}
@@ -563,9 +637,15 @@ export function ProductPage({
     setBuilding(true);
     try {
       await flush(rec); // save the latest edits first
-      await api.post(`/api/products/${pid}/submit`, { record: rec, note });
-      toast(`${rec.name} sent for approval.`);
+      await api.post(`/api/products/${pid}/submit`, { record: rec, note, reviewers: picked, fresh });
+      const asked = picked.filter((e) => fresh || notes[e]?.kind !== "kept");
+      toast(asked.length
+        ? `${rec.name} sent for review to ${asked.map(nameOf).join(", ")}.`
+        : `${rec.name}: every reviewer's approval still holds, so it went straight to management.`);
       setNote("");
+      setPicked([]);
+      setFresh(false);
+      setShowSend(false);
       onStatus();
       await load();
     } catch (e: any) {
@@ -578,7 +658,7 @@ export function ProductPage({
     if (
       !(await confirm({
         title: "Withdraw from approval?",
-        body: "The approvers can no longer approve it, and it can be edited again. Send it for approval again when it's ready.",
+        body: "The reviewers can no longer approve it, and it can be edited again. Send it for review again when it's ready.",
         ok: "Withdraw",
       }))
     )
@@ -593,8 +673,50 @@ export function ProductPage({
     }
   };
 
+  // ------------------------------------------------------------------ someone else is editing: view only
+  if (otherBy && !data.locked) {
+    const canTake = user.role === "management" || !!user.admin;
+    return (
+      <div className="workspace">
+        <div className="editor-col">
+          {header}
+          {variantsPanel}
+          <div className="stack" style={{ marginTop: 12 }}>
+            <div className="card editing-by">
+              <div className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+                <UserCog size={20} color="var(--pending)" />
+                <div className="grow">
+                  <h3 style={{ margin: 0 }}>Being edited by {otherBy.name}</h3>
+                  <div className="small muted" style={{ marginTop: 3 }}>
+                    Since {fmtWhen(otherBy.since)}. You see the latest saved version; editing opens again when
+                    they're done (this page checks every 20 seconds).
+                  </div>
+                </div>
+              </div>
+              {canTake && (
+                <div style={{ marginTop: 10 }}>
+                  <button className="btn sm" onClick={async () => {
+                    if (!(await confirm({ title: `Take over from ${otherBy.name}?`, body: `${otherBy.name} can't save any more changes until they reopen it. Anything they haven't saved yet is lost.`, ok: "Take over", danger: true }))) return;
+                    try {
+                      const d = await api.post<{ ok: boolean }>(`/api/products/${pid}/lock`, { take: true });
+                      if (d.ok) { holding.current = true; setOtherBy(null); await load(); }
+                    } catch (e: any) { toast(e.message, true); }
+                  }}>Take over editing</button>
+                </div>
+              )}
+            </div>
+            {data.status === "pending" && data.review && <div className="card"><ReviewProgress rv={data.review} /></div>}
+          </div>
+        </div>
+        <div className="preview-col">
+          <Preview rec={rec} />
+        </div>
+      </div>
+    );
+  }
+
   // ------------------------------------------------------------------ waiting for approval: read-only
-  if (data.status === "pending" && data.review) {
+  if (data.status === "pending" && data.review && !editing) {
     const rv = data.review;
     const mine = rv.by.email.toLowerCase() === (user.email || "").toLowerCase();
     return (
@@ -606,7 +728,7 @@ export function ProductPage({
             <div className="card">
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <div>
-                  <h3 style={{ margin: 0 }}>Waiting for approval</h3>
+                  <h3 style={{ margin: 0 }}>{stageText(rv) || "Waiting for approval"}</h3>
                   <div className="small muted" style={{ marginTop: 3 }}>
                     Sent by <b>{rv.by.name}</b> · {fmtWhen(rv.at)}
                   </div>
@@ -614,24 +736,36 @@ export function ProductPage({
                 <Hourglass size={20} color="var(--pending)" />
               </div>
               {rv.note && <div className="review-note">{rv.note}</div>}
-              <div className="small muted" style={{ marginTop: 10 }}>
-                Approvers{rv.category ? ` for ${rv.category}` : ""}:{" "}
-                {rv.approvers.length
-                  ? rv.approvers.join(", ")
-                  : "nobody is listed in approvers.txt"}
-              </div>
+              {rv.flow === 2 ? (
+                <ReviewProgress rv={rv} />
+              ) : (
+                <div className="small muted" style={{ marginTop: 10 }}>
+                  Reviewers: {rv.approvers.length ? rv.approvers.map(nameOf).join(", ") : "nobody"}
+                </div>
+              )}
             </div>
-            {data.can_approve ? (
+            {data.can_edit && (
+              <div className="row" style={{ gap: 8 }}>
+                <button className="btn" onClick={() => setEditing(true)}
+                  title="Change it yourself. A reviewer who already approved a section you change is asked to check it again.">
+                  <Pencil size={15} />Edit this datasheet
+                </button>
+                <span className="small muted">Your changes are recorded under your name.</span>
+              </div>
+            )}
+            {data.can_approve || data.can_review || data.can_send_back ? (
               <div className="row">
                 <a className="btn primary" href={`#/review/${pid}`}>
-                  Review: approve or request changes
+                  {data.can_review ? "Review: approve or request changes"
+                    : data.can_approve ? "Final approval: approve or request changes"
+                    : "Open the review (send it back)"}
                   <ChevronRight size={15} />
                 </a>
               </div>
             ) : (
               <div className="small muted">
-                Editing is locked while it waits for approval. The PDF and Word
-                files are produced when it is approved.
+                Editing is locked while it is being reviewed. The PDF and Word
+                files are produced when management gives the final approval.
               </div>
             )}
             {data.entry && (data.entry.pdf_exists || data.entry.docx_exists) && (
@@ -671,8 +805,17 @@ export function ProductPage({
                 </a>
               </Alert>
             )}
+            {showReviewers && (
+              <ChangeReviewers pid={pid} name={rec?.name || pid} rv={rv} available={data.reviewers_available || []}
+                onClose={() => setShowReviewers(false)} onDone={async () => { setShowReviewers(false); onStatus(); await load(); }} />
+            )}
             {(mine || user.role === "management") && (
-              <div className="row">
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                {data.can_change_reviewers && (
+                  <button className="btn" onClick={() => setShowReviewers(true)}>
+                    <UserCog size={15} />Change reviewers
+                  </button>
+                )}
                 <button className="btn" onClick={withdraw}>
                   <Undo2 size={15} />
                   {rv.group ? "Withdraw this one" : "Withdraw from approval"}
@@ -766,7 +909,7 @@ export function ProductPage({
               </button>
             ))}
             <div className="small" style={{ opacity: 0.85 }}>
-              Make the changes, then send it for approval again.
+              Make the changes, then send it for review again.
             </div>
           </div>
         )}
@@ -880,61 +1023,77 @@ export function ProductPage({
 
       <div className="preview-col">
         <div className="prev-top">
-          {reopened && (
-            <div className="row" style={{ justifyContent: "space-between" }}>
+          {data.status === "pending" ? (
+            <div className="stack" style={{ gap: 8 }}>
               <span className="small muted">
-                ✏️ Reopened —{" "}
-                {selfBuild(data)
-                  ? "build it again"
-                  : data.can_approve
-                  ? "approve again"
-                  : "send it for approval again"}{" "}
-                to replace the approved files, or keep them as they are.
+                <Pencil size={12} style={{ verticalAlign: -1 }} /> Editing while it's being reviewed. Changes save as
+                you go and are recorded under your name; a reviewer who already approved a section you change is
+                asked to check it again.
               </span>
-              <button
-                className="btn sm"
-                title="Locks the product again without building anything. Your edits stay saved as a draft."
-                onClick={async () => {
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <button className="btn" onClick={async () => {
                   await flush(rec);
-                  await api.post(`/api/products/${pid}/keep-delivered`);
-                  onStatus();
+                  if (holding.current) { holding.current = false; await api.post(`/api/products/${pid}/unlock`).catch(() => {}); }
+                  setEditing(false);
                   await load();
-                }}
-              >
-                <Undo2 size={14} />
-                Keep delivered version
-              </button>
+                }}>
+                  <CheckCircle2 size={15} />Done editing
+                </button>
+                {(data.can_review || data.can_approve) && (
+                  <button className="btn primary" onClick={async () => {
+                    await flush(rec);
+                    if (holding.current) { holding.current = false; await api.post(`/api/products/${pid}/unlock`).catch(() => {}); }
+                    location.hash = `/review/${pid}`;
+                  }}>
+                    Done: back to the review<ChevronRight size={15} />
+                  </button>
+                )}
+              </div>
             </div>
-          )}
-          {reopened && (data.entry!.pdf_exists || data.entry!.docx_exists) && (
-            <div className="row" style={{ gap: 6 }}>
-              <span className="small muted">
-                Last approved version
-                {data.entry!.approval
-                  ? ` (${data.entry!.approval.by.name}, ${fmtWhen(data.entry!.approval.at)})`
-                  : ""}
-                :
-              </span>
-              {data.entry!.pdf_exists && (
-                <a
-                  className="btn sm"
-                  href={apiUrl(`/api/products/${pid}/download/pdf`)}
-                >
-                  <Download size={13} />
-                  PDF
-                </a>
-              )}
-              {data.entry!.docx_exists && (
-                <a
-                  className="btn sm"
-                  href={apiUrl(`/api/products/${pid}/download/docx`)}
-                >
-                  <FileDown size={13} />
-                  Word
-                </a>
-              )}
-            </div>
-          )}
+          ) : (<>
+          {reopened && (() => {
+            const e = data.entry!;
+            const last = "Last approved version" + (e.approval ? ` (${e.approval.by.name}, ${fmtWhen(e.approval.at)})` : "");
+            return (
+              <div className="stack" style={{ gap: 6 }}>
+                <span className="small muted">
+                  ✏️ Reopened —{" "}
+                  {selfBuild(data)
+                    ? "build it again"
+                    : data.can_approve
+                    ? "approve again"
+                    : "send it for review again"}{" "}
+                  to replace the approved files, or keep them as they are.
+                </span>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    className="btn sm"
+                    title="Locks the product again without building anything. Your edits stay saved as a draft."
+                    onClick={async () => {
+                      await flush(rec);
+                      await api.post(`/api/products/${pid}/keep-delivered`);
+                      onStatus();
+                      await load();
+                    }}
+                  >
+                    <Undo2 size={14} />
+                    Keep delivered version
+                  </button>
+                  {e.pdf_exists && (
+                    <a className="btn sm" title={`${last}: PDF`} href={apiUrl(`/api/products/${pid}/download/pdf`)}>
+                      <Download size={13} />
+                      PDF
+                    </a>
+                  )}
+                  {e.docx_exists && (
+                    <a className="btn sm" title={`${last}: Word`} href={apiUrl(`/api/products/${pid}/download/docx`)}>
+                      <FileDown size={13} />
+                      Word
+                    </a>
+                  )}                </div>
+              </div>
+            );
+          })()}
           {data.can_approve ? (
             <div className="row" style={{ justifyContent: "space-between" }}>
               <label className="check">
@@ -968,59 +1127,68 @@ export function ProductPage({
               </button>
             </div>
           ) : (
-            <div className="stack" style={{ gap: 6 }}>
-              <input
-                className="input"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder={
-                  asked
-                    ? "Note for the approver (optional): what you changed"
-                    : "Note for the approver (optional): what changed and why"
-                }
-              />
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <span className="small muted">
-                  Approvers:{" "}
-                  {data.approvers.length
-                    ? data.approvers.join(", ")
-                    : "nobody listed in approvers.txt"}
-                </span>
+            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+              {(vinfo || (data.variants || 0) > 0) ? (
+                <button className="linkbtn small" onClick={() => setShowGroup(true)}
+                  title="Send this datasheet together with other variants of the same family: one email, one review">
+                  <Layers size={12} style={{ verticalAlign: -1 }} /> Send several {vinfo ? vinfo.parent_name : rec.name} datasheets together…
+                </button>
+              ) : <span />}
+              <button
+                className="btn success"
+                disabled={!!unresolved.length}
+                onClick={() => setShowSend(true)}
+                title={unresolved.length ? "Resolve the source differences first" : "Pick the reviewers and send"}
+              >
+                <Send size={15} />
+                {asked ? "Send for review again…" : "Send for review…"}
+              </button>
+            </div>
+          )}
+          {showSend && (
+            <Modal
+              title={<span className="row" style={{ gap: 8 }}><Send size={18} />Send {rec.name} for review</span>}
+              onClose={() => !building && setShowSend(false)}
+              footer={<>
+                <span className="small muted spacer">Management is copied on the emails and gives the final approval.</span>
+                <button className="btn" disabled={building} onClick={() => setShowSend(false)}>Cancel</button>
                 <button
                   className="btn success"
-                  disabled={!!unresolved.length || building}
+                  disabled={building || !picked.length}
                   onClick={submit}
-                  title={
-                    unresolved.length
-                      ? "Resolve the source differences first"
-                      : ""
-                  }
+                  title={!picked.length ? "Pick at least one reviewer" : ""}
                 >
-                  {building ? (
-                    <Loader2 size={15} className="spin" />
-                  ) : (
-                    <Send size={15} />
-                  )}
-                  {building
-                    ? "Sending…"
-                    : asked
-                      ? "Send for approval again"
-                      : "Send for approval"}
+                  {building ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
+                  {building ? "Sending…" : asked ? "Send for review again" : "Send for review"}
                 </button>
+              </>}
+            >
+              <div className="stack" style={{ gap: 12 }}>
+                <ReviewerPicker available={data.reviewers_available || []} picked={picked} onChange={setPicked}
+                  notes={notes} />
+                {resending && (
+                  <label className="check small">
+                    <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} />
+                    Ask everyone to review again (otherwise reviewers whose checked sections didn't change keep their approval)
+                  </label>
+                )}
+                <input
+                  className="input"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder={
+                    asked
+                      ? "Note for the reviewers (optional): what you changed"
+                      : "Note for the reviewers (optional): what changed and why"
+                  }
+                />
               </div>
-              {(vinfo || (data.variants || 0) > 0) && (
-                <div className="row" style={{ justifyContent: "flex-end" }}>
-                  <button className="linkbtn small" onClick={() => setShowGroup(true)}
-                    title="Send this datasheet together with other variants of the same family: one email, one review">
-                    <Layers size={12} style={{ verticalAlign: -1 }} /> Send several {vinfo ? vinfo.parent_name : rec.name} datasheets together…
-                  </button>
-                </div>
-              )}
-            </div>
+            </Modal>
           )}
           {showGroup && (
             <GroupSend pid={pid} family={vinfo ? vinfo.parent : pid} familyName={vinfo ? vinfo.parent_name : rec.name}
               rec={rec} beforeSend={() => flush(rec)} onClose={() => setShowGroup(false)}
+              available={data.reviewers_available || []} picked={picked} onPick={setPicked}
               onSent={async () => { setShowGroup(false); onStatus(); await load(); }} />
           )}
           {!data.entry && (
@@ -1029,6 +1197,7 @@ export function ProductPage({
               downloads become available once it's {selfBuild(data) ? "built" : "approved"}.
             </div>
           )}
+          </>)}
           {(unresolved.length > 0 || !rec.image || missingUc > 0) && (
             <div className="notes">
               {unresolved.length > 0 && (
@@ -1112,7 +1281,7 @@ function LastChange({ pid, refresh }: { pid: string; refresh: string }) {
       ) : (
         "No recorded changes yet · "
       )}
-      <a href={`#/audit/${encodeURIComponent(pid)}`}>History</a>
+      <a href={`#/history/${encodeURIComponent(pid)}`}>History</a>
     </div>
   );
 }

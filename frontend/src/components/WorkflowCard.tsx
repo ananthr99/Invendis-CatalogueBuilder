@@ -19,9 +19,9 @@ export function WorkflowCard() {
       ? { title: "Turn off sending for approval?", ok: "Turn off", danger: true,
           body: <>Editors will build datasheets themselves (<b>Build PDF &amp; Word</b>) and can download them at once, with nobody
             approving them. {wf.pending > 0 && <>The {wf.pending} datasheet{wf.pending === 1 ? "" : "s"} already waiting for approval
-            stay waiting: approvers can still approve them, or the editor withdraws and builds.</>}</> }
+            stay waiting: their reviewers can still approve them, or the editor withdraws and builds.</>}</> }
       : { title: "Turn on sending for approval?", ok: "Turn on",
-          body: <>Editors will have to <b>send datasheets for approval</b> again; only approvers and management build and approve them.</> });
+          body: <>Editors will have to <b>send datasheets for approval</b> again; reviewers and management approve them.</> });
     if (!ok) return;
     setBusy(true);
     try {
@@ -38,7 +38,7 @@ export function WorkflowCard() {
         {busy ? <Loader2 size={15} className="spin" /> : <Power size={15} />}{on ? "Turn off" : "Turn on"}</button>}>
       <div className="stack" style={{ gap: 8 }}>
         {on
-          ? <Alert kind="ok"><b>On.</b> Editors send datasheets for approval; approvers and management approve them. Downloads only after approval.</Alert>
+          ? <Alert kind="ok"><b>On.</b> Editors send datasheets for review; reviewers and management approve them. Downloads only after approval.</Alert>
           : <Alert kind="warn"><b>Off.</b> Editors build datasheets themselves and download them at once; nobody approves them.
               Approvers and management build as before.{wf.pending > 0 && ` ${wf.pending} datasheet(s) sent earlier are still waiting for approval.`}</Alert>}
         {wf.changed_at && <div className="small muted">Last changed by {wf.changed_by?.name || wf.changed_by?.email} · {fmtWhen(wf.changed_at)}</div>}
