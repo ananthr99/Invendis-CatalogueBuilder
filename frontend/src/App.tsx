@@ -4,6 +4,7 @@ import {
   ChevronDown,
   History,
   Inbox,
+  LayoutDashboard,
   LayoutGrid,
   Loader2,
   PanelLeftClose,
@@ -20,6 +21,7 @@ import { SettingsPage } from "./SettingsPage";
 import { MasterPage } from "./MasterPage";
 import { AuditPage } from "./AuditPage";
 import { HistoryPage } from "./HistoryPage";
+import { DashboardPage } from "./DashboardPage";
 import { Alert, useUI } from "./ui";
 import { useAuth, type User, type Role } from "./auth";
 
@@ -27,6 +29,7 @@ const ROLE_LABEL: Record<Role, string> = {
   editor: "Editor",
   reviewer: "Reviewer",
   management: "Management",
+  viewer: "Viewer",
 };
 // the admin who is otherwise an editor shows as Admin (a reviewer or management member keeps that badge)
 const asAdmin = (u: User) => !!u.admin && (u.role || "editor") === "editor";
@@ -40,6 +43,7 @@ const roleHint = (u: User) =>
       : "Editor: edits datasheets and sends them for approval";
 
 type View =
+  | "dashboard"
   | "products"
   | "approvals"
   | "review"
@@ -65,10 +69,12 @@ function readHash(): { view: View; pid: string | null } {
   if (h.startsWith("history/")) return { view: "history", pid: h.slice(8) }; // #/history/<product id>
   if (h === "audit" || h.startsWith("audit/"))
     return { view: "audit", pid: h.slice(6) || null }; // #/audit/<product id>
-  return { view: "products", pid: h.startsWith("p/") ? h.slice(2) : null };
+  if (h.startsWith("p/")) return { view: "products", pid: h.slice(2) }; // #/p/<product id>
+  if (h === "products") return { view: "products", pid: null };
+  return { view: "dashboard", pid: null }; // #/ : the landing page
 }
 
-export default function App() {
+function MemberApp() {
   const { toast, confirm } = useUI();
   const { user, enabled: authOn, signOut } = useAuth();
   const [meta, setMeta] = useState<Meta | null>(null);
@@ -140,10 +146,12 @@ export default function App() {
 
   const go = (view: View, pid?: string | null) => {
     location.hash =
-      view === "products"
+      view === "dashboard"
+        ? "/"
+        : view === "products"
         ? pid
           ? `/p/${pid}`
-          : "/"
+          : "/products"
         : (view === "audit" || view === "review" || view === "history") && pid
           ? `/${view}/${pid}`
           : `/${view}`;
@@ -278,6 +286,14 @@ export default function App() {
           </span>
         </div>
         <nav className="nav">
+          <button
+            className={route.view === "dashboard" ? "on" : ""}
+            onClick={() => go("dashboard")}
+            title="All approved datasheets and the Master Catalogue"
+          >
+            <LayoutDashboard size={16} />
+            <span className="nav-label">Dashboard</span>
+          </button>
           <button
             className={route.view === "products" ? "on" : ""}
             onClick={() => go("products", pid)}
@@ -594,6 +610,7 @@ export default function App() {
               onStatus={refreshList}
             />
           )}
+          {route.view === "dashboard" && <DashboardPage member openProduct={(id) => go("products", id)} />}
           {route.view === "history" && route.pid && (
             <HistoryPage key={route.pid} pid={route.pid} onBack={() => history.back()}
               openProduct={(id) => go("products", id)} />
@@ -655,4 +672,54 @@ function ActAs({ user }: { user: User }) {
       ))}
     </select>
   );
+}
+
+/** Viewers (any @invendis.com account not added in Settings) get the Dashboard only. */
+function ViewerApp() {
+  const { user, signOut } = useAuth();
+  const { confirm } = useUI();
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand">
+          <img src="/invendis-logo.png" alt="Invendis" width={104} height={34} />
+          <span className="app-name">
+            Datasheet
+            <br />
+            Builder
+          </span>
+        </div>
+        <nav className="nav">
+          <button className="on" title="All approved datasheets and the Master Catalogue">
+            <LayoutDashboard size={16} />
+            <span className="nav-label">Dashboard</span>
+          </button>
+        </nav>
+        <div className="spacer" />
+        <div className="user-box" title={`${user.name} · ${user.email}`}>
+          <span className="avatar">
+            {(user.name || user.email).split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
+          </span>
+          <span className="who">
+            <span className="user-name">{user.name}</span>
+            <span className="user-mail">{user.email}</span>
+            <span className="role-badge viewer" title="You can view and download approved datasheets and the Master Catalogue">Viewer</span>
+          </span>
+          <button className="signout" onClick={async () => {
+            if (await confirm({ title: "Sign out of Datasheet Builder?", body: "", ok: "Sign out" })) await signOut();
+          }}>Sign out</button>
+        </div>
+      </header>
+      <div className="body full">
+        <main className="main">
+          <DashboardPage member={false} />
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const { user } = useAuth();
+  return user.role === "viewer" ? <ViewerApp /> : <MemberApp />;
 }

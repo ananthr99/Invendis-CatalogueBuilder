@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from core import completed, custom_products, reviews, variants
+from core import completed, custom_products, record_diff, reviews, variants
 from core.docx_export import build_docx
 from core.render import build_catalogue, safe_name
 from core.sources import content_key, find_images
@@ -363,6 +363,28 @@ def _save_variant_draft(vid, rec):
              "changed": variants.changed_parts(ov)}, sections if changed else [])
 
 
+@router.get("/{pid}/changes")
+def changes_since_returned(pid: str):
+    """Sent again after "changes": what changed since it went back to the editor, section by section, next to
+    what was asked. -> {"available", "returned_at", "general": [asked], "sections": [{"section", "asked": [...],
+    "fields": [diff]}], "asked_unchanged": [sections asked about where nothing changed]}"""
+    get_product(pid)
+    rv = reviews.get(S.work, pid) or {}
+    prev, before = rv.get("previous"), reviews.returned(S.work, pid)
+    if not prev or not before:
+        return {"available": False}
+    asked_c = (prev.get("review") or {}).get("comments") or {}
+    general = [x for x in str((prev.get("review") or {}).get("general") or "").splitlines() if x.strip()]
+    d = record_diff.diff(before["record"], working_record(pid))
+    order = list(reviews.SECTION_FIELDS)
+    secs = sorted({x["section"] for x in d} | set(asked_c), key=lambda s: order.index(s) if s in order else 99)
+    out = [{"section": s, "asked": [x for x in str(asked_c.get(s) or "").splitlines() if x.strip()],
+            "fields": [x for x in d if x["section"] == s]} for s in secs]
+    return {"available": True, "returned_at": prev.get("returned_at"), "asked_by": (prev.get("review") or {}).get("by"),
+            "general": general, "sections": out,
+            "asked_unchanged": [x["section"] for x in out if x["asked"] and not x["fields"]]}
+
+
 @router.get("/{pid}/history")
 def history(pid: str):
     """One datasheet's story for its History page: every audit entry about it (oldest first: created, edited,
@@ -536,6 +558,12 @@ def _submit_one(pid, j, rec, me, note, picked, group=None, fresh=False):
     kept = {e: prev["reviewers"][e] for e, c in carry.items() if c["keep"]}
     recheck = {e: c["changed"] for e, c in carry.items() if c["changed"]}
     snap = reviews.snapshot(rec)
+    previous = None
+    if prev and prev.get("review"):         # what was asked last time, and which sections changed since
+        before = reviews.returned(S.work, pid)
+        changed = sorted({d["section"] for d in record_diff.diff(before["record"], rec)}) if before else None
+        previous = {"review": prev["review"], "returned_at": (before or {}).get("at") or prev["review"].get("at"),
+                    "changed_sections": changed}
     rec["updated"] = now_iso()
     rec["status"] = "draft"
     if variants.is_variant(pid):            # what the approver reviews: the variant's differences, saved now
@@ -544,7 +572,7 @@ def _submit_one(pid, j, rec, me, note, picked, group=None, fresh=False):
     else:
         S.store.save_draft(rec)
     rv = reviews.submit(S.work, pid, rec.get("name") or j.get("name", pid), cat, me, note, picked, group,
-                        snap=snap, kept=kept, recheck=recheck)
+                        snap=snap, kept=kept, recheck=recheck, previous=previous)
     asked = [e for e in picked if e not in kept]
     audit.log("product.submit", "product", pid, rv["name"],
               (f"To {', '.join(asked)}" if asked else "Every reviewer's approval still holds: to management")
@@ -620,7 +648,12 @@ def withdraw(pid: str, request: Request):
 
 
 def _sent_back(pid, j, rv, me):
-    """It went back to the editor: log it, and email (one summary for a group request)."""
+    """It went back to the editor: keep a copy of it as it is now (the "before" for the reviewers next time),
+    log it, and email (one summary for a group request)."""
+    try:
+        reviews.save_returned(S.work, pid, working_record(pid))
+    except Exception as e:                  # never stop a send-back over the comparison copy
+        print(f"review_versions: couldn't save {pid}: {e}")
     rev = rv["review"]
     parts = list(rev.get("comments") or {}) + (["general"] if rev.get("general") else [])
     audit.log("product.changes", "product", pid, j.get("name", pid),

@@ -21,8 +21,8 @@ from fastapi import Depends, FastAPI, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
 from . import audit, auth, mailer  # noqa: E402
-from .routers import (admin, approvals, approver_lists, audit_log, library, mail, master, products,  # noqa: E402
-                      records, workflow)
+from .routers import (admin, approvals, approver_lists, audit_log, dashboard, library, mail, master,  # noqa: E402
+                      products, records, workflow)
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -39,8 +39,11 @@ if origins:
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 app.include_router(auth.router)                                   # public: sign-in endpoints
-for r in (products, approvals, records, library, admin, master, audit_log, mail, approver_lists, workflow):              # everything else needs an allowed, signed-in user
-    app.include_router(r.router, dependencies=[Depends(auth.current_user)])
+# the Dashboard: anyone signed in, including viewers (any work email on VIEWER_DOMAINS)
+app.include_router(dashboard.router, dependencies=[Depends(auth.current_user)])
+# everything else: only the people added in Settings > Users and approvers
+for r in (products, approvals, records, library, admin, master, audit_log, mail, approver_lists, workflow):
+    app.include_router(r.router, dependencies=[Depends(auth.member_user)])
 
 if auth.DISABLED:
     print("WARNING: AUTH_DISABLED=1 - sign-in is OFF, anyone who can reach this server can edit. Local use only.")

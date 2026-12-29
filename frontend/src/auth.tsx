@@ -20,7 +20,7 @@ import { Loader2, LogIn } from "lucide-react";
 import { apiUrl, API_BASE, AUTH_EVENT } from "./api";
 import { Alert } from "./ui";
 
-export type Role = "editor" | "reviewer" | "management";
+export type Role = "editor" | "reviewer" | "management" | "viewer"; // viewer: Dashboard only
 export interface User {
   email: string;
   name: string;

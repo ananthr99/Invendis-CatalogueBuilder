@@ -57,6 +57,10 @@ if not os.environ.get("ALLOWED_USERS_FILE") and not ALLOWED_FILE.exists() and _O
     shutil.copy2(_OLD_ALLOWED, ALLOWED_FILE)
 # Local testing only. The server sets COOKIE_SECURE=1, which always turns this off.
 DEV_ACT_AS = os.environ.get("DEV_ACT_AS", "").strip().lower() in ("1", "true", "yes") and not COOKIE_SECURE
+# Anyone with a work email on these domains may sign in to the Dashboard (approved datasheets and the Master
+# Catalogue, view and download only); everything else stays with the people added in Settings.
+VIEWER_DOMAINS = [d.strip().lower().lstrip("@") for d in os.environ.get("VIEWER_DOMAINS", "invendis.com").split(",")
+                  if d.strip()]
 ACT_COOKIE = "cs_act_as"
 
 
@@ -184,7 +188,7 @@ def _act_as(request: Request, user: dict) -> dict:
     if not email or email == user["email"].lower() or email not in _test_people():
         return user
     name = email.split("@")[0].replace(".", " ").replace("_", " ").title()
-    return {"email": email, "name": name, **roles.describe(email), "real_email": user["email"]}
+    return {"email": email, "name": name, **describe(email), "real_email": user["email"]}
 
 
 def current_user(request: Request) -> dict:
@@ -196,11 +200,33 @@ def current_user(request: Request) -> dict:
     user = read_session(request.cookies.get(COOKIE))
     if not user:
         raise HTTPException(401, "Please sign in.")
-    if not is_allowed(user["email"]):
+    if not is_allowed(user["email"]) and not viewer_domain(user["email"]):
         raise HTTPException(403, f"{user['email']} is not allowed to use Invendis Datasheet Builder.")
-    user = {**user, **roles.describe(user["email"])}     # role read fresh each time: approvers.txt edits apply at once
+    user = {**user, **describe(user["email"])}     # role read fresh each time: list edits apply at once
     user = _act_as(request, user)
     request.state.user = user
+    return user
+
+
+def viewer_domain(email: str) -> bool:
+    """A work email on one of VIEWER_DOMAINS: may use the Dashboard even when not added in Settings."""
+    return bool(email) and "@" in email and email.lower().rsplit("@", 1)[1] in VIEWER_DOMAINS
+
+
+def describe(email: str) -> dict:
+    """roles.describe, plus the "viewer" role for someone signed in only for the Dashboard."""
+    d = roles.describe(email)
+    if not is_allowed(email):
+        d = {**d, "role": "viewer", "reviewer": False}
+    return d
+
+
+def member_user(request: Request) -> dict:
+    """FastAPI dependency for everything except the Dashboard: only people added in Settings (not viewers)."""
+    user = current_user(request)
+    if user.get("role") == "viewer":
+        raise HTTPException(403, "This part of Datasheet Builder is for the people added in Settings > Users and "
+                                 "approvers. You can use the Dashboard.")
     return user
 
 
@@ -221,7 +247,7 @@ def login(response: Response, body: dict = Body(...)):
     if not CONFIGURED:
         raise HTTPException(503, "Sign-in is not configured on the server (AZURE_TENANT_ID / AZURE_CLIENT_ID).")
     user = verify_id_token(str(body.get("id_token") or ""))
-    match = next((a for a in [user["email"], *user["alts"]] if is_allowed(a)), None)
+    match = next((a for a in [user["email"], *user["alts"]] if is_allowed(a)), None)         or next((a for a in [user["email"], *user["alts"]] if viewer_domain(a)), None)   # Dashboard only
     if not match:
         audit.log("auth.denied", "auth", user["email"], user["name"], "Not on the allowed users list",
                   user={"email": user["email"], "name": user["name"]})
@@ -230,8 +256,9 @@ def login(response: Response, body: dict = Body(...)):
                                  "Ask an administrator to add you to the list of editors.")
     user = {"email": match, "name": user["name"]}
     _set_cookie(response, make_session(user))
-    audit.log("auth.signin", "auth", user["email"], user["name"], user=user)
-    return {"user": {**user, **roles.describe(user["email"])}}
+    audit.log("auth.signin", "auth", user["email"], user["name"], "" if is_allowed(match) else "Dashboard only (viewer)",
+              user=user)
+    return {"user": {**user, **describe(user["email"])}}
 
 
 @router.get("/me")
