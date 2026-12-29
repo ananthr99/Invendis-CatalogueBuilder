@@ -54,12 +54,16 @@ type View =
   | "settings"
   | "audit"
   | "history";
+// The filter pills: All, then one per status, each with its colour dot (the same colours as the dots in the list).
+// The key is the status, and the colour class of its dot.
 const FILTERS: [string, string, (s: Status) => boolean][] = [
   ["all", "All", () => true],
-  ["todo", "To do", (s) => s === "new" || s === "draft" || s === "changes"],
   ["pending", "Awaiting approval", (s) => s === "pending"],
-  ["edited", "Reopened", (s) => s === "edited"],
+  ["changes", "Changes requested", (s) => s === "changes"],
   ["approved", "Completed", (s) => s === "approved"],
+  ["edited", "Reopened", (s) => s === "edited"],
+  ["draft", "Draft", (s) => s === "draft"],
+  ["new", "Not started", (s) => s === "new"],
 ];
 
 function readHash(): { view: View; pid: string | null } {
@@ -492,9 +496,11 @@ function MemberApp() {
                 {FILTERS.map(([k, l]) => (
                   <button
                     key={k}
-                    className={`chip ${filter === k ? "on" : ""}`}
+                    className={`chip ${k === "all" ? "" : `st-${k}`} ${filter === k ? "on" : ""}`}
                     onClick={() => setFilter(k)}
+                    title={k === "all" ? "Every product" : `Only ${l.toLowerCase()}`}
                   >
+                    {k !== "all" && <i className={`dot ${k}`} />}
                     {l}
                     <b>{counts[k]}</b>
                   </button>
@@ -566,32 +572,7 @@ function MemberApp() {
                 </div>
               )}
             </div>
-            <div className="legend">
-              <span>
-                <i className="dot pending" />
-                awaiting approval
-              </span>
-              <span>
-                <i className="dot changes" />
-                changes requested
-              </span>
-              <span>
-                <i className="dot approved" />
-                completed (locked)
-              </span>
-              <span>
-                <i className="dot edited" />
-                reopened
-              </span>
-              <span>
-                <i className="dot draft" />
-                draft
-              </span>
-              <span>
-                <i className="dot new" />
-                not started
-              </span>
-            </div>
+
           </aside>
         )}
         <main className="main">

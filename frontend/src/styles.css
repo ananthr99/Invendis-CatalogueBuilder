@@ -241,6 +241,15 @@ body {
   margin-left: 3px;
   opacity: 0.8;
 }
+/* status pills above the product list: the legend's dot and colour; selected, tinted in that colour */
+.chips .chip { display: inline-flex; align-items: center; gap: 5px; }
+.chip.st-pending { --c: #ea6a1f; }
+.chip.st-changes { --c: var(--err); }
+.chip.st-approved { --c: var(--ok); }
+.chip.st-edited { --c: var(--info); }
+.chip.st-draft { --c: #e0a400; }
+.chip.st-new { --c: #8d95a8; }
+.chip[class*="st-"].on { background: color-mix(in srgb, var(--c) 14%, #fff); border-color: var(--c); color: var(--text); box-shadow: inset 0 0 0 1px var(--c); }
 .plist {
   overflow-y: auto;
   flex: 1;
@@ -316,20 +325,6 @@ body {
 }
 .dot.pending {
   background: #ea6a1f;
-}
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  font-size: 11.5px;
-  color: var(--muted);
-  padding: 8px 14px;
-  border-top: 1px solid var(--line);
-}
-.legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
 }
 
 /* ---------- main ---------- */

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowRightLeft, FileJson, FileText, Plus, RotateCcw, Trash2, Wand2 } from "lucide-react";
+import { FileJson, FileText, Plus, RotateCcw, Trash2, Wand2 } from "lucide-react";
 import { api, baseName, fileUrl, masterPageUrl, Meta, Rec } from "../api";
 import { TableEditor, Col } from "../components/TableEditor";
 import { same } from "./inherit";
@@ -250,26 +250,11 @@ export function TilesSection({ rec, set, meta, refreshMeta, base, baseName }: Se
 }
 
 // ------------------------------------------------------------------ 4/5/6. Hardware, Software, Management Function
-// Software rows can be moved to Management Function (CLI, Telnet, SSH, SNMP, Web, RMON …) and back, one click a row.
-const MOVE_TO: Record<string, { field: string; label: string } | undefined> = {
-  software: { field: "management", label: "Management Function" },
-  management: { field: "software", label: "Software" },
-};
 export function KvSection({ rec, set, field, title, base, baseName }: SecProps & { field: "hardware" | "software" | "management"; title: string }) {
-  const to = MOVE_TO[field];
-  const sub = field === "management"
-    ? <>Management features (CLI, Telnet, SSH, SNMP, Web, RMON …), shown on the page as <b>Management Function</b> under Software.
-        Move rows here from the <b>Software</b> step with <ArrowRightLeft size={12} style={{ verticalAlign: -1 }} />, or add them below.
-        A value can have several lines. Empty: the section is left off the page.</>
-    : field === "software"
-      ? <>Switch a row off to leave it off the page. Use the arrows to reorder, or add rows at the bottom.
-          <ArrowRightLeft size={12} style={{ verticalAlign: -1, marginLeft: 4 }} /> moves a row to <b>Management Function</b>.</>
-      : "Switch a row off to leave it off the page. Use the arrows to reorder, or add rows at the bottom.";
   return (
-    <Card title={title} sub={sub}>
+    <Card title={title} sub="Switch a row off to leave it off the page. Use the arrows to reorder, or add rows at the bottom.">
       <TableEditor rows={rec[field] || []} onChange={(rows) => set({ [field]: rows })} cols={kvCols} addLabel="Add specification"
-        baseRows={base?.[field]} rowKey="key" baseName={baseName}
-        moveTo={to && { label: to.label, onMove: (row) => set((r) => ({ ...r, [to.field]: [...(r[to.field] || []), row] })) }} />
+        baseRows={base?.[field]} rowKey="key" baseName={baseName} />
     </Card>
   );
 }

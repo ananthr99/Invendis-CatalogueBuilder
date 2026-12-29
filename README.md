@@ -558,7 +558,7 @@ stands and offers to open the product.
 
 ### 3.8 Changes requested (what the editor sees)
 
-The product turns **red (Changes requested)** and counts under **To do**. Above the editor, every comment, per
+The product turns **red (Changes requested)** and counts under **Changes requested**. Above the editor, every comment, per
 section (each starting with the reviewer's name when several reviewers commented); clicking a section opens that
 step. Editing works again, and the button reads **Send for review again…**.
 
@@ -823,7 +823,7 @@ flowchart TD
 │ Invendis │ Dashboard · Products · Awaiting approval (2) · Catalogues · Settings · Audit log │ [+ New product] AR [Reviewer] Sign out │
 ├───────────────────────┬───────────────────────────────────────────────────────────────────────┤
 │ 🔍 Search             │  RVXX [Draft]                                         Draft saved ✓   │
-│ All·To do·Awaiting·…  │ ┌──────────────────────────────┐  ┌──────────────────────────────────┐ │
+│ All·Awaiting·Changes… │ ┌──────────────────────────────┐  ┌──────────────────────────────────┐ │
 │ ▓▓▓▓▓▓▓▓░░ 41/53      │ │ 1 Sources  2 Header  3 Tiles │  │ Send several … together…         │ │
 │                       │ │ 4 Hardware 5 Software ...    │  │              [Send for review…]  │ │
 │ ROUTER                │ │                              │  ├──────────────────────────────────┤ │
@@ -844,10 +844,12 @@ flowchart TD
 
 ### 5.3 Products sidebar
 
-- Search, and filter by **All · To do** (new, draft, changes requested) **· Awaiting approval · Reopened ·
-  Completed**, with counts and a progress bar.
+- Search, and filter by **All · Awaiting approval · Changes requested · Completed · Reopened · Draft · Not
+  started**, with counts and a progress bar. Each pill has the coloured dot its products show in the list; a selected
+  pill is tinted in its colour.
 - Grouped by category. Products you created are at the top, tagged **NEW**. The open product stays listed whatever
-  the filter. A legend explains the dot colours. The sidebar can be folded away for more room.
+  the filter. The pills above the list explain the dot colours (no separate legend). The sidebar can be folded away
+  for more room.
 - **Variant datasheets are nested under their main product** (e.g. RTSXX **10 ▾**): click the count to show or
   hide them (remembered). Filters and search show matching variants automatically; **update** marks variants that
   need updating. The progress bar counts main products.
@@ -861,7 +863,7 @@ flowchart TD
 | 3   | **Tiles & highlights**   | The five spec tiles and the highlight badges (including an SFP port symbol). Symbols are shown as pictures, and there is a logo library                                             |
 | 4   | **Hardware**             | Hardware specification table                                                                                                                                                         |
 | 5   | **Software**             | Software & networking table                                                                                                                                                          |
-| 6   | **Management Function** | Management features (CLI, Telnet, SSH, SNMP, Web, RMON …). ⇄ on a Software row moves it here, and back. Values can have several lines. Empty: not on the page                         |
+| 6   | **Management Function** | Management features table (CLI, Telnet, SSH, SNMP, Web, RMON …), shown under Software on the page; empty: not on the page                                                             |
 | 7   | **Ordering**             | Ordering table and/or image. Load it from the JSON or the Master PDF                                                                                                                 |
 | 8   | **Physical & use cases** | Dimensions, enclosure, mounting… and the typical applications                                                                                                                        |
 | 9   | **Compliance**           | CE, FCC, RoHS, WEEE, ISO 9001, Made in India… Ready-made marks, or reset to defaults                                                                                                 |
