@@ -33,6 +33,7 @@ import {
 import { Preview } from "./components/Preview";
 import { ReviewProgress, SectionChecks, stageText } from "./components/ReviewProgress";
 import { ChangeReviewers } from "./components/ChangeReviewers";
+import { ChangesSinceReturn } from "./components/ChangesSinceReturn";
 import { Alert, Card, Pill, useUI } from "./ui";
 import { useAuth } from "./auth";
 
@@ -103,7 +104,7 @@ export function ApprovalsPage({
                   <div className="appr-empty">
                     <CheckCircle2 size={18} color="var(--ok)" />
                     <span>All done: nothing is waiting for you.</span>
-                    <a href="#/">Go to Products</a>
+                    <a href="#/products">Go to Products</a>
                   </div>
                 )}
               </Card>
@@ -515,6 +516,8 @@ export function ReviewScreen({
             )}
           </div>
 
+          <ChangesSinceReturn pid={pid} />
+
           {data.can_review && (
             <Card title="Approve as a reviewer"
               sub={others > 0
@@ -787,6 +790,7 @@ export function GroupReviewScreen({ gid, onBack, onDone }: { gid: string; onBack
                 ) : (
                   <div className="stack" style={{ gap: 12 }}>
                     {item.review && <ReviewProgress rv={item.review} />}
+                    <ChangesSinceReturn pid={cur.id} />
                     {cur.can_review && (
                       <>
                         <SectionChecks value={checked} onChange={setChecked} variant={!!item.variant} />

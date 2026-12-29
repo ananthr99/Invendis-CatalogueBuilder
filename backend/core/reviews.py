@@ -54,7 +54,8 @@ def is_pending(work_dir, pid):
     return bool(e and e.get("state", "pending") == "pending")
 
 
-def submit(work_dir, pid, name, category, user, note, approvers, group=None, snap=None, kept=None, recheck=None):
+def submit(work_dir, pid, name, category, user, note, approvers, group=None, snap=None, kept=None, recheck=None,
+           previous=None):
     """Send for review. kept: {email: their approval last time} that still holds (nothing they checked changed);
     recheck: {email: [their checked sections that changed]} for reviewers asked again because of that.
     Everyone kept: it goes straight to management."""
@@ -66,6 +67,8 @@ def submit(work_dir, pid, name, category, user, note, approvers, group=None, sna
     reg[pid] = {"state": "pending", "name": name, "category": category, "by": _person(user), "at": _now(),
                 "note": (note or "").strip(), "approvers": approvers, "flow": 2,
                 "stage": "management" if all_kept else "review", "reviewers": reviewers, "snapshot": snap or {}}
+    if previous:                            # sent again after "changes": what was asked last time
+        reg[pid]["previous"] = previous
     if all_kept:
         reg[pid]["management_at"] = reg[pid]["at"]
     if group:
@@ -342,3 +345,25 @@ def mark_override(work_dir, pid, user, reason, waiting):
     e["override"] = {"by": _person(user), "at": _now(), "reason": reason, "waiting_for": waiting}
     save(work_dir, reg)
     return e
+
+
+# ---------------------------------------------------------------- "what changed since it was sent back"
+# The datasheet as it went back to the editor (work/review_versions/<id>.json), so that when it is sent again
+# the reviewers see exactly what changed next to what they asked for (core/record_diff.py).
+def _vpath(work_dir, pid):
+    return Path(work_dir) / "review_versions" / f"{pid}.json"
+
+
+def save_returned(work_dir, pid, record):
+    p = _vpath(work_dir, pid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"at": _now(), "record": record}, ensure_ascii=False), encoding="utf-8")
+
+
+def returned(work_dir, pid) -> dict | None:
+    """{"at", "record"}: the version that was last sent back to the editor, or None."""
+    p = _vpath(work_dir, pid)
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+    except ValueError:
+        return None

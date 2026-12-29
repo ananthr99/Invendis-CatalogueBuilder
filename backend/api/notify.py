@@ -199,9 +199,27 @@ def _kept_rows(rv: dict) -> list:
         ([("Changed since you checked", "; ".join(again))] if again else [])
 
 
+def _changed_block(rv: dict):
+    """Sent again after "changes": each section that changed (or was asked about), with what was asked."""
+    prev = rv.get("previous") or {}
+    changed = prev.get("changed_sections")
+    if changed is None:
+        return "", ""
+    asked = (prev.get("review") or {}).get("comments") or {}
+    lines = []
+    for s in list(SECTION_LABELS):
+        if s in changed or s in asked:
+            what = "Changed" if s in changed else "Asked, but nothing changed here"
+            lines.append((SECTION_LABELS[s], what + (f". You asked: {asked[s]}" if s in asked else " (not asked for)")))
+    if not lines:
+        lines = [("Nothing", "No section changed since it was sent back")]
+    return _list_block("What changed since it was sent back", lines)
+
+
 def submitted(pid: str, name: str, cat: str, rv: dict):
     by = rv["by"]
     to = _asked(rv) or roles.approvers_for(cat)
+    changed_html, changed_text = _changed_block(rv)
     cc = roles.management() + [by["email"]] + _editors(pid)
     html, text = _page(
         tone="action", label="Action needed", heading="A datasheet is waiting for your review",
@@ -210,7 +228,7 @@ def submitted(pid: str, name: str, cat: str, rv: dict):
               "management gives the final approval.",
         product=name, category=cat,
         rows=_variant_of(pid) + [("Sent by", by["name"]), ("Sent on", fmt_ist(rv["at"]))] + _kept_rows(rv),
-        note=rv.get("note"), note_by=by["name"],
+        note=rv.get("note"), note_by=by["name"], extra_html=changed_html, extra_text=changed_text,
         button="Review the datasheet", url=mailer.link(f"/review/{pid}"),
         preheader=f"{by['name']} sent {name} for review.",
         why="You're receiving this as a reviewer it was sent to, as management, or as its editor.")
