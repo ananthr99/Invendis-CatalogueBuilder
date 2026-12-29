@@ -17,10 +17,19 @@ type Ev = {
   action: string; action_label: string; summary: string; detail: any;
 };
 type Data = {
-  id: string; name: string; status: Status | "deleted"; variant_of?: string | null;
+  id: string; name: string; status: Status | "deleted"; variant_of?: string | null; needs_review?: boolean;
   review?: ReviewInfo | null; approval?: { by: { name: string }; at: string } | null; events: Ev[];
 };
 type Block = { round?: number; start?: Ev; end?: Ev; items: { ev: Ev; mails: Ev[] }[] };
+
+/** Where it stands now, in words. */
+function nowText(d: Data): string {
+  if (d.review?.state === "pending") return stageText(d.review) || "Waiting for approval";
+  if (d.review?.state === "changes") return "Sent back for changes";
+  if (d.needs_review) return "Needs review";
+  return ({ approved: "Completed (approved and locked)", edited: "Reopened for editing", draft: "Draft, never approved",
+            new: "Not started", deleted: "Deleted" } as Record<string, string>)[d.status] || d.status;
+}
 
 const ROUND_END = new Set(["product.approve", "product.changes", "product.withdraw"]);
 const TONE: Record<string, string> = {
@@ -71,14 +80,14 @@ function lines(ev: Ev): string[] {
   }
 }
 
-function title(ev: Ev): string {
+function title(ev: Ev, inRound = true): string {
   switch (ev.action) {
     case "product.submit": return "Sent for review";
     case "product.review_ok": return "Reviewed and approved";
     case "product.review_changes": return "Reviewed: asked for changes";
     case "product.changes": return "Sent back to the editor for changes";
     case "product.to_management": return "Every reviewer approved: with management for the final approval";
-    case "product.approve": return "Final approval: approved & built";
+    case "product.approve": return inRound ? "Final approval: approved & built" : "Approved & built";
     case "product.approve_anyway": return "Approved without waiting for every reviewer";
     case "product.edit": return ev.count > 1 ? `Edited (${ev.count} saves)` : "Edited";
     default: return ev.action_label;
@@ -105,14 +114,17 @@ function group(events: Ev[], opts: { mails: boolean; downloads: boolean; edits: 
     if (cur) {
       cur.items.push({ ev, mails: [] });
       if (ROUND_END.has(ev.action)) { cur.end = ev; cur = null; }
-    } else {
-      blocks.push({ items: [{ ev, mails: [] }] });
+    } else {                                                   // between rounds: one box per stretch
+      const prev = blocks.length ? blocks[blocks.length - 1] : undefined;
+      if (prev && !prev.round) prev.items.push({ ev, mails: [] });
+      else blocks.push({ items: [{ ev, mails: [] }] });
     }
   }
+  for (const b of blocks) if (!b.round) b.items.reverse();     // a box of activity: newest first, like the page
   return blocks.reverse();                                     // newest first; inside a round, in order
 }
 
-function Item({ ev, mails }: { ev: Ev; mails: Ev[] }) {
+function Item({ ev, mails, inRound = true }: { ev: Ev; mails: Ev[]; inRound?: boolean }) {
   const Icon = ICON[ev.action] || CircleDot;
   // "moved to management" happens on its own after the last approval: no "by"
   const by = ev.user_email === "system" || ev.action === "product.to_management" ? "" : ev.user_name || ev.user_email;
@@ -121,7 +133,7 @@ function Item({ ev, mails }: { ev: Ev; mails: Ev[] }) {
       <span className="hist-dot"><Icon size={13} /></span>
       <div className="grow">
         <div className="hist-head">
-          <b>{title(ev)}</b>
+          <b>{title(ev, inRound)}</b>
           {by && <span> by <b>{by}</b></span>}
           <span className="small muted"> · {fmtWhen(ev.at)}{ev.count > 1 && ev.last_at !== ev.at ? ` – ${fmtWhen(ev.last_at)}` : ""}</span>
         </div>
@@ -154,6 +166,10 @@ export function HistoryPage({ pid, onBack, openProduct }: { pid: string; onBack:
   if (!data) return <div className="empty-state"><Loader2 className="spin" /></div>;
 
   const created = data.events.find((e) => e.action === "product.create" || e.action === "variant.create");
+  // approved before approvals were recorded with the files: the audit log still knows who and when
+  const lastApprove = [...data.events].reverse().find((e) => e.action === "product.approve");
+  const approvedBy = data.approval?.by.name || lastApprove?.user_name || lastApprove?.user_email;
+  const approvedAt = data.approval?.at || lastApprove?.at;
   const rounds = data.events.filter((e) => e.action === "product.submit").length;
   const downloadsN = data.events.filter((e) => e.action === "product.download").length;
   const mailsN = data.events.filter((e) => e.action.startsWith("mail.")).length;
@@ -173,9 +189,9 @@ export function HistoryPage({ pid, onBack, openProduct }: { pid: string; onBack:
             <div><span className="small muted">Created</span>
               <div>{created ? <>{created.user_name || created.user_email} · {fmtWhen(created.at)}</> : "Before the app kept a log (imported)"}</div></div>
             <div><span className="small muted">Last approved</span>
-              <div>{data.approval ? <>{data.approval.by.name} · {fmtWhen(data.approval.at)}</> : "Not yet"}</div></div>
+              <div>{approvedAt ? <>{approvedBy} · {fmtWhen(approvedAt)}</> : "Not yet"}</div></div>
             <div><span className="small muted">Now</span>
-              <div>{data.review?.state === "pending" ? (stageText(data.review) || "Waiting for approval") : data.review?.state === "changes" ? "Sent back for changes" : data.status === "approved" ? "Completed" : data.status}</div></div>
+              <div>{nowText(data)}</div></div>
             <div><span className="small muted">Review rounds</span><div>{rounds}</div></div>
           </div>
         </Card>
@@ -202,7 +218,13 @@ export function HistoryPage({ pid, onBack, openProduct }: { pid: string; onBack:
               {b.items.map((it) => <Item key={it.ev.id} ev={it.ev} mails={it.mails} />)}
             </div>
           ) : (
-            <div key={i} className="hist-solo">{b.items.map((it) => <Item key={it.ev.id} ev={it.ev} mails={it.mails} />)}</div>
+            <div key={i} className="hist-round activity">
+              <div className="hist-round-head">
+                <b>Activity</b>
+                <span className="small muted"> · {fmtWhen(b.items[b.items.length - 1].ev.at)}{b.items.length > 1 ? ` – ${fmtWhen(b.items[0].ev.at)}` : ""}</span>
+              </div>
+              {b.items.map((it) => <Item key={it.ev.id} ev={it.ev} mails={it.mails} inRound={false} />)}
+            </div>
           ))}
         </div>
       </div>

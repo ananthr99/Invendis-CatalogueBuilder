@@ -2525,6 +2525,7 @@ a.btn.primary {
 .hist-round.ok { border-left-color: var(--ok); }
 .hist-round.err { border-left-color: var(--err); }
 .hist-round.muted { border-left-color: var(--line-strong); }
+.hist-round.activity { border-left-color: #9aa6c4; }
 .hist-round-head { margin-bottom: 6px; }
 .hist-solo { padding: 0 12px 0 16px; }
 .hist-item { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-top: 1px solid var(--line); }

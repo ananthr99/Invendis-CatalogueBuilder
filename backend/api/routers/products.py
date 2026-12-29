@@ -400,6 +400,7 @@ def history(pid: str):
     rows.reverse()
     entry = completed.load(S.work).get(pid) or {}
     return {"id": pid, "name": name, "status": S.store.status(pid) if pid in all_products() else "deleted",
+            "needs_review": bool(entry.get("needs_review")),
             "variant_of": (all_products().get(pid) or {}).get("parent_name"),
             "review": reviews.get(S.work, pid), "approval": entry.get("approval"),
             "events": [{k: r[k] for k in ("id", "at", "last_at", "count", "user_email", "user_name", "action",
