@@ -32,15 +32,15 @@ const lockedWhy = (r: Row) =>
 function Cells({ r, member, open, variant }: { r: Row; member: boolean; open?: (id: string) => void; variant?: boolean }) {
   return (
     <>
-      <td className="db-status"><span className={`db-pill ${r.status.key}`}>{r.status.label}</span></td>
-      <td className="db-created">
+      <td className="db-status" data-label="Status"><span className={`db-pill ${r.status.key}`}>{r.status.label}</span></td>
+      <td className="db-created" data-label="Created by">
         {r.created_by ? <>{r.created_by}<div className="small muted">{day(r.created_at)}</div></>
           : <span className="small muted">{r.imported ? "Imported" : "—"}</span>}
       </td>
-      <td className="db-reviewed">{r.reviewed_by.length ? r.reviewed_by.join(", ") : <span className="small muted">{r.approved ? "—" : ""}</span>}</td>
-      <td className="db-approved">{r.approved_by || <span className="small muted">{r.approved ? "—" : "Not approved yet"}</span>}</td>
-      <td className="db-date" title={r.approved_at ? fmtWhen(r.approved_at) : ""}>{day(r.approved_at)}</td>
-      <td className="db-dl">
+      <td className="db-reviewed" data-label="Reviewed by">{r.reviewed_by.length ? r.reviewed_by.join(", ") : <span className="small muted">{r.approved ? "—" : ""}</span>}</td>
+      <td className="db-approved" data-label="Approved by">{r.approved_by || <span className="small muted">{r.approved ? "—" : "Not approved yet"}</span>}</td>
+      <td className="db-date" data-label="Last approved" title={r.approved_at ? fmtWhen(r.approved_at) : ""}>{day(r.approved_at)}</td>
+      <td className="db-dl" data-label="Download">
         {r.status.key === "approved" && r.files_missing && <span className="db-missing" title={lockedWhy(r)}>files missing</span>}
         {r.downloadable ? (
           <>
@@ -143,7 +143,7 @@ export function DashboardPage({ member, openProduct }: { member: boolean; openPr
                               : <b>{p.name}</b>}
                             {p.variants.length > 0 && <span className="small muted"> · {p.variants.length} variant{p.variants.length === 1 ? "" : "s"}</span>}
                           </td>
-                          <td className="small">{p.cat}</td>
+                          <td className="small db-cat-cell" data-label="Category">{p.cat}</td>
                           <Cells r={p} member={member} open={openProduct} />
                         </tr>
                         {expanded && vs.map((v) => (
@@ -153,7 +153,7 @@ export function DashboardPage({ member, openProduct }: { member: boolean; openPr
                                 ? <a href={`#/p/${encodeURIComponent(v.id)}`} onClick={(e) => { e.preventDefault(); openProduct(v.id); }}>{v.name}</a>
                                 : v.name}
                             </td>
-                            <td className="small muted">variant</td>
+                            <td className="small muted db-cat-cell" data-label="Category">variant</td>
                             <Cells r={v} member={member} open={openProduct} variant />
                           </tr>
                         ))}

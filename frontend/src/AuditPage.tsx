@@ -133,12 +133,12 @@ export function AuditPage({ product, names, onProduct, openProduct }: {
                   {data.items.map((e, n) => (
                     <Fragment key={e.id}>
                       <tr className="arow" onClick={() => setOpen(open === e.id ? null : e.id)} title="Click for full details">
-                        <td className="sl">{page * size + n + 1}</td>
-                        <td className="when">{fmtWhen(e.last_at)}
+                        <td className="sl" data-label="Sl.No">{page * size + n + 1}</td>
+                        <td className="when" data-label="When">{fmtWhen(e.last_at)}
                           {e.count > 1 && <small>{e.count} saves since {fmtWhen(e.at)}</small>}</td>
-                        <td className="who">{e.user_name}<small>{e.user_email}</small></td>
-                        <td><span className={`act ${e.action.replace(".", "-")}`}>{e.action_label}</span></td>
-                        <td>{e.entity_id && (e.entity === "product" || e.entity === "mail") && names[e.entity_id]
+                        <td className="who" data-label="Who">{e.user_name}<small>{e.user_email}</small></td>
+                        <td className="act-cell" data-label="Action"><span className={`act ${e.action.replace(".", "-")}`}>{e.action_label}</span></td>
+                        <td className="prod-cell" data-label="Product">{e.entity_id && (e.entity === "product" || e.entity === "mail") && names[e.entity_id]
                           ? <>
                               <a href={`#/p/${encodeURIComponent(e.entity_id)}`} onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); openProduct(e.entity_id); }}>{e.entity_name || names[e.entity_id]}</a>
                               {!product && <div><button className="linkbtn small only-this" onClick={(ev) => { ev.stopPropagation(); onProduct(e.entity_id); }} title="Show only this product's history">only this product</button></div>}
@@ -146,7 +146,7 @@ export function AuditPage({ product, names, onProduct, openProduct }: {
                           : e.entity === "product" && e.entity_name ? e.entity_name
                           : <span className="muted">—</span>}
                         </td>
-                        <td className="details">{e.summary}
+                        <td className="details" data-label="Details">{e.summary}
                           {Array.isArray(e.detail?.changed) && e.detail.changed.length > 0 && <div>{e.detail.changed.map((c: string) => <span key={c} className="chg">{c}</span>)}</div>}
                         </td>
                       </tr>

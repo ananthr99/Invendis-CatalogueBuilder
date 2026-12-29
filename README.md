@@ -912,8 +912,15 @@ Every preview (editor, review screen, group review) has a small toolbar at its b
 ### 5.10 Page widths
 
 Awaiting approval, Master Catalogue, Settings and Audit log use the window's width (24 px margins; at most 1680 px
-wide on very large screens). No page scrolls sideways at 1920, 1440, 1280, 1100 or 900 px; on narrower windows the
-audit log wraps dates and long email addresses instead.
+wide on very large screens). **Every page works on phones, tablets, laptops, monitors and TVs**, checked at 360, 414,
+768, 1024, 1366, 1920, 2560 and 3840 px wide with nothing cut off or scrolling sideways:
+
+- **Phones and small tablets (up to 900 px):** the tabs and Sign out open from a **menu button** (☰); the product
+  list slides in over the page from the bar above the editor and closes when you pick a product; the editor and the
+  preview are stacked; the Dashboard and the Audit log show **cards** instead of wide tables; dialogs fill the width.
+- **Tablets in landscape (up to 1150 px):** tabs as icons, editor and preview stacked.
+- **TVs and very large monitors (2400 px and wider):** the same layout drawn **1.3×** larger (**1.8×** from 3400 px,
+  e.g. 4K), so it reads from a distance.
 
 ### 5.11 Dashboard
 

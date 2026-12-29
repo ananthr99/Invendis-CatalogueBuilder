@@ -6,6 +6,8 @@ import {
   Inbox,
   LayoutDashboard,
   LayoutGrid,
+  LogOut,
+  Menu,
   Loader2,
   PanelLeftClose,
   PanelLeftOpen,
@@ -74,6 +76,19 @@ function readHash(): { view: View; pid: string | null } {
   return { view: "dashboard", pid: null }; // #/ : the landing page
 }
 
+/** true while the window matches the media query (phones and small tablets: "(max-width: 900px)") */
+function useMedia(q: string) {
+  const [m, setM] = useState(() => typeof matchMedia !== "undefined" && matchMedia(q).matches);
+  useEffect(() => {
+    const mq = matchMedia(q);
+    const f = () => setM(mq.matches);
+    mq.addEventListener("change", f);
+    f();
+    return () => mq.removeEventListener("change", f);
+  }, [q]);
+  return m;
+}
+
 function MemberApp() {
   const { toast, confirm } = useUI();
   const { user, enabled: authOn, signOut } = useAuth();
@@ -92,8 +107,13 @@ function MemberApp() {
       return false;
     }
   });
+  // phones and small tablets: the product list slides in over the page instead (closed after picking a product)
+  const narrow = useMedia("(max-width: 900px)");
+  const [drawer, setDrawer] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false); // phones: the tabs open from the menu button
+  const folded = narrow ? !drawer : collapsed;
   const toggleSidebar = () =>
-    setCollapsed((c) => {
+    narrow ? setDrawer((d) => !d) : setCollapsed((c) => {
       try {
         localStorage.setItem("cb-sidebar", c ? "open" : "collapsed");
       } catch {
@@ -102,6 +122,10 @@ function MemberApp() {
       return !c;
     });
   const [err, setErr] = useState("");
+  useEffect(() => {                   // a new page or product: close the phone menu and the product list
+    setMenuOpen(false);
+    setDrawer(false);
+  }, [route.view, route.pid]);
 
   const refreshList = useCallback(
     async () => setList((await api.get("/api/products")).products),
@@ -285,7 +309,12 @@ function MemberApp() {
             Builder
           </span>
         </div>
-        <nav className="nav">
+        <button className="iconbtn menu-btn" onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen}
+          aria-label="Menu" title="Menu">
+          <Menu size={20} />
+        </button>
+        {menuOpen && <div className="menu-backdrop" onClick={() => setMenuOpen(false)} />}
+        <nav className={`nav${menuOpen ? " open" : ""}`}>
           <button
             className={route.view === "dashboard" ? "on" : ""}
             onClick={() => go("dashboard")}
@@ -339,6 +368,15 @@ function MemberApp() {
             <History size={16} />
             <span className="nav-label">Audit log</span>
           </button>
+          {authOn && (
+            <button className="nav-signout" onClick={async () => {
+              if (await confirm({ title: "Sign out of Datasheet Builder?", body: "Your drafts are saved automatically.", ok: "Sign out" }))
+                await signOut();
+            }}>
+              <LogOut size={16} />
+              <span className="nav-label">Sign out ({user.email})</span>
+            </button>
+          )}
         </nav>
         <div className="spacer" />
         <button
@@ -390,9 +428,10 @@ function MemberApp() {
       </header>
 
       <div
-        className={`body ${route.view === "products" ? (collapsed ? "collapsed" : "") : "full"}`}
+        className={`body ${route.view === "products" ? (folded ? "collapsed" : narrow ? "collapsed drawer-open" : "") : "full"}`}
       >
-        {route.view === "products" && collapsed && (
+        {route.view === "products" && narrow && drawer && <div className="drawer-backdrop" onClick={() => setDrawer(false)} />}
+        {route.view === "products" && (folded || narrow) && (
           <aside className="sidebar-rail">
             <button
               className="iconbtn"
@@ -410,7 +449,7 @@ function MemberApp() {
             <span className="rail-label">{pid ? names[pid] : "Products"}</span>
           </aside>
         )}
-        {route.view === "products" && !collapsed && (
+        {route.view === "products" && !folded && (
           <aside className="sidebar">
             <div className="sidebar-head">
               <div className="sidebar-top">
@@ -679,7 +718,7 @@ function ViewerApp() {
   const { user, signOut } = useAuth();
   const { confirm } = useUI();
   return (
-    <div className="shell">
+    <div className="shell viewer-shell">
       <header className="topbar">
         <div className="brand">
           <img src="/invendis-logo.png" alt="Invendis" width={104} height={34} />
