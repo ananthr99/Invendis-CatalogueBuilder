@@ -94,19 +94,25 @@ SITE=$(conf SITE);                 [[ -n $SITE ]] || SITE=$(hostname -I | awk '{
 HTTP_PORT=$(conf HTTP_PORT);       HTTP_PORT=${HTTP_PORT:-8082}
 HTTPS_PORT=$(conf HTTPS_PORT);     HTTPS_PORT=${HTTPS_PORT:-8444}
 API_PORT=$(conf API_PORT);         API_PORT=${API_PORT:-8010}
+# the port people use from outside (the company firewall forwards it to HTTPS_PORT here); empty = HTTPS_PORT
+PUBLIC_PORT=$(conf PUBLIC_PORT);   PUBLIC_PORT=${PUBLIC_PORT:-$HTTPS_PORT}
 TENANT=$(conf AZURE_TENANT_ID)
 CLIENT=$(conf AZURE_CLIENT_ID)
 HOURS=$(conf SESSION_HOURS);       HOURS=${HOURS:-12}
 ADMINS=$(conf ADMIN_EMAILS | tr -d ' ')
 [[ -z $ADMINS || $ADMINS =~ ^[A-Za-z0-9._%+@,-]+$ ]] || { echo "Not a valid ADMIN_EMAILS in $CONF: '$ADMINS'" >&2; exit 1; }
 [[ $SITE =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Not a valid website address (SITE in $CONF): '$SITE'" >&2; exit 1; }
-for p in "$HTTP_PORT" "$HTTPS_PORT" "$API_PORT"; do
+for p in "$HTTP_PORT" "$HTTPS_PORT" "$API_PORT" "$PUBLIC_PORT"; do
   [[ $p =~ ^[0-9]+$ ]] || { echo "Not a valid port in $CONF: '$p'" >&2; exit 1; }
 done
 [[ $HTTP_PORT != 80 && $HTTPS_PORT != 443 ]] || { echo "Ports 80/443 belong to another application here." >&2; exit 1; }
-APP_URL="https://$SITE:$HTTPS_PORT"
+APP_URL="https://$SITE:$PUBLIC_PORT"          # the address people open, and the links in emails
 id "$USR" >/dev/null 2>&1 || adduser --system --group --home "$APP" --shell /bin/bash "$USR"
-note "website $APP_URL, API on 127.0.0.1:$API_PORT"
+if [[ $PUBLIC_PORT != "$HTTPS_PORT" ]]; then
+  note "website $APP_URL (the firewall forwards $PUBLIC_PORT to Nginx on $HTTPS_PORT here), API on 127.0.0.1:$API_PORT"
+else
+  note "website $APP_URL, API on 127.0.0.1:$API_PORT"
+fi
 
 step "2. Ports $HTTP_PORT, $HTTPS_PORT and $API_PORT"
 if [[ ! -e /etc/nginx/sites-enabled/$SVC ]]; then
@@ -339,9 +345,9 @@ if nginx -t 2>&1; then
   page=$(curl -fsSk --resolve "$SITE:$HTTPS_PORT:127.0.0.1" "https://$SITE:$HTTPS_PORT/" || true)
   if curl -fsSk --resolve "$SITE:$HTTPS_PORT:127.0.0.1" "https://$SITE:$HTTPS_PORT/api/health" >/dev/null &&
      [[ $page == *'id="root"'* ]]; then
-    note "the website answers on $APP_URL"
+    note "the website answers on port $HTTPS_PORT of this server"
   else
-    TODO+=("Nginx is on, but $APP_URL did not answer on this server: see  sudo journalctl -u nginx")
+    TODO+=("Nginx is on, but https://$SITE:$HTTPS_PORT/ did not answer on this server: see  sudo journalctl -u nginx")
   fi
 else
   # never leave Nginx broken for the other applications
@@ -373,6 +379,7 @@ step "Summary"
 echo
 echo "  Version:  $VERSION"
 echo "  Website:  $APP_URL"
+[[ $PUBLIC_PORT == "$HTTPS_PORT" ]] || echo "  On this network also:  https://$(hostname -I | awk '{print $1}'):$HTTPS_PORT/"
 echo "  Update:   sudo catalogue-deploy        (after every push to GitHub)"
 echo "  Log:      $LOG"
 if [[ $FIRST == yes ]]; then

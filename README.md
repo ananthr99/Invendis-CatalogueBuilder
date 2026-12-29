@@ -9,7 +9,7 @@ with a cover page and a clickable index.
 
 |                      |                                                                                                   |
 | -------------------- | ------------------------------------------------------------------------------------------------- |
-| **Live app**         | **https://172.16.1.159:8444/** (company network, Microsoft sign-in)                               |
+| **Live app**         | **https://productportal.invendis.com:4000/** (anywhere, Microsoft sign-in) · in the office also https://172.16.1.159:8444/ · public IP https://182.76.82.101:4000/ |
 | **Who uses it**      | **Editors** (marketing / sales), **Reviewers** (product owners), **Management**; the **Dashboard**: anyone with an @invendis.com account |
 | **What it produces** | Per product: `<NAME>_Datasheet.pdf` + `.docx`. Master: `master_catalogue.pdf`                     |
 | **Built with**       | Python · FastAPI · Playwright/Chromium (backend), React · TypeScript · Vite (frontend)            |
@@ -969,7 +969,7 @@ product page, on the review screen, or in Awaiting approval. It tells its story 
 
 ```mermaid
 flowchart LR
-    U["👤 Browser"] -->|"HTTPS :8444"| N
+    U["👤 Browser"] -->|"HTTPS :4000 → firewall → :8444"| N
     U -.->|"HTTP :8082 → redirect"| N
     U <-->|"sign-in"| MS["Microsoft Entra ID<br/>(login.microsoftonline.com)"]
 
@@ -1247,7 +1247,7 @@ sequenceDiagram
 | Name                    | `Invendis Catalogue Builder` (the name it was registered with; it can be renamed in Azure at any time)     |
 | Supported account types | Accounts in this organizational directory only (single tenant)                                            |
 | Platform                | **Single-page application (SPA)**                                                                         |
-| Redirect URIs           | `http://localhost:5173/` (dev), `http://localhost:4173/` (preview), `https://172.16.1.159:8444/` (server) |
+| Redirect URIs           | `http://localhost:5173/` (dev), `https://productportal.invendis.com:4000/`, `https://182.76.82.101:4000/`, `https://172.16.1.159:8444/` (server) |
 | Permissions             | _User.Read_ for sign-in; **Mail.Send (application)** for emails (see §4.5)                                |
 | Certificates            | `graph-mail.cer` for sending email (see §4.5)                                                             |
 
@@ -1411,10 +1411,11 @@ The backend prints `Email: MAIL_MODE=console` at start.
 
 |                  |                                                                                                       |
 | ---------------- | ----------------------------------------------------------------------------------------------------- |
-| **Website**      | **https://172.16.1.159:8444/** · `http://172.16.1.159:8082/` only redirects there                     |
+| **Website**      | **https://productportal.invendis.com:4000/** (the one to share; works inside and outside the office) |
+| Other addresses  | `https://182.76.82.101:4000/` (public IP) · `https://172.16.1.159:8444/` (private IP, office network). The company firewall forwards public port **4000** to the server's **8444** (as it forwards 8443 for the Employee Portal). The IP addresses show a certificate warning: the certificate is for the name |
 | Server           | Ubuntu 24.04, SSH alias `portal-server` (shared with the Employee Portal)                             |
 | Backend          | systemd service `catalogue-builder`, FastAPI on `127.0.0.1:8010`                                      |
-| Web server       | Nginx: HTTPS with a self-signed certificate (each browser warns once: **Advanced → Continue**)        |
+| Web server       | Nginx on 8444: HTTPS with the company's **`*.invendis.com` certificate** (the Employee Portal's, from `/etc/ssl/portal/`, copied to `/etc/catalogue-builder/tls/`; it expires **25-02-2027**: copy the renewed files there and run `sudo catalogue-deploy`) |
 | Program and data | `/opt/catalogue-builder/app/backend`                                                                  |
 | Settings         | `/etc/catalogue-builder/`: `catalogue.conf`, `graph-mail.pem`. Editors and approvers: in the app      |
 | Backups          | `/var/backups/catalogue-builder`: nightly at 02:15 (14 kept), and before every update (5 kept)        |
@@ -1476,7 +1477,7 @@ flowchart LR
     B --> C["💾 git commit<br/>+ git push (main)"]
     C --> D["🖱️ Double-click<br/>deploy\deploy.cmd"]
     D --> E["🔑 Type your sudo<br/>password"]
-    E --> F["✅ Live on<br/>172.16.1.159:8444"]
+    E --> F["✅ Live on<br/>productportal.invendis.com:4000"]
 ```
 
 1. Commit and push `main`: `git add -A`, `git commit -m "what changed"`, `git push`.
@@ -1589,9 +1590,10 @@ Built files don't change by themselves:
 ### 15.4 Server: `/etc/catalogue-builder/catalogue.conf`
 
 ```
-SITE=172.16.1.159        website address (DNS name or IP)
+SITE=productportal.invendis.com   website address (DNS name or IP)
 HTTP_PORT=8082           redirects to HTTPS
-HTTPS_PORT=8444          the website
+HTTPS_PORT=8444          the port Nginx listens on, on this server
+PUBLIC_PORT=4000         the port people use (the firewall forwards it to HTTPS_PORT); empty = HTTPS_PORT
 API_PORT=8010            backend, inside the server only
 BRANCH=main              what catalogue-deploy installs
 AZURE_TENANT_ID=…        Microsoft sign-in
@@ -1599,7 +1601,9 @@ AZURE_CLIENT_ID=…
 SESSION_HOURS=12
 ```
 
-After editing it, run `sudo catalogue-deploy`. If `SITE` or `HTTPS_PORT` changes, add the new address in Azure.
+After editing it, run `sudo catalogue-deploy`. The links in emails use `https://SITE:PUBLIC_PORT`. If `SITE` or a
+port changes, add the new address in Azure. A real certificate goes in `/etc/catalogue-builder/tls/` as
+`fullchain.pem` and `privkey.pem` (create the folder with `sudo install -d -m 700 /etc/catalogue-builder/tls`).
 
 ### 15.5 Branding
 
@@ -1662,6 +1666,7 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | _Approve & build_ says to resolve source differences     | Open step 1 **Sources** and choose a value for each difference                                                                                                                              |
 | Build fails with _Permission denied_ (Windows)           | The PDF is open in a viewer. Close it and build again                                                                                                                                       |
 | A code change doesn't show locally                       | Backend changes need a backend restart; frontend changes reload by themselves                                                                                                               |
+| The domain address is refused                            | The company firewall must forward 182.76.82.101:**4000** to 172.16.1.159:**8444**, and the server must listen on 8444 (`HTTPS_PORT=8444`, `PUBLIC_PORT=4000`) |
 | The website doesn't open from a PC                       | `Test-NetConnection 172.16.1.159 -Port 8444` must succeed. If not, IT needs to open the port                                                                                                |
 | Browser certificate warning                              | Expected with the self-signed certificate: **Advanced → Continue**. A real certificate removes it ([DEPLOY_LINUX.md §6](docs/DEPLOY_LINUX.md#6-settings-etccatalogue-buildercatalogueconf)) |
 | `deploy.cmd` says you're on another branch               | The server installs `main`. `git switch main` (commit or stash first), or `-Version <commit>` on purpose                                                                                   |
@@ -1733,9 +1738,8 @@ flowchart LR
 | 8. Server and release    | In progress | Done: `ADMIN_EMAILS`, the shared mailbox, Mail.Send, the certificate, Graph email tested. Left: deploy; tick reviewers and management in Settings; check Azure _Assignment required_ is off for the Dashboard; test the flow with `MAIL_REDIRECT_TO`, then remove it |
 
 **IT:** the shared mailbox, Mail.Send, the certificate and the access policy are done (§4.5). For the Dashboard,
-the enterprise application must not require user assignment. Optional: an internal DNS name (suggested
-`productportal.invendis.com`) with a proper TLS certificate, which removes the browser warning (then add it as an
-Azure redirect URI and update `SITE`).
+the enterprise application must not require user assignment. The domain `productportal.invendis.com`, the public
+address (182.76.82.101:4000 → 172.16.1.159:8444) and the `*.invendis.com` certificate are in place.
 
 **The bigger picture.** Datasheet Builder is intended to become the first module of a wider **product lifecycle
 portal**: management shares a block diagram with the hardware team for a new product → hardware design →

@@ -125,7 +125,9 @@ People edit catalogues on the server, so after the first installation:
 ```
 SITE=172.16.1.159        website address (DNS name or IP); empty = the server's first IP
 HTTP_PORT=8082           redirects to HTTPS
-HTTPS_PORT=8444          the website
+HTTPS_PORT=8444          the port Nginx listens on, on this server
+PUBLIC_PORT=             the port people use, when the company firewall publishes the site on another port
+                         (e.g. 4000 -> 8444); used for the links in emails. Empty = HTTPS_PORT
 API_PORT=8010            backend, inside the server
 BRANCH=main              what catalogue-deploy installs
 AZURE_TENANT_ID=…        Microsoft sign-in

@@ -11,6 +11,9 @@ SITE=
 HTTP_PORT=8082
 HTTPS_PORT=8444
 API_PORT=8010
+# Only when the company firewall publishes the site on ANOTHER port (e.g. public 4000 -> this server's 8444):
+# the port people use from outside and in the domain address. Used for the links in emails. Empty = HTTPS_PORT.
+PUBLIC_PORT=
 
 # GitHub branch that "sudo catalogue-deploy" installs.
 BRANCH=main
