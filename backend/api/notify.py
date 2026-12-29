@@ -292,6 +292,45 @@ def recheck(pid: str, name: str, rv: dict, reset: list, actor: dict):
                  f"Check again: {name} changed after you approved it", html, text, pid, name)
 
 
+def _override_rows(rv: dict) -> list:
+    o = rv.get("override")
+    if not o:
+        return []
+    names = [(rv.get("reviewers") or {}).get(e, {}).get("name") or e for e in o.get("waiting_for") or []]
+    return [("Approved without waiting for", ", ".join(names) or "nobody"), ("Reason", o.get("reason", ""))]
+
+
+def reviewers_added(pid: str, name: str, cat: str, rv: dict, added: list, actor: dict):
+    """Reviewers added while it waits: the same "please review" email, to them only."""
+    by, who = rv["by"], actor.get("name") or actor.get("email")
+    html, text = _page(
+        tone="action", label="Action needed", heading="A datasheet is waiting for your review",
+        intro=f"{who} added you as a reviewer of {name}, which {by['name']} sent for review. Open it to check the "
+              "finished datasheet, then approve it (ticking the sections you checked) or request changes.",
+        product=name, category=cat,
+        rows=_variant_of(pid) + [("Added by", who), ("Sent by", by["name"]), ("Sent on", fmt_ist(rv["at"]))],
+        note=rv.get("note"), note_by=by["name"],
+        button="Review the datasheet", url=mailer.link(f"/review/{pid}"),
+        preheader=f"{who} added you as a reviewer of {name}.",
+        why="You're receiving this as a reviewer it was sent to, as management, or as its editor.")
+    mailer.queue("submitted", added, _without(roles.management() + [by["email"]], actor.get("email")),
+                 f"Review needed: {name}" + (f" ({cat})" if cat else ""), html, text, pid, name)
+
+
+def reviewers_removed(pid: str, name: str, rv: dict, removed: list, actor: dict):
+    """Taken off as a reviewer: nothing for them to do any more."""
+    who = actor.get("name") or actor.get("email")
+    html, text = _page(
+        tone="muted", label="No longer needed", heading=f"You no longer need to review {name}",
+        intro=f"{who} took you off the reviewers of {name}, so there's nothing for you to do. Thank you.",
+        product=name, category=rv.get("category", ""),
+        rows=_variant_of(pid) + [("Changed by", who), ("Sent by", rv["by"]["name"])],
+        button="Open Awaiting approval", url=mailer.link("/approvals"),
+        preheader=f"{who} took you off the reviewers of {name}.",
+        why="You're receiving this because you were a reviewer of this datasheet.")
+    mailer.queue("withdrawn", removed, [], f"No longer needs your review: {name}", html, text, pid, name)
+
+
 def approved(pid: str, name: str, approval: dict, rv: dict):
     by, editor = approval["by"], rv["by"]
     cc = _without(roles.management() + list(rv.get("reviewers") or {}) + _editors(pid), by["email"])
@@ -300,7 +339,7 @@ def approved(pid: str, name: str, approval: dict, rv: dict):
         intro=f"{by['name']} approved the datasheet you sent. The PDF and Word files are ready to download.",
         product=name,
         rows=_variant_of(pid) + [("Approved by", by["name"]), ("Approved on", fmt_ist(approval["at"])), ("Sent by", editor["name"]),
-              ("Sent on", fmt_ist(rv.get("at", "")))],
+              ("Sent on", fmt_ist(rv.get("at", "")))] + _override_rows(rv),
         button="Open and download", url=mailer.link(f"/p/{pid}"),
         preheader=f"{by['name']} approved {name}. PDF and Word are ready.",
         why="You're receiving this as the editor of this datasheet, or as management.")

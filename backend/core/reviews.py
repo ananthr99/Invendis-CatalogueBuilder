@@ -311,3 +311,34 @@ def record_edit(work_dir, pid, user, sections) -> list[str]:
         e.pop("management_at", None)
     save(work_dir, reg)
     return reset
+
+
+# ---------------------------------------------------------------- changing the reviewers mid-review
+def change_reviewers(work_dir, pid, add, remove):
+    """Add reviewers (they start at "hasn't answered") and take others off. If someone is added while it is with
+    management, it goes back to the reviewers. The caller decides what follows (everyone approved -> management)."""
+    reg = load(work_dir)
+    e = reg.get(pid)
+    if not e:
+        return None
+    for em in remove:
+        e["reviewers"].pop(em, None)
+    for em in add:
+        e["reviewers"].setdefault(em, {"state": "pending", "added": True})
+    e["approvers"] = list(e["reviewers"])
+    if add and e.get("stage") == "management":
+        e["stage"] = "review"
+        e.pop("management_at", None)
+    save(work_dir, reg)
+    return e
+
+
+def mark_override(work_dir, pid, user, reason, waiting):
+    """Management approves without waiting for every reviewer: remember who, why and who hadn't approved."""
+    reg = load(work_dir)
+    e = reg.get(pid)
+    if not e:
+        return None
+    e["override"] = {"by": _person(user), "at": _now(), "reason": reason, "waiting_for": waiting}
+    save(work_dir, reg)
+    return e

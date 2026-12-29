@@ -42,6 +42,7 @@ import { VariantsPanel } from "./components/VariantsPanel";
 import { GroupSend } from "./components/GroupSend";
 import { nameOf, ReviewerPicker, type PickNote } from "./components/ReviewerPicker";
 import { ReviewProgress, stageText } from "./components/ReviewProgress";
+import { ChangeReviewers } from "./components/ChangeReviewers";
 import { Alert, Modal, Pill, useUI } from "./ui";
 import { useAuth } from "./auth";
 import {
@@ -73,6 +74,7 @@ type Opened = {
   can_review?: boolean;    // a picked reviewer who hasn't answered yet
   can_send_back?: boolean; // may request changes
   can_edit?: boolean;      // may change it now (while it waits for review: its reviewers and management)
+  can_change_reviewers?: boolean; // the sender or management: add / take off reviewers while it waits
   editing_by?: Holder | null; // someone else is editing it right now
   approval_required?: boolean; // false: Settings > Approval workflow is off, editors build directly
   reviewers_available: string[]; // Settings > Users and approvers > Reviewer, without me: for Send for review
@@ -156,6 +158,7 @@ export function ProductPage({
   const holding = useRef(false);
   const [otherBy, setOtherBy] = useState<Holder | null>(null); // someone else is editing it
   const [editing, setEditing] = useState(false);              // editing a datasheet that waits for review
+  const [showReviewers, setShowReviewers] = useState(false);  // the Change reviewers dialog
 
   const firstLoad = useRef(true);
   const load = useCallback(
@@ -802,8 +805,17 @@ export function ProductPage({
                 </a>
               </Alert>
             )}
+            {showReviewers && (
+              <ChangeReviewers pid={pid} name={rec?.name || pid} rv={rv} available={data.reviewers_available || []}
+                onClose={() => setShowReviewers(false)} onDone={async () => { setShowReviewers(false); onStatus(); await load(); }} />
+            )}
             {(mine || user.role === "management") && (
-              <div className="row">
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                {data.can_change_reviewers && (
+                  <button className="btn" onClick={() => setShowReviewers(true)}>
+                    <UserCog size={15} />Change reviewers
+                  </button>
+                )}
                 <button className="btn" onClick={withdraw}>
                   <Undo2 size={15} />
                   {rv.group ? "Withdraw this one" : "Withdraw from approval"}

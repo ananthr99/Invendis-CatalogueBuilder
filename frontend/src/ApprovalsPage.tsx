@@ -13,6 +13,7 @@ import {
   Pencil,
   Plus,
   Undo2,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -31,6 +32,7 @@ import {
 } from "./api";
 import { Preview } from "./components/Preview";
 import { ReviewProgress, SectionChecks, stageText } from "./components/ReviewProgress";
+import { ChangeReviewers } from "./components/ChangeReviewers";
 import { Alert, Card, Pill, useUI } from "./ui";
 import { useAuth } from "./auth";
 
@@ -260,6 +262,9 @@ type Opened = {
   can_review?: boolean;    // a picked reviewer who hasn't answered yet
   can_send_back?: boolean; // may request changes
   can_edit?: boolean;      // may edit it during review (its reviewers, management)
+  can_change_reviewers?: boolean; // the sender or management
+  can_approve_anyway?: boolean;   // management, while reviewers haven't all approved
+  reviewers_available?: string[];
   review?: ReviewInfo;
   variant?: { parent: string; parent_name: string; attrs: Record<string, string> };
 };
@@ -325,13 +330,11 @@ export function ReviewScreen({
   const [comments, setComments] = useState<Record<string, string>>({});
   const [checked, setChecked] = useState<string[]>([]);
   const [note, setNote] = useState("");
+  const [showReviewers, setShowReviewers] = useState(false);
+  const [reason, setReason] = useState(""); // Approve anyway
 
-  useEffect(() => {
-    api
-      .get<Opened>(`/api/products/${pid}`)
-      .then(setData)
-      .catch((e) => setErr(e.message));
-  }, [pid]);
+  const reload = () => api.get<Opened>(`/api/products/${pid}`).then(setData).catch((e) => setErr(e.message));
+  useEffect(() => { reload(); }, [pid]); // eslint-disable-line
 
   const back = (
     <button className="back-link" onClick={onBack}>
@@ -359,7 +362,7 @@ export function ReviewScreen({
   const rv = data.review;
   const twoStage = rv?.flow === 2;
   const mgmt = user.role === "management";
-  const canAct = data.can_approve || data.can_review || data.can_send_back;
+  const canAct = data.can_approve || data.can_review || data.can_send_back || data.can_change_reviewers;
   // no longer waiting (approved, withdrawn or sent back), or nothing for this person to do
   if (data.status !== "pending" || !rv || !canAct || !data.record)
     return (
@@ -392,6 +395,19 @@ export function ReviewScreen({
   const filled = Object.values(comments).filter((v) => v.trim()).length + (general.trim() ? 1 : 0);
   const others = twoStage ? Object.values(rv.reviewers || {}).filter((r) => r.state === "pending").length - (data.can_review ? 1 : 0) : 0;
 
+  const approveAnyway = async () => {
+    const waiting = Object.entries(rv.reviewers || {}).filter(([, r]) => r.state !== "approved").map(([e, r]) => r.name || e);
+    if (!(await confirm({ title: `Approve ${title} without waiting?`, body: `${waiting.join(", ")} ${waiting.length === 1 ? "hasn't" : "haven't"} approved yet. This builds the PDF and Word files and locks the datasheet now. Your reason is logged and included in the email.`, ok: "Approve anyway", danger: true }))) return;
+    setBusy("approve");
+    try {
+      await api.post(`/api/products/${pid}/approve-anyway`, { record: data.record, reason });
+      toast(`${title} approved: PDF and Word built.`);
+      onDone();
+    } catch (e: any) {
+      toast(e.message, true);
+      setBusy("");
+    }
+  };
   const approve = async () => {
     setBusy("approve");
     try {
@@ -476,6 +492,17 @@ export function ReviewScreen({
               <div className="small muted" style={{ marginTop: 8 }}>No note from the editor.</div>
             )}
             <ReviewProgress rv={rv} />
+            {data.can_change_reviewers && (
+              <div style={{ marginTop: 8 }}>
+                <button className="linkbtn small" onClick={() => setShowReviewers(true)}>
+                  <Users size={12} style={{ verticalAlign: -1 }} /> Change reviewers
+                </button>
+              </div>
+            )}
+            {showReviewers && (
+              <ChangeReviewers pid={pid} name={title} rv={rv} available={data.reviewers_available || []}
+                onClose={() => setShowReviewers(false)} onDone={() => { setShowReviewers(false); reload(); }} />
+            )}
             {data.can_edit && (
               <div className="row" style={{ gap: 8, marginTop: 10 }}>
                 <button className="btn sm" onClick={() => openProduct(pid)}
@@ -523,6 +550,23 @@ export function ReviewScreen({
                   <button className="btn success" disabled={!ok || !!busy} onClick={approve}>
                     {busy === "approve" ? <Loader2 size={15} className="spin" /> : <Hammer size={15} />}
                     {busy === "approve" ? "Building PDF & Word…" : "Approve & build"}
+                  </button>
+                </div>
+              </div>
+            </Card>
+          )}
+
+          {data.can_approve_anyway && (
+            <Card title="Approve anyway"
+              sub="Not every reviewer has approved yet. Only if it can't wait (for example a reviewer is away): your reason is logged and included in the email.">
+              <div className="stack" style={{ gap: 10 }}>
+                <textarea className="textarea" rows={2} value={reason} onChange={(e) => setReason(e.target.value)}
+                  placeholder="Why it can't wait for every reviewer (required)" />
+                <div>
+                  <button className="btn" disabled={!reason.trim() || !!busy} onClick={approveAnyway}
+                    title={reason.trim() ? "" : "Write the reason first"}>
+                    {busy === "approve" ? <Loader2 size={15} className="spin" /> : <Hammer size={15} />}
+                    {busy === "approve" ? "Building PDF & Word…" : "Approve anyway & build"}
                   </button>
                 </div>
               </div>

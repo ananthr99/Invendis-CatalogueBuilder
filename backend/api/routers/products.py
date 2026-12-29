@@ -220,6 +220,8 @@ def open_product(pid: str, request: Request):
     out["can_review"] = _reviewer_turn(_me(request), pid)                  # approve as a reviewer
     out["can_send_back"] = _can_send_back(_me(request), pid)               # request changes
     out["can_edit"] = _can_edit(_me(request), pid)                         # may change it now (review rules)
+    out["can_change_reviewers"] = _can_change_reviewers(_me(request), pid)
+    out["can_approve_anyway"] = _can_approve_anyway(_me(request), pid)
     out["editing_by"] = edit_locks.held_by_other(pid, _me(request))        # someone else is editing it
     out["approval_required"] = workflow.approval_required()
     mine = (_me(request).get("email") or "").lower()
@@ -412,13 +414,14 @@ def _group_decision(rv, pid, state, me):
     return True
 
 
-def _approve_one(pid, me, rec):
-    """Build and approve one datasheet (the Approve & build button, and a group's "Approve all")."""
+def _approve_one(pid, me, rec, force=False):
+    """Build and approve one datasheet (the Approve & build button, and a group's "Approve all").
+    force: management's "Approve anyway" (checked by the caller), without waiting for every reviewer."""
     j = get_product(pid)
     is_var = variants.is_variant(pid)
     if is_var:
         rec = variants.no_ordering({**rec, "id": pid, "variant_of": j["parent"]})
-    if not _can_build(me, j.get("cat", ""), pid):
+    if not force and not _can_build(me, j.get("cat", ""), pid):
         rv = reviews.get(S.work, pid)
         if reviews.is_pending(S.work, pid):
             if reviews.two_stage(rv) and rv.get("stage") == "review":
@@ -665,6 +668,86 @@ def review_approve(pid: str, request: Request, body: dict = Body(...)):
               {"sections": sections, "comment": comment, "group": (reviews.get(S.work, pid) or {}).get("group")})
     rv = _after_answer(pid, j, me)
     return {"status": S.store.status(pid), "review": rv}
+
+
+def _can_change_reviewers(me: dict, pid: str, rv: dict | None = None) -> bool:
+    """The person who sent it, or management, may add or take off reviewers while it waits (two stages only)."""
+    rv = _waiting(pid, rv)
+    return bool(rv) and reviews.two_stage(rv) and (
+        me.get("role") == "management" or (me.get("email") or "").lower() == rv["by"]["email"].lower())
+
+
+def _can_approve_anyway(me: dict, pid: str, rv: dict | None = None) -> bool:
+    """Management may give the final approval while reviewers still haven't all approved (logged, with a reason)."""
+    rv = _waiting(pid, rv)
+    return bool(rv) and reviews.two_stage(rv) and rv.get("stage") == "review" and me.get("role") == "management"
+
+
+@router.post("/{pid}/reviewers")
+def change_reviewers(pid: str, request: Request, body: dict = Body(...)):
+    """Add or take off reviewers while it waits: {"add": [emails], "remove": [emails]} (the sender or management).
+    New reviewers are emailed; removed ones are told they needn't review it. At least one reviewer stays. If the
+    rest have all approved, it moves on to management."""
+    j = get_product(pid)
+    me = _me(request)
+    if not _can_change_reviewers(me, pid):
+        raise HTTPException(403, "Only the person who sent it, or management, can change the reviewers.")
+    try:
+        add, remove = roles.clean_emails(body.get("add")), roles.clean_emails(body.get("remove"))
+    except ValueError as e:
+        raise HTTPException(400, f"{e}.")
+    with LOCK:
+        rv = _waiting(pid)
+        if not rv:
+            raise HTTPException(409, "This datasheet isn't waiting for review any more.")
+        cur = set(rv.get("reviewers") or {})
+        add = [e for e in add if e not in cur]
+        remove = [e for e in remove if e in cur and e not in add]
+        if not add and not remove:
+            return {"status": S.store.status(pid), "review": rv, "changed": False}
+        sender = rv["by"]["email"].lower()
+        if sender in add:
+            raise HTTPException(400, f"{rv['by']['name']} sent it, so they can't review it.")
+        unknown = [e for e in add if not roles.is_reviewer(e)]
+        if unknown:
+            raise HTTPException(400, f"Not a reviewer (Settings > Users and approvers): {', '.join(unknown)}.")
+        if not (cur - set(remove)) | set(add):
+            raise HTTPException(400, "Keep at least one reviewer (or withdraw it).")
+        gone = {e: rv["reviewers"][e] for e in remove}
+        rv = reviews.change_reviewers(S.work, pid, add, remove)
+    name = rv.get("name") or j.get("name", pid)
+    audit.log("product.reviewers", "product", pid, name,
+              ", ".join([f"+{e}" for e in add] + [f"-{e}" for e in remove]),
+              {"added": add, "removed": remove, "group": rv.get("group")})
+    if add:
+        notify.safely(notify.reviewers_added, pid, name, j.get("cat", ""), rv, add, me)
+    if gone:
+        notify.safely(notify.reviewers_removed, pid, name, rv, list(gone), me)
+    if rv.get("stage") == "review" and not reviews.counts(rv)["pending"]:
+        rv = _after_answer(pid, j, me)          # the rest have all answered
+    return {"status": S.store.status(pid), "review": rv, "changed": True}
+
+
+@router.post("/{pid}/approve-anyway")
+def approve_anyway(pid: str, request: Request, body: dict = Body(...)):
+    """Management: final approval without waiting for every reviewer. {"record": {...}, "reason": "..."}.
+    Logged with the reason and who hadn't approved yet; builds the PDF and Word files like Approve & build."""
+    me = _me(request)
+    if not _can_approve_anyway(me, pid):
+        raise HTTPException(403, "Only management can approve it before every reviewer has (while it is with them).")
+    reason = str(body.get("reason") or "").strip()[:1000]
+    if not reason:
+        raise HTTPException(400, "Say why it is approved without waiting for every reviewer.")
+    rv = reviews.get(S.work, pid)
+    waiting = [e for e, r in (rv.get("reviewers") or {}).items() if r.get("state") != "approved"]
+    with LOCK:
+        reviews.mark_override(S.work, pid, me, reason, waiting)
+    j = get_product(pid)
+    audit.log("product.approve_anyway", "product", pid, rv.get("name") or j.get("name", pid),
+              f"Approved without waiting for {', '.join(waiting) or 'nobody'}: {reason}",
+              {"reason": reason, "waiting_for": waiting, "group": rv.get("group")})
+    info, status = _approve_one(pid, me, body.get("record") or working_record(pid), force=True)
+    return {"info": info, "status": status, "next_to_review": next_to_review(pid)}
 
 
 @router.post("/{pid}/request-changes")
