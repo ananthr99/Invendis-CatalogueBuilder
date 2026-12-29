@@ -1,15 +1,16 @@
 # Invendis Datasheet Builder
 
 A web app for building Invendis's **product datasheets**. Each product gets a uniform one-page A4
-datasheet as a PDF and an editable Word file. Changes made by editors go through an **approval workflow**: the
-right hardware/support approvers review them, management is kept informed by email, and only approved datasheets
-can be downloaded. All approved datasheets can be merged into one branded **Master Catalogue** with a cover page and
-a clickable index.
+datasheet as a PDF and an editable Word file. Changes go through a **two-stage review**: every reviewer the editor
+picks (hardware, software, support…) checks their sections, then management gives the final approval; everyone is
+kept informed by email, and only approved datasheets can be downloaded. A **Dashboard** lets anyone at Invendis find
+and download every approved datasheet. All approved datasheets can be merged into one branded **Master Catalogue**
+with a cover page and a clickable index.
 
 |                      |                                                                                                   |
 | -------------------- | ------------------------------------------------------------------------------------------------- |
 | **Live app**         | **https://172.16.1.159:8444/** (company network, Microsoft sign-in)                               |
-| **Who uses it**      | **Editors** (marketing / sales), **Approvers** (hardware / support, per product category), **Management** |
+| **Who uses it**      | **Editors** (marketing / sales), **Reviewers** (product owners), **Management**; the **Dashboard**: anyone with an @invendis.com account |
 | **What it produces** | Per product: `<NAME>_Datasheet.pdf` + `.docx`. Master: `master_catalogue.pdf`                     |
 | **Built with**       | Python · FastAPI · Playwright/Chromium (backend), React · TypeScript · Vite (frontend)            |
 | **Runs on**          | Ubuntu server (systemd + Nginx), or your own PC for development                                   |
@@ -22,9 +23,9 @@ a clickable index.
 </tr>
 </table>
 
-> **Release status.** The live server runs branch `main`. The approval workflow (roles, send for approval, review,
-> emails, approved-only downloads) and variant datasheets are in `main` and go live with the next deploy (see
-> [§19 Roadmap](#19-roadmap-and-pending-work)). This README describes the app **with** the workflow.
+> **Release status.** The live server runs branch `main`. The two-stage review, the Dashboard and the History page
+> were built on branch `feature/review-flow` and go live when it is merged into `main` and deployed (see
+> [§19 Roadmap](#19-roadmap-and-pending-work)). This README describes the app **with** them.
 
 ---
 
@@ -32,7 +33,7 @@ a clickable index.
 
 1. [The big picture](#1-the-big-picture)
 2. [How a datasheet is made](#2-how-a-datasheet-is-made)
-3. [Roles and the approval workflow](#3-roles-and-the-approval-workflow)
+3. [Roles and the review workflow](#3-roles-and-the-review-workflow)
 4. [Email notifications](#4-email-notifications)
 5. [Using the app](#5-using-the-app)
 6. [Architecture](#6-architecture)
@@ -56,9 +57,10 @@ a clickable index.
 
 Product information comes from two places: the **website's product JSONs** and the existing **Master Catalogue
 PDF**. The app merges them into one editable record per product. An **editor** corrects it in the browser with a
-live preview and **sends it for approval**. An **approver** for that product's category reviews the finished
-datasheet and either **approves** it (the app then prints the final PDF and Word files) or **requests changes** with
-comments. Everyone involved is told by **email**. Approved datasheets are merged into the Master Catalogue.
+live preview and **sends it for review** to the reviewers they pick. **Every reviewer** checks the finished
+datasheet and approves (ticking the sections they checked) or **requests changes**; once all have approved,
+**management** gives the final approval and the app prints the PDF and Word files. Everyone involved is told by
+**email**. Approved datasheets are listed on the **Dashboard** and merged into the Master Catalogue.
 
 ```mermaid
 flowchart LR
@@ -71,9 +73,9 @@ flowchart LR
     subgraph App["🛠️ Datasheet Builder"]
         R["Merged record<br/>(one per product)"]
         E["✏️ Editor edits<br/>+ live preview"]
-        S["📨 Send for approval"]
-        V{"🔍 Approver reviews"}
-        A["✅ Approve & build"]
+        S["📨 Send for review<br/>(pick reviewers)"]
+        V{"🔍 All reviewers approve"}
+        A["✅ Management:<br/>Approve & build"]
     end
 
     subgraph Out["📤 Output"]
@@ -98,10 +100,18 @@ flowchart LR
 - **Variant datasheets** (e.g. RTS04-1, RTS60 under RTSXX): created on demand from the product's variants table,
   pre-filled from each variant's row, inheriting everything else from the main product row by row, with markers
   for what each variant changes and a "needs update" flag when the main product changes.
-- **Approval workflow**: editors send for approval (one datasheet, or several of a family **together**); approvers
-  per product category and management approve or request changes (with comments per section); approvers and
-  management approve their own edits directly. The admin can turn sending for approval **off**: then editors build
-  and download datasheets themselves ([§3.13](#313-turning-send-for-approval-off)).
+- **Two-stage review** ([§3](#3-roles-and-the-review-workflow)): the editor picks the reviewers (one datasheet, or
+  several of a family **together**); **all** must approve, ticking the sections they checked, or request changes
+  (collected until everyone has answered); then **any one member of management** gives the final approval.
+  Reviewers and management can **edit during review**, one person at a time; an edit asks only the reviewers who
+  checked that section to look again. When a datasheet comes back after changes, approvals that still hold are
+  **kept**, and reviewers see **what changed next to what they asked for**. The sender or management can change
+  the reviewers; management can **approve anyway** with a reason. The admin can turn sending for review **off**
+  ([§3.16](#316-turning-send-for-review-off)).
+- **Dashboard** ([§5.11](#511-dashboard)): the landing page, open to **everyone with an @invendis.com account**:
+  every approved datasheet (variants nested), who created, reviewed and approved it, PDF / Word downloads, and the
+  Master Catalogue.
+- **History** per datasheet ([§5.12](#512-history-of-a-datasheet)): its whole story as a timeline of review rounds.
 - **Email notifications** through Microsoft 365, from a shared mailbox, with links straight to the right page.
 - **Downloads only after approval**: PDF and Word appear once a datasheet is approved; the last approved version
   stays available while a new version is being worked on.
@@ -140,7 +150,7 @@ flowchart TD
 - The **record** is a JSON document that holds everything on the page. Drafts and approved records are saved in
   `backend/work/`.
 - The page is designed once as an HTML template (`backend/templates/catalogue.html.j2`). The live preview, the
-  approver's review screen and the final PDF all use the same template, so what you see is what you get.
+  reviewers' review screen and the final PDF all use the same template, so what you see is what you get.
 - Chromium runs in a separate process (`core/pdf_worker.py`), so a slow print never blocks the web server.
 - The PDF and Word files are produced **only by Approve & build**, which only approvers and management can use.
 
@@ -173,12 +183,12 @@ stateDiagram-v2
     direction LR
     [*] --> NotStarted
     NotStarted --> Draft: first edit (autosaved)
-    Draft --> Pending: editor sends for approval
+    Draft --> Pending: editor sends for review
     Pending --> Draft: withdrawn
-    Pending --> Changes: approver requests changes
+    Pending --> Changes: reviewers or management send it back
     Changes --> Pending: editor sends again
-    Pending --> Completed: approver approves & builds
-    Draft --> Completed: approver or management approves own edits
+    Pending --> Completed: all reviewers, then management approve & build
+    Draft --> Completed: management approves its own edits
     Completed --> Reopened: Reopen for editing
     Reopened --> Pending: editor sends for approval
     Reopened --> Completed: approve again, or keep delivered version
@@ -196,7 +206,7 @@ stateDiagram-v2
 | ○ **Not started**        | grey   | Nobody has edited it yet                                          | The editor, filled from the sources                                       |
 | ● **Draft**              | amber  | Edited, not approved                                              | The editor with the saved draft                                           |
 | ● **Awaiting approval**  | orange | Sent for approval. **Nobody can edit it** until approved, sent back or withdrawn | The finished datasheet, who sent it and their note; **Review** for approvers, **Withdraw** for the sender |
-| ● **Changes requested**  | red    | An approver sent it back with comments                            | The editor with a red box listing the comments, and **!** badges on the sections to fix |
+| ● **Changes requested**  | red    | Sent back by the reviewers (all comments together) or management                            | The editor with a red box listing the comments, and **!** badges on the sections to fix |
 | ● **Completed**          | green  | Approved and built. **Locked**: never rebuilt by accident         | "Approved by X on dd-mm-yyyy hh:mm:ss IST", download buttons, _Next to do_ |
 | ● **Reopened**           | blue   | Unlocked for changes after approval                               | The editor, plus downloads of the **last approved version**               |
 
@@ -290,7 +300,7 @@ Fields show **changed · use RTSXX's** next to their label; the Sources step exp
 the product image (a variant can have its own picture).
 
 **Approval:** exactly like main products (send, review, request changes, withdraw, emails, "Approved by"), sent to
-the **main product's category** approvers, individually or **in a group** ([§3.12](#312-sending-several-datasheets-together-group-approval)).
+reviewers the editor picks, individually or **in a group** ([§3.15](#315-sending-several-datasheets-together-group-review)).
 Variants are never in the Master Catalogue.
 
 **When the main product changes**
@@ -298,7 +308,7 @@ Variants are never in the Master Catalogue.
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Ap as Approver
+    actor Ap as Management
     participant M as RTSXX (main)
     participant V as RTS04-1 (approved variant)
     Ap->>M: reopen, change description, Approve & build
@@ -314,111 +324,107 @@ the main product's current approved version would print something different, so 
 each variant has **Approve & rebuild**; the sidebar and the Variants list tag them **update**.
 
 **Batch rebuild** (Settings, after a footer or template change) re-renders approved variants too, exactly as
-approved (approval kept). Variants that need updating are skipped and named: an approver rebuilds those.
+approved (approval kept). Variants that need updating are skipped and named: management rebuilds those.
 
 ---
 
-## 3. Roles and the approval workflow
+## 3. Roles and the review workflow
 
-### 3.1 The three roles
+A datasheet goes through **two stages**: every reviewer the editor picks must approve it, then **any one member of
+management** gives the final approval, which builds the PDF and Word files.
+
+### 3.1 The roles
 
 ```mermaid
 flowchart LR
     subgraph ED["✏️ Editor<br/>marketing / sales"]
         E1["Edits datasheets,<br/>creates new products"]
-        E2["Sends for approval<br/>(can't approve)"]
+        E2["Sends for review,<br/>picking the reviewers"]
     end
-    subgraph AP["🔍 Approver<br/>hardware / support"]
-        A1["Reviews what editors send<br/>for THEIR categories"]
-        A2["Approves own edits directly,<br/>in any category"]
+    subgraph RV["🔍 Reviewers<br/>hardware, software, support…"]
+        R1["Each checks their sections,<br/>approves or asks for changes"]
+        R2["May edit it during review"]
     end
     subgraph MG["🏛️ Management"]
-        M1["Reviews anything"]
-        M2["Copied on every<br/>approval email"]
+        M1["Final approval<br/>(any one of them)"]
+        M2["Copied on every<br/>review email"]
     end
-    E2 -->|"email"| A1
+    E2 -->|"all must approve"| R1
+    R1 -->|"then"| M1
     E2 -.->|"Cc"| M2
 ```
 
-| Role           | Who                                                     | Listed in                                              | Badge (top bar) |
-| -------------- | ------------------------------------------------------- | ------------------------------------------------------ | --------------- |
-| **Editor**     | Marketing / sales: prepare and update datasheets       | Settings → **Users and approvers**, **Editor** ticked (and not an approver) | teal            |
-| **Approver**   | Hardware engineers / support: check technical accuracy | Settings → **Users and approvers**, under one or more **product categories** | purple          |
-| **Management** | Supervises the whole flow                               | Settings → **Users and approvers**, under **Management**         | navy            |
+| Role           | Who                                                                      | Set in                                                     | Badge (top bar) |
+| -------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------- | --------------- |
+| **Editor**     | Marketing / sales: prepare and update datasheets                         | Settings → **Users and approvers**, **Editor** ticked       | teal            |
+| **Reviewer**   | Product owners (hardware layout, software specifications, support…): each checks their part | Settings → **Users and approvers**, **Reviewer** ticked | purple |
+| **Management** | Final approval; supervises the whole flow                                | Settings → **Users and approvers**, **Management** ticked  | navy            |
+| **Viewer**     | Anyone else with an **@invendis.com** account                            | nothing to set (the `VIEWER_DOMAINS` server setting)       | grey            |
 
-Hover the badge for details, for example _"Approver: reviews what editors send for Router; approves own edits in
-any category"_. Approvers and management can sign in even if **Editor** isn't ticked for them.
-
-**Admin** is not an approval role: it's whoever is in the `ADMIN_EMAILS` server setting. The admin can always sign
-in and edit the editors, approvers and management in **Settings → Users and approvers**, whatever the lists say, so nobody can lock
-everyone out ([§3.3](#33-users-approvers-and-the-admin)). An admin who is otherwise an editor has a dark **Admin**
-badge instead of Editor; an admin who is also an approver or in management keeps that badge.
+- A **reviewer** can also create and edit datasheets; their own datasheets go through review like an editor's.
+  An editor is normally not a reviewer (Settings still allows both).
+- **Only management builds directly** (Approve & build on their own edits, without a review).
+- A **viewer** sees only the **Dashboard**: approved datasheets and the Master Catalogue, to view and download
+  ([§5.11](#511-dashboard)). Every other page and API route is for the people added in Settings, and the server
+  enforces it.
+- **Admin** is not a review role: it's whoever is in the `ADMIN_EMAILS` server setting. The admin can always sign in
+  and change **Settings → Users and approvers**, whatever the lists say, so nobody can lock everyone out; the admin
+  alone sees **Settings → Approval workflow** and **Settings → Email**. An admin who is otherwise an editor has a dark
+  **Admin** badge.
 
 ### 3.2 Who can do what
 
-| Action                                          | Editor | Approver                     | Management |
-| ----------------------------------------------- | :----: | :--------------------------: | :--------: |
-| Edit, reopen, create products                   | ✅     | ✅                           | ✅         |
-| **Send for approval**                           | ✅     | (not needed)                 | (not needed) |
-| **Approve & build** own edits                   | ❌     | ✅ any category              | ✅         |
-| **Review** (approve / request changes) a submission | ❌ | ✅ only **their** categories | ✅ all     |
-| **Withdraw** a submission                       | ✅ own | ❌                           | ✅         |
-| Download approved PDF / Word                    | ✅     | ✅                           | ✅         |
-| Build / download the Master Catalogue           | ✅     | ✅                           | ✅         |
-| Settings → **Users and approvers** (edit the lists) | ❌ | ❌                           | ✅ (and the admin) |
-| Settings → **Email** card                       | ❌     | ❌                           | ❌ (the admin only) |
-| Settings → **Approval workflow** (on / off)     | ❌     | ❌                           | ❌ (the admin only) |
+| Action                                                    | Editor | Reviewer                         | Management                 | Viewer |
+| --------------------------------------------------------- | :----: | :------------------------------: | :------------------------: | :----: |
+| Dashboard: view and download approved datasheets, Master  | ✅     | ✅                               | ✅                         | ✅     |
+| Edit, reopen, create products                             | ✅     | ✅                               | ✅                         | ❌     |
+| **Send for review** (picking reviewers)                   | ✅     | ✅ (not to themselves)           | (builds directly)          | ❌     |
+| **Approve as a reviewer** / request changes               | ❌     | ✅ when picked                   | request changes any time   | ❌     |
+| **Edit a datasheet while it is being reviewed**           | ❌     | ✅ when picked                   | ✅                         | ❌     |
+| **Final approval** (Approve & build) once all approved    | ❌     | ❌                               | ✅ any one                 | ❌     |
+| **Approve anyway** (before every reviewer has, with a reason) | ❌ | ❌                               | ✅                         | ❌     |
+| **Change the reviewers** of a waiting datasheet           | ✅ own | ✅ own                           | ✅                         | ❌     |
+| **Withdraw** a submission                                 | ✅ own | ✅ own                           | ✅                         | ❌     |
+| Build / download the Master Catalogue                     | ✅     | ✅                               | ✅                         | download |
+| Settings → **Users and approvers**                        | ❌     | ❌                               | ✅ (and the admin)         | ❌     |
+| Settings → **Approval workflow**, **Email**               | ❌     | ❌                               | ❌ (the admin only)        | ❌     |
 
-With the approval workflow turned **off**, editors also **build** (and so download) their own datasheets, and
-nobody sends anything for approval ([§3.13](#313-turning-send-for-approval-off)).
+With the approval workflow turned **off**, everyone except management **builds** their own datasheets, and nothing
+is sent for review ([§3.16](#316-turning-send-for-review-off)). The server enforces every rule: a button that isn't
+shown can't be called directly either.
 
-The server enforces every rule (a button that isn't shown can't be called directly either).
+### 3.3 Users, reviewers and the admin
 
-### 3.3 Users, approvers and the admin
+**Settings → Users and approvers** (admin and management only) is a table with one row per person (email):
 
-**Settings → Users and approvers** (admin and management only) is a table with one row per person (email) and
-these columns:
+| Column     | A tick means                                                                    | Saved in                 |
+| ---------- | ------------------------------------------------------------------------------- | ------------------------ |
+| Admin      | the admin. **Read-only**: set on the server by `ADMIN_EMAILS`                    | `catalogue.conf`         |
+| Editor     | may sign in, edit datasheets and send them for review                           | `work/allowed_users.txt` |
+| Reviewer   | can be picked by an editor to review a datasheet (and may edit datasheets)      | `work/approvers.txt`     |
+| Management | gives the final approval (any one of them); copied on every review email        | `work/approvers.txt`     |
 
-| Column           | A tick means                                                                       | Saved in                 |
-| ---------------- | ---------------------------------------------------------------------------------- | ------------------------ |
-| Admin            | the admin. **Read-only**: set on the server by `ADMIN_EMAILS`                       | `catalogue.conf`         |
-| Editor           | may sign in, edit datasheets and send them for approval                            | `work/allowed_users.txt` |
-| Management       | approves any product, copied on every approval email                               | `work/approvers.txt`     |
-| one per category | approves that category's products (nobody ticked: management approves)             | `work/approvers.txt`     |
+To add someone, type their email in **Add a person**, tick what they do, then **Save**. A person with no tick can't
+use anything but the Dashboard (if their email is on `VIEWER_DOMAINS`). It applies at once (people see their new role
+when they refresh), and every change is in the audit log as _Changed the users and approvers_. Two safeguards: a
+management member can't remove **themselves** from Management, and the admin always has access.
 
-To add someone, type their email in **Add a person** (Enter or the button), then tick what they do. To take
-someone's access away, untick everything or click the bin at the end of their row: a person with no tick can't sign
-in. The bottom row counts each column (_mgmt_ means nobody is ticked, so management approves it). Then **Save**. It
-applies at once (people see their new role when they refresh), and every change is in the audit log as _Changed
-the users and approvers_ with what was added and removed. Two safeguards:
+| Setting   | Your PC                                                                         | Server                                                       |
+| --------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Admin     | `ADMIN_EMAILS=` in `backend/.env`                                               | `ADMIN_EMAILS=` in `/etc/catalogue-builder/catalogue.conf`, then `sudo catalogue-deploy` |
+| The lists | `backend/work/allowed_users.txt` and `backend/work/approvers.txt` (not in git)  | the same files in `/opt/catalogue-builder/app/backend/work/` (never replaced by a deploy; in the nightly backup) |
 
-- A management member can't remove **themselves** from Management (they would lose the page). Another member or
-  the admin can.
-- The **admin** (`ADMIN_EMAILS`) always has access, even if Management is emptied by mistake.
-
-| Setting        | Your PC                                              | Server                                                       |
-| -------------- | ---------------------------------------------------- | ------------------------------------------------------------ |
-| Admin          | `ADMIN_EMAILS=` in `backend/.env`                    | `ADMIN_EMAILS=` in `/etc/catalogue-builder/catalogue.conf`, then `sudo catalogue-deploy` |
-| The lists      | `backend/work/allowed_users.txt` and `backend/work/approvers.txt` (not in git) | the same files in `/opt/catalogue-builder/app/backend/work/` (never replaced by a deploy; in the nightly backup) |
-
-They all stay out of git because the repository is public. Files from before are copied over once: locally
-`backend/allowed_users.txt` and `backend/approvers.txt` the first time the backend starts; on the server
-`/etc/catalogue-builder/allowed_users.txt` by the next deploy (the old file is kept, marked _NOT USED ANY MORE_).
-The files can still be edited by hand. The editors file is one email per line; the approvers file is saved in this
-format:
+They stay out of git because the repository is public. The editors file is one email per line; the approvers file
+is two lines:
 
 ```text
-# Category: email, email, ...     (category = the product's category in the app; capitals don't matter)
-Router:              first.approver@example.com, second.approver@example.com
-Intel Based Devices: third.approver@example.com
-Energy Meter:        second.approver@example.com, fourth.approver@example.com
-Management:          first.manager@example.com, second.manager@example.com
+Reviewers:  first.reviewer@example.com, second.reviewer@example.com
+Management: first.manager@example.com, second.manager@example.com
 ```
 
-- Categories in the app: **Gateway, Router, Switch, Intel Based Devices, Energy Meter, Outdoor Unit, PCB, Other**.
-- A person can be listed under several categories. A category with **nobody listed is approved by management**.
-- **One approval is enough.** Changes apply immediately, with no restart (the file is re-read when it changes).
-- The rows on the page are the categories from `config.yaml` and the products, so a new category appears by itself.
+An older file with one line per product category (`Router: a@…, b@…`, from before the two-stage review) still
+works: everyone on those lines is a reviewer, and the next **Save** writes the two-line form. Nobody has to re-enter
+the lists.
 
 ### 3.4 The whole flow, end to end
 
@@ -427,206 +433,228 @@ sequenceDiagram
     autonumber
     actor Ed as ✏️ Editor
     participant App as Datasheet Builder
-    actor Ap as 🔍 Approver (category)
+    actor R1 as 🔍 Reviewer 1
+    actor R2 as 🔍 Reviewer 2
     actor Mg as 🏛️ Management
 
-    Ed->>App: edit datasheet (autosaved as a draft)
-    Ed->>App: Send for approval (+ optional note)
-    App->>App: status → Awaiting approval, editing locked
-    App-->>Ap: ✉️ "Approval needed" (link to the review screen)
-    App-->>Mg: ✉️ Cc
-    App-->>Ed: ✉️ Cc (own copy)
-    Ap->>App: open link → sign in → review screen
-    alt approve
-        Ap->>App: Approve & build
-        App->>App: build PDF + Word, lock, record "Approved by" (IST)
-        App-->>Ed: ✉️ "Approved" (link to download)
-        App-->>Mg: ✉️ Cc
-    else request changes
-        Ap->>App: comments (general + per section)
-        App->>App: status → Changes requested, editable again
-        App-->>Ed: ✉️ "Changes requested" with every comment
-        App-->>Mg: ✉️ Cc
-        Ed->>App: fix, then Send for approval again
-    end
-    Note over App: Every step is written to the audit log
+    Ed->>App: Send for review, picking Reviewer 1 and 2 (+ note)
+    App-->>R1: ✉️ "Review needed"
+    App-->>R2: ✉️ "Review needed" (management and the editor in Cc)
+    R1->>App: Approve, ticking the sections checked (Header, Hardware)
+    R2->>App: Request changes (Software: "OS name is wrong")
+    App->>App: everyone has answered, someone asked for changes
+    App-->>Ed: ✉️ "Changes requested" with ALL the comments
+    Ed->>App: fix Software, Send for review again
+    App->>App: Reviewer 1's sections unchanged: approval kept
+    App-->>R2: ✉️ "Review needed" + what changed next to what was asked
+    R2->>App: Approve (Software)
+    App->>App: every reviewer approved: stage 2
+    App-->>Mg: ✉️ "Final approval needed" (who checked what)
+    Mg->>App: Approve & build
+    App->>App: build PDF + Word, lock, "Approved by" (IST)
+    App-->>Ed: ✉️ "Approved" (reviewers and management in Cc)
+    Note over App: Every step is in the audit log and on the datasheet's History page
 ```
 
-### 3.5 Sending for approval (editor)
+The rules behind it:
 
-At the top of the preview, editors see a note box and **Send for approval**, with the list of approvers who will
-receive it. Unresolved source differences must be settled first. Once sent:
+- **All picked reviewers must approve**; then it moves to management **automatically**, and **any one** management
+  member gives the final approval.
+- A reviewer who **requests changes** doesn't stop the others: their comments wait until every reviewer has
+  answered, then the editor gets **all the comments in one email**. Management can send it back at any stage, at
+  once.
+- **Nobody reviews their own datasheet** (the sender can't be picked).
 
-- the product shows **Awaiting approval ⏳** and **nobody can edit it** (not even by autosave);
-- the page shows the finished datasheet, who sent it and when, the note, and the approvers;
-- if an earlier version was approved, its PDF/Word stay downloadable ("Last approved version …").
+### 3.5 Sending for review
+
+The editor's right-hand panel has one button, **Send for review…** (and, for a family, _Send several … together…_).
+It opens a dialog:
+
+- **Reviewers**: type part of a name or email; matching reviewers (people ticked **Reviewer** in Settings) are
+  listed; pick one or more. Picked reviewers show as pills below the box, each with **×** to remove. At least one
+  is needed; the sender is never offered.
+- A **note** for the reviewers, then **Send for review**. Management is copied on the emails.
+- Sent back before? The same reviewers are pre-filled, each pill saying what will happen
+  ([§3.9](#39-sending-again-approvals-that-still-hold)).
+
+Once sent, the datasheet shows **Awaiting approval ⏳** with the review progress (§3.7). The sender can't edit it
+any more (they withdraw it to do so); its reviewers and management can ([§3.10](#310-editing-during-review-one-person-at-a-time)).
+If an earlier version was approved, its PDF/Word stay downloadable meanwhile.
 
 ### 3.6 The Awaiting approval tab
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ Awaiting approval                                                        │
-│ ┌──────────────────────────────────────────────────────────────────────┐ │
-│ │ Waiting for your approval (2)    Products in Router, oldest first    │ │
-│ │  RVXX   [Awaiting approval ⏳]                            [Review]   │ │
-│ │  Router · sent by Priya Nair · 24-12-2026 15:42:10 IST               │ │
-│ │  "Updated the cellular module and the ordering table."               │ │
-│ │  ─────────────────────────────────────────────────────────────────── │ │
-│ │  RTXX   [Awaiting approval ⏳]                            [Review]   │ │
+│ ┌ Waiting for you (2) ─────────────────────────────────────────────────┐ │
+│ │  RVXX  [Awaiting approval ⏳]                              [Review]  │ │
+│ │  Router · sent by Priya Nair · 24-12-2026 15:42:10 IST · History     │ │
+│ │  With the reviewers: 1 of 2 approved                                 │ │
 │ └──────────────────────────────────────────────────────────────────────┘ │
-│ ┌──────────────────────────────────────────────────────────────────────┐ │
-│ │ Sent by you (1)                                                      │ │
+│ ┌ With the reviewers (3)      (management only) ───────────────────────┐ │
+│ └──────────────────────────────────────────────────────────────────────┘ │
+│ ┌ Sent by you (1) ─────────────────────────────────────────────────────┐ │
 │ │  IAXX-X [Changes requested]                     [Make the changes]   │ │
 │ └──────────────────────────────────────────────────────────────────────┘ │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Approvers** see what waits in their categories; **management** sees everything; **everyone** sees what they sent.
-- The tab shows a red **count of what needs your action** (to review, or sent back to you).
-- When nothing is left: _"All done: nothing is waiting for your approval"_ with a link back to Products.
+- **Waiting for you**: for a reviewer, what was sent to them and they haven't answered; for management, what every
+  reviewer has approved (ready for the final approval).
+- **With the reviewers** (management only): still being reviewed, so management can see what's coming or send one
+  back early.
+- **Sent by you**: what you sent, still waiting or sent back. Each row says where it stands
+  (_With the reviewers: 1 of 2 approved_ / _waiting for management_) and links to its **History**.
+- The tab shows a red **count of what needs your action**.
 
 ### 3.7 The review screen
 
-**Review** (from the tab, from the product page, or from the email link `#/review/<product>`) opens **one product
-on its own**: the product list is hidden, the finished datasheet is shown large, and _← Back to awaiting approval_
-is at the top. The tabs stay available.
+**Review** (from the tab, the product page, or an email link `#/review/<product>`) opens one datasheet with the
+finished page large on the right. On the left:
 
-```
-┌─ ← Back to awaiting approval ──────────────┬──────────────────────────────┐
-│ RVXX  [Awaiting approval]                  │                              │
-│ ┌ Sent for approval ─────────────────────┐ │                              │
-│ │ by Priya Nair · 24-12-2026 15:42 IST   │ │      THE FINISHED            │
-│ │ "Updated the cellular module …"        │ │      DATASHEET               │
-│ └────────────────────────────────────────┘ │      (exactly what will      │
-│ ┌ Approve ───────────────────────────────┐ │       be printed)            │
-│ │ ☐ I have reviewed this datasheet       │ │                              │
-│ │ [ Approve & build ]                    │ │                              │
-│ └────────────────────────────────────────┘ │                              │
-│ ┌ Request changes ───────────────────────┐ │                              │
-│ │ [ General comment …                  ] │ │                              │
-│ │ Hardware ✕ [ RAM is 512 MB on base … ] │ │                              │
-│ │ Comment on a section: +Header +Tiles … │ │                              │
-│ │ [ Request changes ]                    │ │                              │
-│ └────────────────────────────────────────┘ │                              │
-└────────────────────────────────────────────┴──────────────────────────────┘
-```
+- **Sent for review**: who sent it, when, the note, and the **progress**: a _1 · Reviewers → 2 · Management_ strip
+  and one line per reviewer (approved, with the sections they checked and their comment; asked for changes; or
+  hasn't answered yet), plus _Edited during review: Raj Kumar: Hardware_.
+- **Edit this datasheet** (its reviewers and management) and **Change reviewers** (the sender and management).
+- **What changed since it was sent back**, when it comes back after changes ([§3.9](#39-sending-again-approvals-that-still-hold)).
+- **Approve as a reviewer** (a picked reviewer who hasn't answered): tick the **sections you checked** (at least
+  one; _All sections_ ticks them all), add an optional comment, **Approve**. This builds nothing. The last
+  reviewer's approval moves it to management.
+- **Final approval** (management, once every reviewer approved): tick _I have checked this datasheet_, then
+  **Approve & build**: builds the PDF and Word files and locks it.
+- **Approve anyway** (management, while reviewers haven't all approved; [§3.11](#311-changing-the-reviewers-and-approve-anyway)).
+- **Request changes**: a general comment and/or one per section. A reviewer's comments wait for the other
+  reviewers; management's go back to the editor at once.
 
-- **Approve & build** builds the files, locks the datasheet and returns to the list (next item).
-- **Request changes** needs at least one comment: a general one and/or one per section (Header, Tiles &
-  highlights, Hardware, Software, Ordering, Physical & use cases, Compliance, Footer, Page layout). It asks for
-  confirmation, then returns to the list.
-- If the product is no longer waiting (approved, withdrawn or sent back by someone else), or isn't in your
-  categories, the screen says so and offers to open the product instead.
+If there's nothing for you to do (you already approved, it moved on, it was withdrawn), the screen says where it
+stands and offers to open the product.
 
 ### 3.8 Changes requested (what the editor sees)
 
-The product turns **red (Changes requested)** and counts under **To do**. Above the editor:
+The product turns **red (Changes requested)** and counts under **To do**. Above the editor, every comment, per
+section (each starting with the reviewer's name when several reviewers commented); clicking a section opens that
+step. Editing works again, and the button reads **Send for review again…**.
+
+### 3.9 Sending again: approvals that still hold
+
+When a datasheet is sent again after changes, reviewers don't have to re-check what nobody touched:
+
+| Reviewer last time                                     | This time                                                         |
+| ------------------------------------------------------ | ----------------------------------------------------------------- |
+| Approved, and **none of the sections they checked changed** | **Approval kept**: not asked again, not emailed                |
+| Approved, but **a section they checked changed**       | Asked again; the email and the screen say which section changed   |
+| Asked for changes                                      | Asked again, to check the fix                                     |
+
+- The app keeps a fingerprint of each section of what each reviewer approved, and compares it with what is sent.
+- In the dialog, each pill says what will happen (_approval kept: nothing they checked changed_ / _checks your
+  changes_ / _reviews again: Hardware changed_). **Ask everyone to review again** (unticked by default) asks them
+  all.
+- If **everyone's** approval still holds (e.g. management sent it back for something no reviewer checked), it goes
+  **straight to management**.
+
+**What changed since it was sent back.** Whenever a datasheet goes back to the editor, the app saves a copy of it
+as it was then (`work/review_versions/`). When it comes back, the review screen shows, **per section**, what was
+asked next to exactly what changed, before → after:
 
 ```
-┌───────────────────────────────────────────────────────────────────┐
-│ 💬 Changes requested by Rahul Menon · 24-12-2026 16:05:33 IST     │
-│ Mostly fine, two corrections.                                     │
-│ ┌──────────────┬────────────────────────────────────────────────┐ │
-│ │ Hardware     │ RAM is 512 MB on the base model.               │ │  ← click = go to that step
-│ │ Ordering     │ Add the -W suffix for the Wi-Fi variant.       │ │
-│ └──────────────┴────────────────────────────────────────────────┘ │
-│ Make the changes, then send it for approval again.               │
-└───────────────────────────────────────────────────────────────────┘
- Steps: 1 Sources · 2 Header · 3 Tiles · 4 Hardware (!) · … · 6 Ordering (!) · …
+┌ What changed since it was sent back ──────────────────────────────────────┐
+│ ⚠ Asked, but nothing changed in: Hardware                                  │
+│ Software   [asked and changed]                                             │
+│   Asked: OS name should say OpenWRT 23                                     │
+│   Software table · Operating System   ~~OpenWRT-based Linux OS~~ → OpenWRT 23 │
+│ Hardware   [asked, not changed]   Asked: RAM is 2 GB                       │
+│ Tiles      [also changed (not asked)]   tile 1 · value  ~~Single~~ → Dual   │
+└────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Editing works again; the button reads **Send for approval again**. Old comments are kept in the audit log.
+Table rows changed, added, removed, shown or hidden; texts reworded; tiles, highlights, use cases, compliance marks,
+ordering rows; a replaced image. The review email carries the same summary per section.
 
-### 3.9 Withdrawing
+### 3.10 Editing during review, one person at a time
 
-While a product is **Awaiting approval**, the person who sent it, or management, can **Withdraw** it. It becomes an
-editable draft again, and the approvers get a "No longer needs approval" email so they don't open an old link.
+- A datasheet being reviewed can be edited by **its picked reviewers and management** (once it is with management:
+  management only). **Edit this datasheet** opens the normal editor; the right-hand panel then offers **Done
+  editing** / **Done: back to the review**.
+- Each person's edited sections are recorded (_Edited during review_ on the review screen and in History).
+- If someone changes a section another reviewer had **already approved**, that reviewer goes back to _hasn't
+  answered_ ("Changed since they checked it (by Raj Kumar): Header") and gets a **Check again** email. Your own
+  edits never reset your own approval; edits to sections nobody checked reset nothing. A change at the management
+  stage to a section a reviewer checked sends it back to that reviewer first.
+- **One person edits at a time, on every datasheet**: whoever saves a change first holds it; anyone else who opens
+  it sees **"Being edited by X, since …"** and the latest saved version, read-only, and can edit again when X is done
+  (the page checks every 20 seconds). The hold ends when X leaves the page, or 2 minutes after their page stops
+  checking in. Management and the admin can **Take over editing** (logged).
 
-### 3.10 Downloads only after approval
+### 3.11 Changing the reviewers, and Approve anyway
+
+**Change reviewers** (the sender, or management) opens the same picker with the current reviewers and their status.
+Someone added is emailed _Review needed_ (and if it was already with management, it goes back to the reviewers);
+someone taken off is told _No longer needs your review_. At least one reviewer stays. If everyone left has approved,
+it moves to management at once.
+
+**Approve anyway** (management, while not every reviewer has approved) needs a **reason**. It builds the PDF and Word
+files like Approve & build; the audit log and the _Approved_ email name who hadn't approved yet and why.
+
+### 3.12 Withdrawing
+
+While it waits, the person who sent it, or management, can **Withdraw** it. It becomes an editable draft again, and
+the reviewers get a _No longer needs approval_ email.
+
+### 3.13 Downloads only after approval
 
 ```mermaid
 flowchart LR
     D["Draft / Awaiting approval /<br/>Changes requested<br/>(never approved)"] -->|"no PDF/Word yet"| N["🔒 'Downloads become available<br/>once it's approved'"]
-    C["Completed"] --> Y["⬇️ Download PDF · Download Word"]
+    C["Completed"] --> Y["⬇️ Download PDF · Download Word<br/>(also on the Dashboard)"]
     R["Reopened / waiting again<br/>(approved before)"] --> L["⬇️ Last approved version<br/>(until the new one is approved)"]
 ```
 
-- Files exist only after **Approve & build**, so there is nothing to download before the first approval.
+- Files exist only after the final approval, so there is nothing to download before.
 - Reopening never deletes the approved files; they are replaced only when the new version is approved.
 - Datasheet files can't be fetched any other way: the general file route (`/api/file`) serves images only.
 - Limit: the on-screen preview can't be protected against screenshots.
 
-### 3.11 "Approved by" and IST times
+### 3.14 "Approved by" and IST times
 
-A completed product shows:
-
-> **Approved by Rahul Menon**
-> **on 24-12-2026 19:25:03 IST**
-> Sent for approval by Priya Nair · Approved and built in this app
+A completed product shows **Approved by Rahul Menon on 24-12-2026 19:25:03 IST** and who sent it.
 
 - **Every time in the app is dd-mm-yyyy hh:mm:ss IST**, whatever time zone the viewer's PC or the server uses.
 - New times are stored with their time zone (for example `2026-12-24T19:25:03+05:30`); older times without one were
-  made in India and are read as IST.
-- Products approved before approvals were recorded take the approver from the audit log when it has one; otherwise
-  they show _"Completed 12-11-2026 12:05:25 IST · Approved and built in this app"_.
-- A rebuild after a shared-settings change (footer, template) keeps the original approval and notes when the files
-  were last built.
+  made in India and are read as IST. (The audit log stores UTC; it is shown in IST.)
+- A rebuild after a shared-settings change (footer, template) keeps the original approval.
 
-### 3.12 Sending several datasheets together (group approval)
+### 3.15 Sending several datasheets together (group review)
 
-An editor can send several datasheets of **one family** (the main product and/or its variants) in **one request**;
-plain **Send for approval** still sends just one.
+An editor can send several datasheets of **one family** (the main product and/or its variants) in **one request**,
+with the same reviewers for all.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Ed as ✏️ Editor
-    participant App as Datasheet Builder
-    actor Ap as 🔍 Approver
-    Ed->>App: "Send several RTXX datasheets together…": tick RT04-1, RT04-2, RT05-1 + note
-    App->>App: all checked first (all or nothing), then each one waits, locked
-    App-->>Ap: ✉️ ONE email "Approval needed: 3 datasheets (RTXX)" → #/review-group/…
-    Ap->>App: group review: a tab per datasheet, finished page in the preview
-    alt per datasheet
-        Ap->>App: Approve & build RT04-1 · Request changes to RT04-2 (comments)
-    else the rest at once
-        Ap->>App: Approve all remaining (background job, progress bar)
-    end
-    App-->>Ed: ✉️ ONE summary "Approval result: RTXX (2 approved, 1 need changes)" with the comments
-```
+- **Sending:** _Send several … together…_: tick the datasheets, pick the reviewers, a note. If any one can't be sent,
+  none is.
+- **Reviewing:** one email; the group review screen has a tab per datasheet. A reviewer approves each one (ticking
+  sections) or uses **Approve all N as a reviewer** with the sections ticked; requests changes per datasheet.
+- **Final approval:** management gets **one** _Final approval needed_ email once every datasheet of the group is
+  approved by its reviewers, then **Approve & build all remaining** (a background job with progress) or one by one.
+- **Emails:** one _Review needed_ for the group and one summary to the editor when every datasheet is decided.
+- Changing reviewers and Approve anyway work per datasheet (from its own page or review screen).
 
-- **Sending:** a list of the family; completed or already-waiting datasheets are greyed out; **Select all**, a note,
-  **Send N for approval**. If any one can't be sent, none is sent.
-- **Awaiting approval:** the group is **one row** ("RTXX family · 3 datasheets sent together") with each
-  datasheet's state; **Review** opens the group review screen.
-- **Group review screen:** tabs per datasheet (Awaiting approval / Approved / Changes requested / Withdrawn), the
-  selected one's page with zoom, **Approve & build** or **Request changes** per datasheet, **Approve all
-  remaining**, and **Withdraw all** (the sender or management).
-- **Emails:** one "Approval needed" email for the group and one summary when every datasheet is decided; no
-  per-datasheet emails. Withdrawing the group sends one "No longer needs approval" email.
-- A datasheet waiting in a group links to the group; the sender can still withdraw just that one.
+### 3.16 Turning send for review off
 
-### 3.13 Turning send for approval off
+**Settings → Approval workflow** (the admin only) has one button: **Turn off** / **Turn on**, with a confirmation,
+applied at once, logged as _Turned send for approval on/off_.
 
-**Settings → Approval workflow** (the admin only) has one button: **Turn off** / **Turn on**. It asks for
-confirmation, applies at once (people see it when they open or refresh a datasheet), and is in the audit log as
-_Turned send for approval on/off_, with who and when.
+| Workflow         | Editors and reviewers                                                                   | Management                 |
+| ---------------- | --------------------------------------------------------------------------------------- | -------------------------- |
+| **On** (default) | **Send for review**; PDF and Word only after the final approval                         | Approve & build, as above  |
+| **Off**          | **Build PDF & Word** (tick _I have checked this datasheet_), then download at once      | Approve & build            |
 
-| Workflow           | Editor                                                                                     | Approvers and management   |
-| ------------------ | ------------------------------------------------------------------------------------------ | -------------------------- |
-| **On** (default)   | **Send for approval**; PDF and Word only after an approver or management approves         | Approve & build, review    |
-| **Off**            | **Build PDF & Word** (tick _I have checked this datasheet_), then download at once         | Approve & build, as before |
+While it is off, sending for review is hidden and refused by the server; datasheets **already waiting** stay with
+their reviewers; no review emails. Saved in `work/workflow.json` (not in git); without that file it is **on**.
 
-While it is off:
+### 3.17 Requests sent before the two-stage review
 
-- **Send for approval** and **Send several … together** are hidden, and the server refuses them.
-- Datasheets **already waiting** for approval stay waiting: their approvers can still approve them (as before), or
-  the editor withdraws one and builds it.
-- No approval emails, as nothing is sent for approval. The datasheet shows _Approved by_ the person who built it.
-- The **Master Catalogue** uses every built datasheet, as usual.
-
-Turning it back on changes nothing that was built; from then on editors send for approval again. The setting is
-saved in `work/workflow.json` (not in git; a deploy never replaces it). Without that file it is **on**.
+Datasheets that were already waiting when the two-stage review was installed keep the **old rule**: any one of the
+approvers they were sent to (their category's approvers), or management, approves or sends them back. Everything
+sent afterwards follows the two stages above.
 
 ---
 
@@ -643,16 +671,20 @@ saved in `work/workflow.json` (not in git; a deploy never replaces it). Without 
 
 | When                                  | Label (colour)            | To                                               | Cc                                 | Button opens                      |
 | ------------------------------------- | ------------------------- | ------------------------------------------------ | ---------------------------------- | --------------------------------- |
-| An editor **sends for approval**      | ACTION NEEDED (orange)    | The category's approvers (management if none)    | Management + the editor(s)         | **That product's review screen**  |
-| An approver **approves** a submission | APPROVED (green)          | The editor who sent it                           | Management + other editor(s)       | The product, to download          |
-| An approver **requests changes**      | CHANGES REQUESTED (red)   | The editor who sent it                           | Management + other editor(s)       | The product, with the comments    |
-| A submission is **withdrawn**         | WITHDRAWN (grey)          | The category's approvers                         | Management + the editor(s)         | Awaiting approval                 |
+| An editor **sends for review**        | ACTION NEEDED (orange)    | The picked reviewers (minus approvals kept), with what changed since it was sent back | Management + the editor(s) | **That product's review screen** |
+| **Every reviewer approved**           | FINAL APPROVAL NEEDED (orange) | Management                                  | The reviewers + the editor(s)      | The review screen                 |
+| Management gives the **final approval** | APPROVED (green)        | The editor who sent it (incl. _Approve anyway_ and its reason) | Management + reviewers + other editor(s) | The product, to download |
+| **Changes requested** (all reviewers answered, or management) | CHANGES REQUESTED (red) | The editor who sent it, with every comment | Management + reviewers + other editor(s) | The product, with the comments |
+| Someone **edited a section a reviewer had approved** | CHECK AGAIN (orange) | That reviewer                          | Management + the sender            | The review screen                 |
+| A reviewer is **added** / **taken off** | ACTION NEEDED / NO LONGER NEEDED | Them                                  | Management + the sender (added)    | The review screen / Awaiting approval |
+| A submission is **withdrawn**         | WITHDRAWN (grey)          | Its reviewers                                    | Management + the editor(s)         | Awaiting approval                 |
 
 - **"The editor(s)"** = whoever sent it, plus anyone else who edited that version since it was last approved
   (from the audit log).
 - Duplicates are removed, and nobody is emailed about their own action (except the editor's own copy).
-- **No email** when an approver or management approves their **own** edits: nobody is waiting, and the audit log
-  records it.
+- **No email** when management builds its **own** edits directly: nobody is waiting, and the audit log records
+  it. A reviewer's approval on its own sends no email (only the last one, which moves it to management).
+- A group sent together gets **one** _Review needed_, **one** _Final approval needed_ and **one** summary.
 - The links work even when the reader isn't signed in: they sign in with Microsoft and land on the right page.
 
 ### 4.2 How an email is delivered
@@ -680,7 +712,7 @@ flowchart LR
 Branded, table-based HTML that renders properly in Outlook desktop, Outlook on the web and phone mail apps: the
 **official Invendis logo** (sent inside the email as an inline image, so Outlook shows it without "Download
 pictures"), a coloured status label, the product in its own panel, a details list, the editor's note as a quote,
-the approver's comments in a red "What to change" panel, a rounded button (also in Outlook desktop), inbox preview
+the reviewers' comments in a red "What to change" panel, a rounded button (also in Outlook desktop), inbox preview
 text, and a footer saying why the reader received it. Every email also has a plain-text version.
 
 ### 4.4 Modes and settings
@@ -730,7 +762,9 @@ restart, and use **Send a test email to me**.
 
 ```mermaid
 flowchart TD
-    L["Sign in with Microsoft"] --> H["Products<br/>(sidebar + editor)"]
+    L["Sign in with Microsoft"] --> DB["Dashboard<br/>(landing page; viewers see only this)"]
+    DB --> H["Products<br/>(sidebar + editor)"]
+    DB --> HI["History<br/>(one datasheet)"]
     EM["✉️ Link in an email"] --> L
     H --> AW["Awaiting approval<br/>(what waits for you)"]
     AW --> RV["Review screen<br/>(one product)"]
@@ -743,12 +777,12 @@ flowchart TD
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Invendis │ Products · Awaiting approval (2) · Master Catalogue · Settings · Audit log │ [+ New product] AR [Approver] Sign out │
+│ Invendis │ Dashboard · Products · Awaiting approval (2) · Master Catalogue · Settings · Audit log │ [+ New product] AR [Reviewer] Sign out │
 ├───────────────────────┬───────────────────────────────────────────────────────────────────────┤
 │ 🔍 Search             │  RVXX [Draft]                                         Draft saved ✓   │
 │ All·To do·Awaiting·…  │ ┌──────────────────────────────┐  ┌──────────────────────────────────┐ │
-│ ▓▓▓▓▓▓▓▓░░ 41/53      │ │ 1 Sources  2 Header  3 Tiles │  │ Note for the approver [        ] │ │
-│                       │ │ 4 Hardware 5 Software ...    │  │ Approvers: …     [Send for approval] │
+│ ▓▓▓▓▓▓▓▓░░ 41/53      │ │ 1 Sources  2 Header  3 Tiles │  │ Send several … together…         │ │
+│                       │ │ 4 Hardware 5 Software ...    │  │              [Send for review…]  │ │
 │ ROUTER                │ │                              │  ├──────────────────────────────────┤ │
 │  ● RVXX               │ │   form for the current step  │  │        LIVE PREVIEW              │ │
 │  ● RTXX               │ │                              │  │  (the real A4 page, updated as   │ │
@@ -758,8 +792,9 @@ flowchart TD
 
 ### 5.2 Top bar
 
-- Tabs: **Products · Awaiting approval** (with a red count) **· Master Catalogue · Settings · Audit log**, then
-  **+ New product**, your avatar, your **role badge** and **Sign out**.
+- Tabs: **Dashboard · Products · Awaiting approval** (with a red count) **· Master Catalogue · Settings · Audit
+  log**, then **+ New product**, your avatar, your **role badge** and **Sign out**. A viewer sees only **Dashboard**,
+  the grey **Viewer** badge and Sign out.
 - On narrower screens it tightens in stages so it never runs off the right edge: name and email move into the
   avatar's tooltip (the role badge stays), spacing and text size shrink but **every tab keeps its name**, and only
   below 1150 px do the other tabs collapse to icons.
@@ -831,7 +866,7 @@ deleted; website products can't.
 - **Completed products**: scan the output folder again, or mark products completed by hand.
 - **Batch rebuild** of completed products **and approved variant datasheets** (for example after a template or
   footer change), from their approved records. Approvals are kept. Variants whose main product changed since are
-  skipped and named (an approver rebuilds them).
+  skipped and named (management rebuilds them).
 - **Shared footer**: company details and QR code on every page, plus _rebuild completed products now_.
 - **Logo library**: upload or delete logos for tiles, badges and compliance marks.
 - **Email** (the admin only): see [§4.4](#44-modes-and-settings).
@@ -865,6 +900,47 @@ Every preview (editor, review screen, group review) has a small toolbar at its b
 Awaiting approval, Master Catalogue, Settings and Audit log use the window's width (24 px margins; at most 1680 px
 wide on very large screens). No page scrolls sideways at 1920, 1440, 1280, 1100 or 900 px; on narrower windows the
 audit log wraps dates and long email addresses instead.
+
+### 5.11 Dashboard
+
+The **landing page** for everyone (`#/`), and the **only** page for viewers (anyone with an @invendis.com account who
+isn't added in Settings, [§9](#9-sign-in-and-access-control)). It is the repository of finished datasheets:
+
+```
+┌ Datasheets ───────────────────────────────────────────────────────────────────────────────────┐
+│ 📖 Master Catalogue · 53 products · 55 pages · built 19-12-2026 18:09 IST   [⬇ Download PDF]   │
+│ [🔍 Search products, categories, people…]  [All categories ▾]  58 datasheets                   │
+│ Product          Category  Created by  Reviewed by       Approved by     Last approved  Download│
+│ ▾ RTSXX · 2 var. Router    Imported    Rita, Raj         Mona            28-12-2026  [PDF][Word] │
+│     └ RTS04-1    variant   Darshan     Rita              Mona            29-12-2026  [PDF][Word] │
+│   RU60           Router    Imported    Karthik           Praveen Bijadi  29-12-2026  [PDF][Word] │
+└────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Only approved versions** are listed (work in progress stays on the Products page). Variants are nested under
+  their main product (the arrow opens them; a search opens them by itself).
+- **Created by** is _Imported_ for products that came from the website / Master Catalogue. **Reviewed by** = the
+  reviewers who approved in the round that led to the last approval. Datasheets delivered before the app show
+  _Delivered before the app_ and the date they were generated.
+- **PDF / Word** download the approved files (logged in the audit log). **Search** covers product, category and
+  people; a category filter; a count.
+- People added in Settings also get links to the editor and to each datasheet's **History**.
+
+### 5.12 History of a datasheet
+
+Every datasheet and variant has a **History** page (`#/history/<id>`), opened from the link under its name on the
+product page, on the review screen, or in Awaiting approval. It tells its story from the audit log:
+
+- **Summary:** created by / when (or _imported_), last approved by / when, where it stands now, number of review
+  rounds.
+- **Review rounds** (newest first; the colour shows how each ended: approved, sent back, withdrawn, open): _Sent for
+  review_ to whom (and whose approval was kept), each reviewer's answer with the **sections they checked** or their
+  comments, edits during review and approval resets, reviewer changes, _Every reviewer approved_, and the final
+  approval (with the files), _Approve anyway_ (with the reason), sent back (with the comments) or withdrawn.
+- **Outside rounds:** created, reopened, edits (merged: _Edited (11 saves): Physical & use cases, Software_),
+  images, discards, variants created or rebuilt, taking over editing.
+- **Filters:** Edits (on), **Emails** (off; each email shows under the step that sent it), Downloads (off).
+  **Export (CSV)** for that datasheet, and a link to its raw audit log entries.
 
 ---
 
@@ -908,12 +984,12 @@ flowchart LR
     B --> M["work/mail/*.html<br/>(console emails)"]
 ```
 
-### 6.3 What happens when an approver clicks _Approve & build_
+### 6.3 What happens when management clicks _Approve & build_
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor A as Approver
+    actor A as Management
     participant UI as Frontend (React)
     participant API as Backend (FastAPI)
     participant R as render.py
@@ -966,8 +1042,9 @@ Invendis-CatalogueBuilder/
 ├─ backend/                      Python · FastAPI — the API and the datasheet engine
 │  ├─ api/                       HTTP layer
 │  │  ├─ main.py                 app setup, routers, CORS, health check, starts the email sender
-│  │  ├─ auth.py                 Microsoft sign-in, allow-list, session cookie, roles on every request, Act as
-│  │  ├─ roles.py                editor / approver (per category) / management (work/approvers.txt), admin
+│  │  ├─ auth.py                 Microsoft sign-in, allow-list + viewers (VIEWER_DOMAINS), session cookie, roles, Act as
+│  │  ├─ roles.py                editor / reviewer / management (work/approvers.txt), admin
+│  │  ├─ edit_locks.py           one person edits a datasheet at a time (in memory)
 │  │  ├─ workflow.py             send for approval on / off (work/workflow.json)
 │  │  ├─ audit.py                audit log (SQLite)
 │  │  ├─ mailer.py               email outbox, background sender, console / graph / off, test redirect
@@ -978,7 +1055,8 @@ Invendis-CatalogueBuilder/
 │  │     ├─ products.py          editor record, autosave, submit (one or a group) / withdraw / request changes /
 │  │     │                       approve, reopen, images, downloads, new products, variant datasheets
 │  │     │                       (list / create / fill in / rebuild / remove)
-│  │     ├─ approvals.py         the Awaiting approval tab, group requests (view, approve all, withdraw all)
+│  │     ├─ approvals.py         the Awaiting approval tab, group requests (review all, approve all, withdraw all)
+│  │     ├─ dashboard.py         the Dashboard: approved datasheets and the Master Catalogue (viewers too)
 │  │     ├─ mail.py              Settings → Email (status, test email)
 │  │     ├─ approver_lists.py    Settings → Users and approvers (editors, approvers, management)
 │  │     ├─ workflow.py          Settings → Approval workflow (on / off, the admin only)
@@ -989,7 +1067,8 @@ Invendis-CatalogueBuilder/
 │  │     └─ audit_log.py         read and export the audit log
 │  ├─ core/                      the datasheet engine (no web code)
 │  │  ├─ sources.py              config, product JSONs, images, drafts/approved store, statuses
-│  │  ├─ reviews.py              approval requests (work/reviews.json) and group requests (review_groups.json)
+│  │  ├─ reviews.py              review requests: two stages, answers, kept approvals, edits, groups, sent-back copies
+│  │  ├─ record_diff.py          what changed between two versions of a datasheet, field by field
 │  │  ├─ variants.py             variant datasheets: register, inheritance (merge / diff), pre-fill, fingerprint
 │  │  ├─ completed.py            completed register (locked products, approvals, approved folders)
 │  │  ├─ timeutil.py             timestamps with their time zone
@@ -1015,6 +1094,8 @@ Invendis-CatalogueBuilder/
 │  │  ├─ App.tsx                 shell: top bar, tabs, role badge, Act as, sidebar, routing
 │  │  ├─ ProductPage.tsx         editor, waiting-for-approval view, changes requested box, delivered view
 │  │  ├─ ApprovalsPage.tsx       Awaiting approval tab, the review screen, the group review screen
+│  │  ├─ DashboardPage.tsx       the Dashboard (landing page; the only page for viewers)
+│  │  ├─ HistoryPage.tsx         one datasheet's history as review rounds
 │  │  ├─ editor/inherit.ts       variant markers: what a variant changes compared with its main product
 │  │  ├─ editor/sections.tsx     the ten editor steps
 │  │  ├─ NewProductWizard.tsx    new product wizard
@@ -1072,12 +1153,13 @@ flowchart TB
 | `data/Master Catalogue.pdf`                        | The existing Master Catalogue, used as a source                       | git                                  |
 | `work/drafts/`, `work/approved/`                   | Each product's draft and approved record (JSON). A variant (`<main>~<part>.json`) stores only its differences, plus a fingerprint of what was approved | the editor, Approve & build          |
 | `work/completed.json`                              | Completed products, locked or not, and **who approved, when, sent by** | approve / reopen / Settings          |
-| `work/reviews.json`                                | Products **awaiting approval** or **changes requested** (with comments) | send / withdraw / request changes / approve |
+| `work/reviews.json`                                | Datasheets **being reviewed** or **sent back**: the stage, each picked reviewer's answer (sections checked, comments), edits during review, section fingerprints, what was asked last time | send / review / edit / change reviewers / withdraw / approve |
+| `work/review_versions/`                            | Each datasheet as it was last **sent back**, so reviewers see what changed when it comes back (not in git) | a send-back |
 | `work/review_groups.json`                          | **Group requests**: which datasheets were sent together, and each one's outcome | send together / approve / request changes / withdraw |
 | `work/variants.json`                               | Which **variant datasheets** exist (main product, part number, the variant's row) | Variants panel |
 | `work/allowed_users.txt`                           | The editors (not in git)                                              | Settings → Users and approvers       |
 | `work/workflow.json`                               | Approval workflow on or off, who changed it and when (no file: on)    | Settings → Approval workflow (admin) |
-| `work/approvers.txt`                               | Approvers per category + management (not in git)                      | Settings → Users and approvers       |
+| `work/approvers.txt`                               | Reviewers + management, two lines (not in git)                        | Settings → Users and approvers       |
 | `work/mail_outbox.json`, `work/mail/`              | Emails waiting / sent / failed; console-mode copies                   | the email sender                     |
 | `work/page_mappings.json`                          | Which Master PDF pages belong to which product                        | Sources step                         |
 | `work/mc_settings.json`, `work/mc_last_build.json` | Master Catalogue settings, and the last build                         | Master Catalogue page                |
@@ -1091,15 +1173,25 @@ flowchart TB
 > repository are for development only. Deploying never overwrites the server's `work/` or `output/`. Changes to
 > `data/` and `assets/logos/` that are **made in git** are copied in, and `config.yaml` is merged. See
 > [docs/DEPLOY_LINUX.md §5](docs/DEPLOY_LINUX.md#5-data-what-an-update-changes-and-what-it-keeps).
-> Approval and group requests, the variant register, the email outbox and console emails are not in git
-> (`.gitignore`).
+> Review and group requests, the sent-back copies, the variant register, the email outbox and console emails are
+> not in git (`.gitignore`). Who is editing a datasheet right now is kept in memory only.
 
 ---
 
 ## 9. Sign-in and access control
 
-Only people with a Microsoft work account who are **on the editors list or the approvers file** can use the app.
-Everyone else sees _Access denied_. No client secret is involved in sign-in.
+Two levels, both with a Microsoft work account (no client secret is involved in sign-in):
+
+| Who                                                                   | Can use                                                     |
+| --------------------------------------------------------------------- | ----------------------------------------------------------- |
+| People added in **Settings → Users and approvers** (and the admin)    | the whole app, according to their role                      |
+| Anyone else whose email is on **`VIEWER_DOMAINS`** (default `invendis.com`) | the **Dashboard** only (role _Viewer_): view and download approved datasheets and the Master Catalogue |
+| Anyone else                                                           | nothing: _Access denied_                                    |
+
+The server enforces it: every API route except sign-in and the Dashboard (`/api/dashboard…`) requires someone added
+in Settings, so a viewer can't reach the rest even by typing the address. For viewers to get in, Microsoft must let
+them sign in to the app: the enterprise application must **not** have _Assignment required_ turned on (or every
+member of staff must be assigned).
 
 ```mermaid
 sequenceDiagram
@@ -1117,7 +1209,7 @@ sequenceDiagram
     MS-->>B: ID token
     B->>API: POST /api/auth/login (ID token)
     API->>API: verify signature, tenant, client ID, expiry
-    API->>API: an editor, approver, management or admin?
+    API->>API: in Settings (editor, reviewer, management) or admin? else on VIEWER_DOMAINS (viewer)?
     alt allowed
         API-->>B: session cookie cs_session (HttpOnly, 12 h) + role
         B->>B: go back to the remembered #/… address
@@ -1149,7 +1241,7 @@ address (for example a DNS name), add that address as a redirect URI too, ending
 | List                       | Your PC                     | Server                                       | Format                           |
 | -------------------------- | --------------------------- | -------------------------------------------- | -------------------------------- |
 | Editors                    | Settings → **Users and approvers** | the same                              | saved in `work/allowed_users.txt` |
-| Approvers + management     | Settings → **Users and approvers** | the same                              | saved in `work/approvers.txt` ([§3.3](#33-users-approvers-and-the-admin)) |
+| Reviewers + management     | Settings → **Users and approvers** | the same                              | saved in `work/approvers.txt` ([§3.3](#33-users-reviewers-and-the-admin)) |
 
 Changes apply immediately, with no restart, and nothing has to be edited on the server.
 
@@ -1165,7 +1257,8 @@ Notes:
 
 ## 10. Audit log
 
-Every signed-in user can open **Audit log** in the top bar to see who did what, and when.
+Everyone added in Settings can open **Audit log** in the top bar to see who did what, and when. For one datasheet's
+story in readable form, open its **History** page instead ([§5.12](#512-history-of-a-datasheet)).
 
 ```
 ┌───────┬─────────────────────────┬──────────────┬─────────────────────┬──────────┬──────────────────────────────┐
@@ -1181,7 +1274,7 @@ Every signed-in user can open **Audit log** in the top bar to see who did what, 
 | Recorded         | Examples                                                                                                                                                 |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Sign-in          | sign-ins, refused sign-ins, sign-outs                                                                                                                    |
-| Products         | created, edited (which sections), **sent for approval** (alone or in a group), **withdrawn**, **changes requested** (with the comments), **approved & built** (and who requested it), reopened, kept delivered version, edits discarded, re-imported, images uploaded, deleted, downloaded |
+| Products         | created, edited (which sections), **sent for review** (to whom, approvals kept), each **reviewer's answer** (sections checked, comments), **ready for final approval**, **edited during review: approval reset**, **reviewers changed**, **took over editing**, **sent back for changes** (with the comments), **approved & built**, **approved without waiting for every reviewer** (with the reason), withdrawn, reopened, kept delivered version, edits discarded, re-imported, images uploaded, deleted, downloaded |
 | Variants         | variant datasheet **created** / **removed**, **rebuilt (main product changed)**; all product actions above also apply to variants |
 | Email            | **email sent**, **email failed** (with the reason), test email                                                                                           |
 | Workspace        | batch rebuilds, shared footer changes (old → new values), logos added/deleted, datasheets marked completed, failed background jobs                       |
@@ -1201,7 +1294,7 @@ Every signed-in user can open **Audit log** in the top bar to see who did what, 
 
 ## 11. Testing other people's roles on your PC (Act as)
 
-Testing the workflow needs several people: an editor sends, an approver approves, the editor sees the result. On
+Testing the workflow needs several people: an editor sends, reviewers approve, management gives the final approval, the editor sees the result. On
 your PC, an **Act as** drop-down in the top bar lets one person do all of it:
 
 1. Add `DEV_ACT_AS=1` to `backend/.env` and restart the backend.
@@ -1278,10 +1371,17 @@ The backend prints `Email: MAIL_MODE=console` at start.
 ### 12.3 Trying the workflow locally
 
 1. Set `ADMIN_EMAILS` to your email and `DEV_ACT_AS=1`. In Settings → **Users and approvers**, tick **Editor** for
-   a colleague, **Router** for someone else, and **Management** for yourself.
-2. **Act as** the editor → open a Router product → **Send for approval** with a note.
-3. **Act as** the Router approver → **Awaiting approval (1)** → **Review** → request changes or approve.
+   a colleague, **Reviewer** for two others, and **Management** for yourself.
+2. **Act as** the editor → open a product → **Send for review…** → pick the two reviewers.
+3. **Act as** each reviewer → **Awaiting approval** → **Review** → tick the sections checked and **Approve**, or
+   request changes. Once both approved, **Act as** management → **Final approval**.
 4. Open the emails in `backend/work/mail/` in your browser to see what each person would receive.
+
+> **Test data stays out of git.** Every test approval rebuilds files that git tracks (`backend/output/`,
+> `backend/work/approved/`). Commit only code folders (`backend/api`, `backend/core`, `frontend/src`, docs), never
+> `git add -A`. A local pre-commit hook can enforce it (`.git/hooks/pre-commit`, not part of the repository). When
+> you're done testing, put the official files back with `git restore backend/output backend/work` and remove new
+> test files with `git clean -n backend/output backend/work` (look) then `-f`.
 
 > On Windows, a PDF that's open in a viewer can't be replaced. If a build fails with _Permission denied_, close the
 > PDF and build again.
@@ -1430,8 +1530,9 @@ Built files don't change by themselves:
 | ------------------------------------ | -------------------------------------------------------------------------- | --------------------------------------------- |
 | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` | The Azure app registration's IDs                                           | _(required)_                                  |
 | `ALLOWED_USERS_FILE`                 | The editors list (edited in Settings → Users and approvers)                | `work/allowed_users.txt`                      |
-| `APPROVERS_FILE`                     | Approvers per category + management (edited in Settings → Users and approvers)        | `work/approvers.txt`                          |
-| `ADMIN_EMAILS`                       | Admin(s), comma-separated: always sign in, edit the editors and approvers   | _(none)_; on the server from `catalogue.conf` |
+| `APPROVERS_FILE`                     | Reviewers + management (edited in Settings → Users and approvers)          | `work/approvers.txt`                          |
+| `ADMIN_EMAILS`                       | Admin(s), comma-separated: always sign in, edit the users and reviewers     | _(none)_; on the server from `catalogue.conf` |
+| `VIEWER_DOMAINS`                     | Email domains whose people may use the **Dashboard** without being added in Settings (comma-separated) | `invendis.com` |
 | `SESSION_SECRET`                     | Signs the sign-in cookie                                                   | generated once into `backend/.session_secret` |
 | `SESSION_HOURS`                      | How long a sign-in lasts                                                   | `12`                                          |
 | `COOKIE_SECURE`                      | `1` when the site is HTTPS (set on the server; also disables Act as)       | off                                           |
@@ -1494,14 +1595,16 @@ After editing it, run `sudo catalogue-deploy`. If `SITE` or `HTTPS_PORT` changes
 
 ## 16. API reference
 
-Every route is under `/api` and, apart from `/api/health` and `/api/auth/*`, requires a signed-in user.
+Every route is under `/api`. `/api/health` and `/api/auth/*` are public; `/api/dashboard…` needs any signed-in
+user (viewers too); everything else needs someone added in Settings.
 Interactive documentation: `http://localhost:8000/docs` when running locally.
 
 | Area                 | Main routes                                                                                                                                                                                                                                                                         |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Auth**             | `GET /auth/config` · `POST /auth/login` · `GET /auth/me` (incl. role, categories) · `POST /auth/logout` · `GET/POST /auth/act-as` (local only)                                                                                                                                      |
+| **Auth**             | `GET /auth/config` · `POST /auth/login` · `GET /auth/me` (incl. role: editor / reviewer / management / viewer, `admin`) · `POST /auth/logout` · `GET/POST /auth/act-as` (local only) |
+| **Dashboard**        | `GET /dashboard` (approved datasheets, variants nested, created / reviewed / approved by, Master Catalogue) · `GET /dashboard/download/{id}/{pdf\|docx}` · `GET /dashboard/master` |
 | **Products**         | `GET /products` · `GET /products/{id}` · `PUT /products/{id}/draft` (autosave) · `POST …/approve` · `POST …/reopen` · `POST …/keep-delivered` · `POST …/discard` · `POST …/reimport` · `GET …/download/{pdf\|docx}` · `POST /products` (new) · `DELETE /products/{id}`              |
-| **Approval**         | `POST /products/{id}/submit` (send for approval) · `POST …/submit-group` (several of a family together) · `POST …/withdraw` · `POST …/request-changes` · `GET /approvals` (the Awaiting approval tab) · `GET /approvals/groups/{gid}` · `POST /approvals/groups/{gid}/approve` (approve all, background job) · `POST /approvals/groups/{gid}/withdraw` |
+| **Review**           | `POST /products/{id}/submit` `{record, reviewers, note, fresh?}` · `POST …/submit-group` · `POST …/resend-preview` (whose approval would be kept) · `POST …/review-approve` `{sections, comment}` · `POST …/request-changes` `{comments, general}` · `POST …/reviewers` `{add, remove}` · `POST …/approve-anyway` `{record, reason}` · `POST …/withdraw` · `GET …/changes` (what changed since it was sent back) · `GET …/history` (the History page) · `GET/POST …/lock`, `POST …/unlock` (one editor at a time) · `GET /approvals` (`to_review`, `in_review`, `mine`) · `GET /approvals/groups/{gid}` · `POST /approvals/groups/{gid}/review-approve` · `POST /approvals/groups/{gid}/approve` (final, background job) · `POST /approvals/groups/{gid}/withdraw` |
 | **Variants**         | `GET /products/{id}/variants` (the variants table + which have datasheets) · `POST /products/{id}/variants` (create: `parts`, `all` or `custom`) · `POST /products/{vid}/prefill` (fill in from the variant's row) · `POST /products/{vid}/rebuild` · `POST /products/{id}/rebuild-variants` (background job) · `DELETE /products/{vid}`. A variant's id is `<main>~<part>`, e.g. `rtsxx~rts04-1` |
 | **Images**           | `GET /products/{id}/images` · `POST …/image` · `POST …/ordering-image` · `GET …/delivered.png` · `GET /file` (images only)                                                                                                                                                          |
 | **Records**          | `POST /records/preview` (live preview HTML) · `POST /records/apply-conflict` · `POST /records/normalize`                                                                                                                                                                            |
@@ -1510,7 +1613,7 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | **Admin**            | `GET /completed` · `POST /completed/scan` · `POST /completed/mark` · `POST /jobs/rebuild` · `GET /jobs/{id}` · `GET/PUT /footer/shared`                                                                                                                                             |
 | **Email**            | `GET /mail/status` · `POST /mail/test` (the admin only)                                                                                                                                                                                                                            |
 | **Approval workflow** | `GET /settings/workflow` (everyone) · `PUT /settings/workflow` `{approval_required: true/false}` (the admin only) |
-| **Users and approvers** | `GET /settings/approvers` · `PUT /settings/approvers` `{editors, management, categories: [{name, emails}]}` (admin and management only; without `editors` the editors are left as they are) |
+| **Users and approvers** | `GET /settings/approvers` · `PUT /settings/approvers` `{editors, reviewers, management}` (admin and management only; a list left out stays as it is) |
 | **Audit log**        | `GET /audit` (filters, `limit`, `offset`) · `GET /audit/export.csv`                                                                                                                                                                                                                 |
 | **Health**           | `GET /health` → `{"ok": true}`                                                                                                                                                                                                                                                      |
 
@@ -1521,12 +1624,17 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | Symptom                                                  | Cause / fix                                                                                                                                                                                 |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Sign-in fails with a _redirect URI_ error                | The address in the browser must match an Azure redirect URI exactly, including `https://`, the port and the final `/`. Locally, use `localhost`, not `127.0.0.1`                            |
-| _Access denied_ after signing in                         | Nothing is ticked for that email in Settings → Users and approvers (and it isn't in `ADMIN_EMAILS`)                                                                                                                           |
+| _Access denied_ after signing in                         | The email isn't on `VIEWER_DOMAINS` and nothing is ticked for it in Settings → Users and approvers (nor in `ADMIN_EMAILS`) |
+| Someone only sees the Dashboard (badge _Viewer_)         | Expected for people not added in Settings. Tick **Editor**, **Reviewer** or **Management** for them and they get the rest after a refresh |
+| Colleagues can't sign in to the Dashboard at all         | Microsoft stops them before the app: in Azure, the enterprise application has _Assignment required_ on. IT turns it off (or assigns everyone) |
 | _Can't start · Backend error: Internal Server Error_     | The frontend can't get an answer from the backend: start it, or read the traceback in the backend terminal                                                                                  |
-| My badge says Editor, but I should approve               | You aren't in Settings → Users and approvers (or it's misspelt). Fix it and refresh                                                                                                                   |
-| An editor sees no Approve & build                        | Expected: editors **send for approval**. Only approvers and management approve                                                                                                              |
-| A product can't be edited                                | It is **Awaiting approval**. The sender or management can **Withdraw** it                                                                                                                   |
-| The review screen says "only an approver for … can approve" | The product isn't in your categories. Management, or that category's approver, reviews it                                                                                                |
+| My badge says Editor, but I should review                | You aren't ticked **Reviewer** in Settings → Users and approvers (or it's misspelt). Fix it and refresh |
+| An editor or reviewer sees no Approve & build            | Expected: only management builds directly; everyone else **sends for review** |
+| Someone isn't offered as a reviewer                      | They aren't ticked **Reviewer**, or they are the sender (nobody reviews their own datasheet) |
+| A datasheet can't be edited                              | It's being reviewed: only its reviewers and management may edit (the sender withdraws it first); or **Being edited by X**: wait, or management takes over |
+| The review screen says there's nothing for me to do      | You already answered, it moved to management, or it was withdrawn. It says where it stands |
+| A reviewer was asked again although they had approved    | Someone changed a section they had checked (during review, or before sending it again). The screen and email say which |
+| No "What changed since it was sent back" panel           | It only appears on a datasheet sent again after being sent back, from the first send-back after this feature was installed |
 | No download buttons                                      | The product has never been approved. Files appear after **Approve & build**                                                                                                                 |
 | A product is missing from the Master Catalogue           | It isn't approved, or its folder in `output/` doesn't belong to it (renamed product). The Master Catalogue page lists left-out folders                                                     |
 | No emails arrive                                         | Settings → Email: check the mode (`console` only saves files), any red problem message, and the last failure. The audit log shows _Email failed_ with the reason                           |
@@ -1543,7 +1651,7 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | _Fatal error in launcher_ when starting the backend      | The project folder was moved after `.venv` was created. Delete `backend\.venv` and repeat the backend setup (§12.1)                                                                         |
 | `git push` from a tool says _could not read Username_    | Push from your own terminal, where your GitHub login is saved                                                                                                                               |
 | A variant's preview still shows an ordering table        | The backend is running older code: restart it. Variants never print ordering information                                                                                                    |
-| A variant shows **needs update**                         | Its main product was approved again with changes it inherits. An approver clicks **Approve & rebuild** (on the variant) or **Approve & rebuild all** (on the main product)                  |
+| A variant shows **needs update**                         | Its main product was approved again with changes it inherits. Management clicks **Approve & rebuild** (on the variant) or **Approve & rebuild all** (on the main product), or someone reopens it and sends it for review |
 | "Send several … together" lists greyed-out datasheets    | Completed (locked) ones must be reopened first; ones already waiting can't be sent again                                                                                                   |
 | The preview is hard to read                              | Use the zoom toolbar at the bottom right of the preview (− / + / full screen), or Ctrl + mouse wheel                                                                                        |
 
@@ -1563,11 +1671,11 @@ More server-side cases: [docs/DEPLOY_LINUX.md §7](docs/DEPLOY_LINUX.md#7-when-s
 | **Record**                        | The merged, editable JSON for one product: everything on its page                                              |
 | **Draft**                         | Unapproved edits, autosaved                                                                                    |
 | **Editor**                        | Marketing / sales person who edits datasheets and sends them for approval                                      |
-| **Approver**                      | Hardware / support person who reviews submissions for their product categories                                 |
+| **Reviewer**                      | Product owner (hardware, software, support…) an editor picks to check a datasheet; all picked reviewers must approve |
 | **Management**                    | Can review everything; copied on every approval email                                                          |
 | **Send for approval / submission** | An editor's request for review; the product is locked while it waits                                          |
-| **Awaiting approval**             | Status while a submission waits for an approver                                                                |
-| **Changes requested**             | Status after an approver sends it back with comments                                                           |
+| **Awaiting approval**             | Status while a submission is with its reviewers or management                                                                |
+| **Changes requested**             | Status after it was sent back with comments                                                           |
 | **Withdraw**                      | Take a submission back before it is reviewed                                                                   |
 | **Approved / completed**          | Built and delivered, with "Approved by … on … IST". Locked until reopened                                      |
 | **Last approved version**         | The approved files that stay downloadable while a new version is being worked on                               |
@@ -1593,18 +1701,20 @@ More server-side cases: [docs/DEPLOY_LINUX.md §7](docs/DEPLOY_LINUX.md#7-when-s
 flowchart LR
     S1["✅ 1 Roles"] --> S2["✅ 2 Send for approval"] --> S3["✅ 3 Review &<br/>request changes"] --> S4["✅ 4 Approved-only<br/>downloads"] --> S5["✅ 5 Approved by (IST)"] --> S6["✅ 6 Emails"]
     S6 --> V["✅ Variant datasheets<br/>V1–V7"]
-    V --> S7["⏳ 7 Existing products<br/>→ awaiting approval"] --> S8["⏳ 8 Server setup<br/>& release"]
+    V --> R["✅ Two-stage review,<br/>Dashboard, History"]
+    R --> S7["⏳ Existing products<br/>→ awaiting approval"] --> S8["⏳ Server setup<br/>& release"]
 ```
 
 | Step                     | Status  | What                                                                                                                                                                 |
 | ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1–6                      | Done    | Roles · send for approval · review & request changes · approved-only downloads · approved by (IST) · emails · audit log pagination                                   |
 | Variant datasheets       | Done    | V1 variants in the app · V2 inheritance markers · V3 pre-fill · no ordering on variants · V4 individual approval · V5 group approval · V6 main product changed → needs update · V7 batch rebuild + docs. Also: preview zoom, full-width pages |
+| Two-stage review         | Done (branch `feature/review-flow`) | Reviewer role · reviewer picker · all reviewers then management · approvals kept on re-send · editing during review, one at a time · change reviewers, approve anyway · what changed since it was sent back · History page · Dashboard for everyone at Invendis |
 | 7. Existing products     | Pending | The 53 current products become _Awaiting approval_, with **one summary email per approver**. Decision pending: whether their current files stay downloadable until re-approved |
-| 8. Server and release    | Pending | `ADMIN_EMAILS` in `catalogue.conf`, approvers in Settings → Users and approvers, mail settings on the server, IT's mailbox + Mail.Send + certificate, test with `MAIL_REDIRECT_TO`, deploy |
+| 8. Server and release    | In progress | Done: `ADMIN_EMAILS`, the shared mailbox, Mail.Send, the certificate, Graph email tested. Left: merge `feature/review-flow` into `main` and deploy; tick reviewers and management in Settings; check Azure _Assignment required_ is off for the Dashboard; test the flow with `MAIL_REDIRECT_TO`, then remove it |
 
-**Waiting on IT:** a shared mailbox, Graph **Mail.Send** (application) on the app registration, the certificate
-upload, and an access policy limiting the app to that mailbox (§4.5). Optional: an internal DNS name (suggested
+**IT:** the shared mailbox, Mail.Send, the certificate and the access policy are done (§4.5). For the Dashboard,
+the enterprise application must not require user assignment. Optional: an internal DNS name (suggested
 `productportal.invendis.com`) with a proper TLS certificate, which removes the browser warning (then add it as an
 Azure redirect URI and update `SITE`).
 

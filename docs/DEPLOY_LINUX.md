@@ -147,6 +147,6 @@ certificate is for, and run `sudo catalogue-deploy`. The browser warning is then
 | `Port 8082/8444 is already used` | Something else has it. Choose other ports in `catalogue.conf`. The installer changes nothing before this check |
 | The website doesn't open from your PC | Network firewall: `Test-NetConnection <server> -Port 8444` in PowerShell must succeed. Ask IT to open 8082/8444 |
 | Sign-in fails with a redirect URI error | The address in the browser must match a redirect URI in Azure exactly, including `https://`, the port and the final `/` |
-| "Access denied" after signing in | Nothing is ticked for that email in Settings > Users and approvers, and it isn't in `ADMIN_EMAILS` |
+| "Access denied" after signing in | The email isn't on `VIEWER_DOMAINS` (default invendis.com, which gives the Dashboard only), nothing is ticked for it in Settings > Users and approvers, and it isn't in `ADMIN_EMAILS` |
 | *Approve & build* fails | `sudo journalctl -u catalogue-builder -n 100`. The installer prints a test PDF each time and says so in the Summary if Chromium can't |
 | `The backend does not answer` during an update | Its log is printed above the message. Fix it and push, or go back: `sudo catalogue-deploy <previous commit>` (`--history` lists them) |
