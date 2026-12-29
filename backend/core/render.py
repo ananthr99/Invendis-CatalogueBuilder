@@ -48,8 +48,8 @@ def _logo_uri():
     return None
 
 
-MOVABLE = ["physical", "ordering", "usecases", "compliance"]          # canonical order within a column
-DEFAULT_SIDE = {"physical": "left", "ordering": "left", "usecases": "right", "compliance": "right"}
+MOVABLE = ["management", "physical", "ordering", "usecases", "compliance"]          # canonical order within a column
+DEFAULT_SIDE = {"management": "right", "physical": "left", "ordering": "left", "usecases": "right", "compliance": "right"}
 
 
 def layout(r, arrangement=None):
@@ -61,7 +61,9 @@ def layout(r, arrangement=None):
     o = {} if variant else (r.get("ordering") or {})
     secs = {"hardware": ("Hardware Specifications", "kv", shown(r["hardware"])),
             "software": ("Software & Networking Specifications", "kv", shown(r["software"])),
-            "physical": ("Physical Specifications", "kv", shown(r["physical"]))}
+            "physical": ("Physical Specifications", "kv", shown(r["physical"])),
+            # rows editors move here from Software (CLI, SSH, SNMP, Web …); records before 2026-12-29 have none
+            "management": ("Management Function", "kv", shown(r.get("management") or []))}
     oimg = None if variant else ordering_image(r)
     secs["ordering"] = ("Ordering Information", "ordering_image", [oimg]) if oimg else \
         ("Ordering Information", "ordering", o.get("rows", []))
@@ -80,7 +82,7 @@ def layout(r, arrangement=None):
     for i in ["hardware", "physical", "ordering"]:          # anything missing from a stale arrangement
         if i not in placed:
             cols_ids[0].append(i)
-    for i in ["software", "usecases", "compliance"]:
+    for i in ["software", "management", "usecases", "compliance"]:
         if i not in placed:
             cols_ids[1].append(i)
     cols = []
@@ -110,8 +112,9 @@ def ordering_image(r):
 
 
 def render_html(r, cfg, preview=False, page_number=False):
-    """page_number: print "| Page NN" in the header bar. Only the Master Catalogue copy has it; the single-product
-    downloads and the editor preview don't."""
+    """page_number: print "| Page NN" in the header bar (r.order). Nothing uses it any more: a product's own files
+    have no page number, and catalogues add it when they are built (core.catalogue_pages.with_page, which looks for
+    the header bar's <div class="p"> in templates/catalogue.html.j2)."""
     r = compliance.normalize(copy.deepcopy(r), cfg)          # older records: e.g. Made in Bharat -> Made in India
     foot = effective_footer(r, cfg)
     img = r.get("image")
@@ -171,21 +174,15 @@ def build_pdf(r, cfg, out_dir, page_number=False, suffix=""):
     return info
 
 
-MASTER_SUBDIR, MASTER_SUFFIX = "master", "_master"
+MASTER_SUBDIR = "master"     # before 2026-12-29: out_dir/master/ held a copy with the page number
 
 
 def build_catalogue(r, cfg, out_dir, master=True):
-    """Approve & build: the single-product download (PDF, without a page number) and, in out_dir/master/, the copy
-    with the page number that the Master Catalogue uses. Both render at the same time. Returns the download's info
-    plus master_pdf. master=False (variant datasheets, never in the Master Catalogue): the download only."""
-    if not master:
-        info = build_pdf(r, cfg, out_dir)
-        info["master_pdf"] = None
-        return info
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(2) as ex:
-        main = ex.submit(build_pdf, r, cfg, out_dir)
-        master = ex.submit(build_pdf, r, cfg, Path(out_dir) / MASTER_SUBDIR, True, MASTER_SUFFIX)
-        info, minfo = main.result(), master.result()
-    info["master_pdf"] = minfo["pdf"]
+    """Approve & build: the product's own PDF (+ the HTML it was printed from), without a page number. Catalogues
+    number their pages when they are built, from that HTML (core.catalogue_pages). Returns the PDF's info.
+    master: no longer used (kept for callers)."""
+    import shutil
+    info = build_pdf(r, cfg, out_dir)
+    shutil.rmtree(Path(out_dir) / MASTER_SUBDIR, ignore_errors=True)   # the old numbered copy: no longer used
+    info["master_pdf"] = None
     return info

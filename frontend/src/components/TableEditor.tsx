@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Trash2, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowRightLeft, ArrowUp, Plus, Trash2, Undo2 } from "lucide-react";
 import { IconPicker } from "./IconPicker";
 import { Toggle } from "../ui";
 import { rowIds } from "../editor/inherit";
@@ -20,9 +20,11 @@ const clean = (rows: Row[], cols: Col[]) =>
 /** Editable table: add / delete / move rows, show toggles, icon pickers. Rows keep extra keys untouched.
  *  On a variant datasheet (baseRows = the main product's rows), each row shows whether it is the main product's,
  *  changed, or new, and changed / removed rows can be put back. Rows are matched by rowKey, else by position. */
-export function TableEditor({ cols, rows, onChange, addLabel = "Add row", emptyText = "No rows yet.", baseRows, rowKey, baseName }:
+export function TableEditor({ cols, rows, onChange, addLabel = "Add row", emptyText = "No rows yet.", baseRows, rowKey, baseName, moveTo }:
   { cols: Col[]; rows: Row[]; onChange: (rows: Row[]) => void; addLabel?: string; emptyText?: string;
-    baseRows?: Row[] | null; rowKey?: string; baseName?: string }) {
+    baseRows?: Row[] | null; rowKey?: string; baseName?: string;
+    /** a button on each row that takes it out of this table and hands it to onMove (e.g. Software → Management Function) */
+    moveTo?: { label: string; onMove: (row: Row) => void } }) {
   const [local, setLocal] = useState<Row[]>(rows);
   const sent = useRef(JSON.stringify(rows));
   useEffect(() => {                       // the record changed from outside (reset, re-import, …): show it
@@ -83,6 +85,11 @@ export function TableEditor({ cols, rows, onChange, addLabel = "Add row", emptyT
                 )}
                 <button className="iconbtn" disabled={i === 0} onClick={() => move(i, -1)} title="Move up"><ArrowUp size={15} /></button>
                 <button className="iconbtn" disabled={i === local.length - 1} onClick={() => move(i, 1)} title="Move down"><ArrowDown size={15} /></button>
+                {moveTo && clean([r], cols).length > 0 && (
+                  <button className="iconbtn" title={`Move to ${moveTo.label}`}
+                    onClick={() => { const row = { ...r, ...clean([r], cols)[0] }; update(local.filter((_, j) => j !== i)); moveTo.onMove(row); }}>
+                    <ArrowRightLeft size={15} /></button>
+                )}
                 <button className="iconbtn del" onClick={() => update(local.filter((_, j) => j !== i))} title="Delete row"><Trash2 size={15} /></button>
               </td>
             </tr>

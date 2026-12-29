@@ -66,6 +66,7 @@ function readHash(): { view: View; pid: string | null } {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
   if (h === "master" || h === "settings" || h === "approvals")
     return { view: h, pid: null };
+  if (h === "master/custom") return { view: "master", pid: "custom" }; // #/master/custom: Custom catalogues tab
   if (h.startsWith("review-group/")) return { view: "review-group", pid: h.slice(13) }; // #/review-group/<group id>
   if (h.startsWith("review/")) return { view: "review", pid: h.slice(7) }; // #/review/<product id>
   if (h.startsWith("history/")) return { view: "history", pid: h.slice(8) }; // #/history/<product id>
@@ -347,10 +348,10 @@ function MemberApp() {
           <button
             className={route.view === "master" ? "on" : ""}
             onClick={() => go("master")}
-            title="Master Catalogue"
+            title="Catalogues: the Master Catalogue and custom catalogues"
           >
             <BookOpen size={16} />
-            <span className="nav-label">Master Catalogue</span>
+            <span className="nav-label">Catalogues</span>
           </button>
           <button
             className={route.view === "settings" ? "on" : ""}
@@ -641,7 +642,7 @@ function MemberApp() {
               openProduct={(id) => go("products", id)}
             />
           )}
-          {route.view === "master" && <MasterPage />}
+          {route.view === "master" && <MasterPage tab={route.pid === "custom" ? "custom" : "master"} />}
           {route.view === "settings" && (
             <SettingsPage
               meta={meta}

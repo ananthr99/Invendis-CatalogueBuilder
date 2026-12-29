@@ -24,7 +24,7 @@ from .timeutil import now_iso
 
 FILE = "variants.json"
 SEP = "~"
-TABLES = ("hardware", "software", "physical")
+TABLES = ("hardware", "software", "management", "physical")
 # never inherited or overridden: identity, bookkeeping, the main product's source data, and the ordering section
 # (a variant datasheet has no ordering information: it is one part number, already its title; see no_ordering())
 NOT_INHERITED = {"id", "variant_of", "overrides", "status", "updated", "approved_at", "created", "conflicts",

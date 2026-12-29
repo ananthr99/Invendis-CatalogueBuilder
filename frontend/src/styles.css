@@ -821,22 +821,22 @@ a.btn.primary {
 .tbl td input[type="text"],
 .tbl td textarea {
   width: 100%;
-  border: 1px solid transparent;
+  border: 1px solid var(--line-strong);   /* always visible, so an empty row shows where to type */
   border-radius: 6px;
   padding: 6px 7px;
-  background: transparent;
+  background: #fff;
   outline: none;
   resize: none;
   line-height: 1.35;
 }
 .tbl td input[type="text"]:hover,
 .tbl td textarea:hover {
-  border-color: var(--line);
+  border-color: #a9b0c4;
 }
 .tbl td input[type="text"]:focus,
 .tbl td textarea:focus {
   border-color: var(--brand);
-  background: #fff;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 18%, transparent);
 }
 .tbl td.ctl {
   width: 1%;
@@ -2561,6 +2561,12 @@ a.btn.primary {
 /* dashboard (DashboardPage.tsx) */
 .db-page { max-width: 1400px; }
 .db-master { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.db-h2 { font-size: 16px; font-weight: 700; margin: 18px 0 8px; }
+.db-cats { margin-bottom: 4px; }
+.db-cat-icon { color: var(--brand); vertical-align: -2px; margin-right: 7px; }
+.db-cats .db-name .small { margin-left: 22px; }
+.db-more { padding: 9px 12px; border-top: 1px solid var(--line); }
+.db-h2 + .db-tools { margin-top: 0; }
 .db-tools { gap: 10px; margin: 16px 0 10px; flex-wrap: wrap; align-items: center; }
 .db-search { position: relative; flex: 1 1 280px; max-width: 420px; }
 .db-search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); }
@@ -2595,6 +2601,50 @@ a.btn.primary {
 .db-pill.needs { background: #fdecf3; color: #a3195b; border-color: #f2b8d2; }
 .needs-review-note { color: #a3195b; }
 .wf-review { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+/* catalogues page (MasterPage.tsx) and custom catalogues (CustomCatalogues.tsx) */
+.cat-tabs { align-self: flex-start; }
+.cc-saved .cc-actions .btn { margin: 2px 4px 2px 0; }
+.cc-note { font-size: 12px; font-weight: 600; color: #8a5a00; margin-top: 2px; }
+.cc-note.err { color: var(--err); }
+.cc-pick { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 4px; }
+.cc-pane { border: 1px solid var(--line); border-radius: 10px; background: #fff; display: flex; flex-direction: column; min-width: 0; }
+.cc-pane-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line);
+  background: #f7f9fc; border-radius: 10px 10px 0 0; }
+.cc-pane-head .linkbtn { margin-left: auto; }
+.cc-tools { gap: 8px; padding: 10px 12px 4px; flex-wrap: wrap; }
+.cc-tools .db-search { flex: 1 1 200px; max-width: none; }
+.cc-tools .db-cat { min-width: 140px; flex: 0 1 180px; }
+.cc-list, .cc-order { height: 420px; overflow-y: auto; margin: 0; padding: 6px 8px 8px; }
+.cc-choice { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13.5px;
+  overflow-wrap: anywhere; }
+.cc-choice:hover { background: #f4f6fa; }
+.cc-choice.on { background: var(--brand-soft); }
+.cc-choice input { margin-top: 3px; flex: none; }
+.cc-choice.var { padding-left: 16px; }
+.cc-choice .db-indent { margin: 0 6px 0 0; }
+.cc-newer { color: #8a5a00; }
+.cc-hint { padding: 8px 12px 0; }
+.cc-order { list-style: none; }
+.cc-order li { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 6px; border: 1px solid var(--line); border-radius: 8px;
+  margin-bottom: 5px; background: #fff; font-size: 13.5px; cursor: grab; }
+.cc-order li.dragging { opacity: 0.5; border-style: dashed; }
+.cc-order li.cc-empty { border: 0; cursor: default; }
+.cc-grip { color: var(--muted); flex: none; }
+.cc-pg { font-size: 11.5px; font-weight: 700; color: #d40000; background: #eceffe; border-radius: 5px; padding: 1px 6px; flex: none; }
+.cc-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cc-choice .grow { flex: 1; min-width: 0; }
+.cc-empty { padding: 10px 8px; }
+.cc-cover { margin-top: 16px; display: grid; gap: 10px; }
+.cc-go { gap: 10px; margin: 14px 0 10px; flex-wrap: wrap; align-items: center; }
+@media (max-width: 900px) {
+  .cc-pick { grid-template-columns: minmax(0, 1fr); }
+  .cc-list, .cc-order { height: 300px; }
+}
+@media (max-width: 600px) {
+  .preview-imgs { grid-template-columns: minmax(0, 1fr); }
+  .cc-order li { flex-wrap: wrap; }
+}
 
 /* =====================================================================================================
    Phones, tablets, TVs. Layout tiers:  <=600 phone · <=900 small tablet / phone landscape (menu button,

@@ -1,4 +1,5 @@
-"""Master Catalogue: cover + index settings, product mapping, preview, and merging all datasheets into one PDF."""
+"""Master Catalogue: cover + index settings, product mapping, preview, and merging every approved main product's
+datasheet (no variants) into one PDF, each page numbered where it lands (custom catalogues: routers/catalogues.py)."""
 import base64
 import json
 import re
@@ -11,10 +12,11 @@ from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import FileResponse
 
 from core import completed, mc_state
-from core.assemble import _prepare_logos, build_cover_pdf, build_index_pdf, build_master_catalogue, scan_output_dir
+from core.assemble import (_prepare_logos, assign_pages, build_catalogue_pdf, build_cover_pdf, build_index_pdf,
+                           group_by_category)
 from core.sources import ROOT, relocate
 
-from .. import audit, jobs
+from .. import audit, catalogue_data, jobs
 from ..state import LOCK, S
 
 router = APIRouter(prefix="/api/master-catalogue", tags=["master catalogue"])
@@ -51,14 +53,15 @@ def _abs(p):
     return str(p if p.is_absolute() else ROOT / p)
 
 
-def _scan(output_dir):
-    """The approved datasheets in the output folder (the Master Catalogue is built from these only)."""
+def _scan(output_dir, settings=None):
+    """The datasheets of the full Master Catalogue in order, with the page each will be on."""
+    settings = settings or mc_state.load(S.work)
     try:
-        d = _abs(output_dir)
-        rows = scan_output_dir(d, completed.approved_folders(S.work)) if d and Path(d).exists() else []
+        items = assign_pages(catalogue_data.master_items(settings), catalogue_data.cat_order(settings))
     except Exception:
-        rows = []
-    return [{"page": pg, "pdf": pdf, "product": name, "category": cat} for pg, pdf, name, cat in sorted(rows)]
+        items = []
+    return [{"page": it["page"], "pdf": it["pdf"], "product": it["own_name"], "category": it["category"]}
+            for it in items]
 
 
 def _skipped(output_dir):
@@ -69,18 +72,15 @@ def _skipped(output_dir):
         return []
     ok = completed.approved_folders(S.work)
     return sorted(f.name for f in Path(d).iterdir()
-                  if f.is_dir() and str(f.resolve()) not in ok and (any(f.glob("*.pdf")) or any(f.glob("master/*.pdf"))))
+                  if f.is_dir() and not f.name.startswith("_") and str(f.resolve()) not in ok
+                  and (any(f.glob("*.pdf")) or any(f.glob("master/*.pdf"))))
 
 
 @router.get("")
 def get_state():
-    logo_dir = ROOT / "data" / "images"
-    inv = next(logo_dir.glob("invendis*"), None) if logo_dir.exists() else None
-    if not inv and (ROOT / "invendis_logo.png").exists():
-        inv = ROOT / "invendis_logo.png"
-    sil = next(logo_dir.glob("silbo*"), None) if logo_dir.exists() else None
+    inv, sil = catalogue_data.logos()
     return {"settings": mc_state.load(S.work),
-            "defaults": {"inv_logo": str(inv or ""), "sil_logo": str(sil or ""), "output_dir": str(S.P["output_dir"])},
+            "defaults": {"inv_logo": inv, "sil_logo": sil, "output_dir": str(S.P["output_dir"])},
             "last_build": _last_build()}
 
 
@@ -125,10 +125,12 @@ def preview(body: dict = Body(...)):
     try:
         _prepare_logos(inv, sil)
         build_cover_pdf(cover, inv, sil, settings=settings)
-        scanned = [(r["page"], r["pdf"], r["product"], r["category"]) for r in _scan(body.get("output_dir"))]
-        prods = scanned or [(i + 1, "", f"Product {i + 1}", cat)
-                            for i, cat in enumerate(["Edge Computers"] * 3 + ["Routers"] * 2)]
-        build_index_pdf(index, prods, page_offset=2, invendis_logo=inv, settings=settings)
+        order = catalogue_data.cat_order(settings)
+        items = catalogue_data.master_items(settings) or [
+            {"name": f"Product {i + 1}", "category": cat, "pages": 1}
+            for i, cat in enumerate(["Edge Computers"] * 3 + ["Routers"] * 2)]
+        build_index_pdf(index, group_by_category(assign_pages(items, order), order), invendis_logo=inv,
+                        settings=settings)
         return {"cover": _png_b64(cover), "index": _png_b64(index)}
     except Exception as e:
         raise HTTPException(500, f"Preview failed: {e}")
@@ -137,13 +139,18 @@ def preview(body: dict = Body(...)):
 def _build(progress, body):
     out_dir = _abs(body.get("output_dir")) or str(S.P["output_dir"])
     out_pdf = str(Path(out_dir).parent / _safe_filename(body.get("filename")))
-    res = build_master_catalogue(output_dir=out_dir, out_pdf=out_pdf, invendis_logo=_abs(body.get("inv_logo")),
-                                 silbo_logo=_abs(body.get("sil_logo")), work_dir=str(S.work),
-                                 progress_callback=progress, settings=body["settings"],
-                                 only=completed.approved_folders(S.work))     # approved datasheets only
+    settings = body["settings"]
+    items = catalogue_data.master_items(settings)          # approved main products only, no variants
+    if not items:
+        raise ValueError("There are no approved product datasheets yet.")
+    res = build_catalogue_pdf(items, out_pdf, settings, invendis_logo=_abs(body.get("inv_logo")),
+                              silbo_logo=_abs(body.get("sil_logo")), cat_order=catalogue_data.cat_order(settings),
+                              min_density=S.cfg.get("min_density", 0.86), progress_callback=progress)
     res["pdf_name"] = Path(res["pdf"]).name
     res["built_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     keep = {k: res.get(k) for k in ("pdf", "pdf_name", "built_at", "page_count", "product_count", "categories")}
+    u = audit.CTX.get().get("user") or {}             # who started the build (shown on the Dashboard)
+    keep["built_by"] = u.get("name") or u.get("email")
     with LOCK:
         (Path(S.work) / LAST_BUILD).write_text(json.dumps(keep, indent=2, ensure_ascii=False), encoding="utf-8")
     audit.log("master.done", "master", "master", "Master Catalogue", res["pdf_name"],

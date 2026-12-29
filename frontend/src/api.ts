@@ -25,6 +25,7 @@ export const SECTIONS: [string, string][] = [
   ["tiles", "Tiles & highlights"],
   ["hardware", "Hardware"],
   ["software", "Software"],
+  ["management", "Management Function"],
   ["ordering", "Ordering"],
   ["physical", "Physical & use cases"],
   ["compliance", "Compliance"],

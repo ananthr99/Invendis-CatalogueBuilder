@@ -1,9 +1,10 @@
 // Dashboard (the landing page): every datasheet that is approved or being worked on, variants nested under their
 // main product, with its status (a pill), who created, reviewed and approved it, and PDF / Word downloads (only
-// while it is Approved); plus the latest Master Catalogue.
+// while it is Approved); plus the catalogues: the latest Master Catalogue and every custom catalogue built on the
+// Catalogues page, to download.
 // Everyone signed in sees it, including viewers (any @invendis.com account not added in Settings).
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { BookOpen, ChevronDown, ChevronRight, Download, FileDown, LayoutDashboard, Loader2, Search } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronRight, Download, FileDown, LayoutDashboard, Library, Loader2, Search } from "lucide-react";
 import { api, apiUrl, fmtWhen } from "./api";
 import { Alert } from "./ui";
 
@@ -16,7 +17,11 @@ type Row = {
   sent_by: string | null; reviewed_by: string[]; created_by: string | null; created_at: string | null; imported: boolean;
 };
 type Main = Row & { variants: Row[] };
-type Data = { products: Main[]; master: { exists: boolean; pdf_name?: string; built_at?: string; page_count?: number; product_count?: number } };
+type Custom = { id: string; name: string; created_by: string | null; created_at: string; built_at: string;
+  product_count: number; page_count: number; file_name: string; exists: boolean };
+type Data = { products: Main[]; catalogues: Custom[];
+  master: { exists: boolean; pdf_name?: string; built_at?: string; page_count?: number; product_count?: number; built_by?: string | null } };
+const SHOW_CATALOGUES = 5;      // newest first; "Show all" for the rest
 
 const dl = (id: string, kind: "pdf" | "docx") => apiUrl(`/api/dashboard/download/${encodeURIComponent(id)}/${kind}`);
 const day = (iso: string | null) => (iso ? fmtWhen(iso).replace(/ \d\d:\d\d:\d\d.*$/, "") : "");
@@ -67,6 +72,7 @@ export function DashboardPage({ member, openProduct }: { member: boolean; openPr
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [allCats, setAllCats] = useState(false);
   useEffect(() => { api.get<Data>("/api/dashboard").then(setData).catch((e) => setErr(e.message)); }, []);
 
   const cats = useMemo(() => [...new Set((data?.products || []).map((p) => p.cat).filter(Boolean))].sort(), [data]);
@@ -83,27 +89,55 @@ export function DashboardPage({ member, openProduct }: { member: boolean; openPr
   return (
     <div className="page-scroll">
       <div className="page-inner db-page">
-        <h1 className="page-title"><LayoutDashboard size={22} style={{ verticalAlign: -3, marginRight: 8 }} />Datasheets</h1>
+        <h1 className="page-title"><LayoutDashboard size={22} style={{ verticalAlign: -3, marginRight: 8 }} />Dashboard</h1>
         <div className="small muted" style={{ marginTop: -6, marginBottom: 14 }}>
-          Every product datasheet and its status, and the Master Catalogue. PDF and Word can be downloaded while a
-          datasheet is <b>Approved</b>; while a new version is being edited or reviewed they are greyed out.
+          The catalogues, and every product datasheet with its status. A datasheet's PDF and Word can be downloaded while
+          it is <b>Approved</b>; while a new version is being edited or reviewed they are greyed out.
         </div>
         {err && <Alert kind="err">{err}</Alert>}
         {!data ? <div className="row-msg"><Loader2 className="spin" size={18} />Loading…</div> : (
           <>
-            <div className="card db-master">
-              <BookOpen size={22} color="var(--brand)" />
-              <div className="grow">
-                <b>Master Catalogue</b>
-                <div className="small muted">
-                  {data.master.exists
-                    ? <>{data.master.product_count} products · {data.master.page_count} pages · built {data.master.built_at ? fmtWhen(data.master.built_at) : ""}</>
-                    : "Not built yet."}
-                </div>
-              </div>
-              {data.master.exists && <a className="btn primary" href={apiUrl("/api/dashboard/master")}><Download size={15} />Download PDF</a>}
+            <h2 className="db-h2">Catalogues</h2>
+            <div className="db-wrap db-cats">
+              <table className="db">
+                <thead><tr><th className="db-name">Catalogue</th><th>Created by</th><th>Date</th><th>Contents</th><th>Download</th></tr></thead>
+                <tbody>
+                  <tr className="db-main">
+                    <td className="db-name"><BookOpen size={15} className="db-cat-icon" /><b>Master Catalogue</b>
+                      <div className="small muted">Every approved product</div></td>
+                    <td data-label="Built by">{data.master.exists ? data.master.built_by || "—" : ""}</td>
+                    <td data-label="Built" className="db-date" title={data.master.built_at ? fmtWhen(data.master.built_at) : ""}>{data.master.exists ? day(data.master.built_at || null) : ""}</td>
+                    <td data-label="Contents">{data.master.exists ? `${data.master.product_count} products · ${data.master.page_count} pages` : <span className="small muted">Not built yet</span>}</td>
+                    <td className="db-dl" data-label="Download">
+                      {data.master.exists ? <a className="btn sm" href={`${apiUrl("/api/dashboard/master")}?v=${encodeURIComponent(data.master.built_at || "")}`} title={data.master.pdf_name}><Download size={13} />PDF</a>
+                        : <button className="btn sm" disabled><Download size={13} />PDF</button>}
+                    </td>
+                  </tr>
+                  {(allCats ? data.catalogues : data.catalogues.slice(0, SHOW_CATALOGUES)).map((c) => (
+                    <tr key={c.id} className="db-main">
+                      <td className="db-name"><Library size={15} className="db-cat-icon" /><b>{c.name}</b>
+                        <div className="small muted">Custom catalogue{c.built_at && c.built_at !== c.created_at ? ` · rebuilt ${day(c.built_at)}` : ""}</div></td>
+                      <td data-label="Created by">{c.created_by || "—"}</td>
+                      <td data-label="Created" className="db-date" title={fmtWhen(c.created_at)}>{day(c.created_at)}</td>
+                      <td data-label="Contents">{c.product_count} datasheets · {c.page_count} pages</td>
+                      <td className="db-dl" data-label="Download">
+                        {c.exists ? <a className="btn sm" href={`${apiUrl(`/api/dashboard/catalogue/${encodeURIComponent(c.id)}`)}?v=${encodeURIComponent(c.built_at || "")}`} title={c.file_name}><Download size={13} />PDF</a>
+                          : <span className="db-missing">PDF missing</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {data.catalogues.length > SHOW_CATALOGUES && (
+                <div className="db-more"><button className="linkbtn small" onClick={() => setAllCats(!allCats)}>
+                  {allCats ? "Show fewer" : `Show all ${data.catalogues.length + 1} catalogues`}</button></div>
+              )}
+              {!data.catalogues.length && member && (
+                <div className="db-more small muted">Custom catalogues built on the <a href="#/master/custom">Catalogues</a> page appear here.</div>
+              )}
             </div>
 
+            <h2 className="db-h2">Datasheets</h2>
             <div className="row db-tools">
               <div className="db-search">
                 <Search size={15} />

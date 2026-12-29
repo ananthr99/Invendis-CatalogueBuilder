@@ -7,16 +7,20 @@
   GET /api/dashboard/download/{id}/{kind}  the approved PDF or Word file, only while the status is Approved (not
                                            while a newer version is being edited or reviewed)
   GET /api/dashboard/master                the latest Master Catalogue PDF
+  GET /api/dashboard/catalogue/{id}        a saved custom catalogue's PDF (Catalogues > Custom catalogues)
 """
+from pathlib import Path
+
 from fastapi import APIRouter
 
 from fastapi import HTTPException
 
 from core import completed, reviews
+from core import custom_catalogues as cc
 
 from .. import audit
 from ..state import S, all_products
-from . import master, products
+from . import catalogues, master, products
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -114,10 +118,18 @@ def dashboard():
     for m in rows:
         m["variants"].sort(key=lambda v: v["name"].lower())
     mc = master._last_build()
+    built_by = (mc or {}).get("built_by") or ((_events("master.done").get("master") or [None])[-1] or {}).get("user_name")
+    saved = sorted(cc.load(S.work).values(), key=lambda e: e.get("built_at") or e.get("created_at") or "", reverse=True)
     return {"products": rows,
             "master": {"exists": bool(mc and mc.get("exists")), "pdf_name": (mc or {}).get("pdf_name"),
                        "built_at": (mc or {}).get("built_at"), "page_count": (mc or {}).get("page_count"),
-                       "product_count": (mc or {}).get("product_count")}}
+                       "product_count": (mc or {}).get("product_count"), "built_by": built_by},
+            # custom catalogues built on Catalogues > Custom catalogues, newest first (download only here)
+            "catalogues": [{"id": e["id"], "name": e.get("name", ""), "created_by": (e.get("created_by") or {}).get("name"),
+                            "created_at": e.get("created_at"), "built_at": e.get("built_at"),
+                            "product_count": e.get("product_count"), "page_count": e.get("page_count"),
+                            "file_name": cc.file_name(e.get("name", "")),
+                            "exists": bool(e.get("pdf")) and Path(e["pdf"]).is_file()} for e in saved]}
 
 
 @router.get("/download/{pid}/{kind}")
@@ -134,3 +146,8 @@ def download(pid: str, kind: str):
 @router.get("/master")
 def master_pdf():
     return master.download()
+
+
+@router.get("/catalogue/{cid}")
+def catalogue_pdf(cid: str):
+    return catalogues.download(cid)

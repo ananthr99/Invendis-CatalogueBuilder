@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileJson, FileText, Plus, RotateCcw, Trash2, Wand2 } from "lucide-react";
+import { ArrowRightLeft, FileJson, FileText, Plus, RotateCcw, Trash2, Wand2 } from "lucide-react";
 import { api, baseName, fileUrl, masterPageUrl, Meta, Rec } from "../api";
 import { TableEditor, Col } from "../components/TableEditor";
 import { same } from "./inherit";
@@ -215,7 +215,7 @@ export function HeaderSection({ rec, set, base, baseName }: SecProps) {
         <div className="grid3" style={{ gridTemplateColumns: "2fr 2fr 1fr" }}>
           <Field label={<>Eyebrow (red label) 1{m("eyebrow")}</>}><input className="input" value={eb[0] || ""} onChange={(e) => setEb(0, e.target.value)} /></Field>
           <Field label="Eyebrow 2"><input className="input" value={eb[1] || ""} onChange={(e) => setEb(1, e.target.value)} /></Field>
-          <Field label={<>Page no.{m("order")}</>} hint="Printed only in the Master Catalogue, not on this product's own PDF/Word."><input className="input" type="number" min={0} max={999} value={rec.order || 0} onChange={(e) => set({ order: Number(e.target.value) || 0 })} /></Field>
+          <Field label={<>Position{m("order")}</>} hint="Its place within its category in the full Master Catalogue. Page numbers are given when a catalogue is built; this product's own PDF/Word has none."><input className="input" type="number" min={0} max={999} value={rec.order || 0} onChange={(e) => set({ order: Number(e.target.value) || 0 })} /></Field>
         </div>
         <Field label={<>Description{m("description")}</>} hint={<span style={{ color: len > 420 ? "var(--warn)" : undefined }}>{len} characters — about 350 fits the hero area comfortably.
           {base && same(rec.description, base.description) && <b style={{ color: "var(--warn)" }}> This is {baseName}'s description: check it fits {rec.name} (for example cellular or Wi-Fi it doesn't have).</b>}</span>}>
@@ -249,12 +249,27 @@ export function TilesSection({ rec, set, meta, refreshMeta, base, baseName }: Se
   );
 }
 
-// ------------------------------------------------------------------ 4/5. Hardware, Software
-export function KvSection({ rec, set, field, title, base, baseName }: SecProps & { field: "hardware" | "software"; title: string }) {
+// ------------------------------------------------------------------ 4/5/6. Hardware, Software, Management Function
+// Software rows can be moved to Management Function (CLI, Telnet, SSH, SNMP, Web, RMON …) and back, one click a row.
+const MOVE_TO: Record<string, { field: string; label: string } | undefined> = {
+  software: { field: "management", label: "Management Function" },
+  management: { field: "software", label: "Software" },
+};
+export function KvSection({ rec, set, field, title, base, baseName }: SecProps & { field: "hardware" | "software" | "management"; title: string }) {
+  const to = MOVE_TO[field];
+  const sub = field === "management"
+    ? <>Management features (CLI, Telnet, SSH, SNMP, Web, RMON …), shown on the page as <b>Management Function</b> under Software.
+        Move rows here from the <b>Software</b> step with <ArrowRightLeft size={12} style={{ verticalAlign: -1 }} />, or add them below.
+        A value can have several lines. Empty: the section is left off the page.</>
+    : field === "software"
+      ? <>Switch a row off to leave it off the page. Use the arrows to reorder, or add rows at the bottom.
+          <ArrowRightLeft size={12} style={{ verticalAlign: -1, marginLeft: 4 }} /> moves a row to <b>Management Function</b>.</>
+      : "Switch a row off to leave it off the page. Use the arrows to reorder, or add rows at the bottom.";
   return (
-    <Card title={title} sub="Switch a row off to leave it off the page. Use the arrows to reorder, or add rows at the bottom.">
+    <Card title={title} sub={sub}>
       <TableEditor rows={rec[field] || []} onChange={(rows) => set({ [field]: rows })} cols={kvCols} addLabel="Add specification"
-        baseRows={base?.[field]} rowKey="key" baseName={baseName} />
+        baseRows={base?.[field]} rowKey="key" baseName={baseName}
+        moveTo={to && { label: to.label, onMove: (row) => set((r) => ({ ...r, [to.field]: [...(r[to.field] || []), row] })) }} />
     </Card>
   );
 }

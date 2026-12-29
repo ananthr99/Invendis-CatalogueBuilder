@@ -274,7 +274,7 @@ def find_conflicts(j, rec, brief):
         if not _yes(jv):
             continue
         sec, row = None, None
-        for s in ("hardware", "software", "physical"):
+        for s in ("hardware", "software", "management", "physical"):
             row = _find(rec[s], *keys)
             if row:
                 sec = s
@@ -283,7 +283,8 @@ def find_conflicts(j, rec, brief):
         if not pv:
             continue
         if nums(jv) != nums(pv):
-            targets = [[s, row["key"]] for s in ("hardware", "software", "physical") if row and _find(rec[s], row["key"])]
+            targets = [[s, row["key"]] for s in ("hardware", "software", "management", "physical")
+                       if row and _find(rec.get(s) or [], row["key"])]
             if not targets and sec is None:
                 targets = [["hardware", keys[0]]]
             out.append({"field": label, "json": jv, "pdf": pv, "targets": targets, "choice": None})
@@ -303,11 +304,12 @@ def apply_conflict(rec, c):
         return
     val = c["json"] if c["choice"] == "json" else c["pdf"]
     for sec, key in c["targets"]:
-        row = _find(rec[sec], key)
+        rows = rec.setdefault(sec, [])          # "management": not in records made before it existed
+        row = _find(rows, key)
         if row:
             row["value"] = val
         else:
-            rec[sec].append({"key": key, "value": val, "show": True})
+            rows.append({"key": key, "value": val, "show": True})
 
 
 def build_record(j, mc, cfg, image_path="", brief_no=None, detailed_no=None, use_case_lib=None):
@@ -378,7 +380,7 @@ def build_record(j, mc, cfg, image_path="", brief_no=None, detailed_no=None, use
         "description": clean(j.get("desc", "")),
         "image": str(image_path or ""),
         "tiles": [], "badges": [],
-        "hardware": hw, "software": sw, "physical": phys,
+        "hardware": hw, "software": sw, "management": [], "physical": phys,
         "ordering": ordering,
         "use_cases": [{"title": u, "desc": use_case_lib.get(u, "")} for u in j.get("use_cases", [])],
         "compliance": compliance.default_rows(cfg, cat, ip),

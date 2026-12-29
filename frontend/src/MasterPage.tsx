@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Download, Eye, FileCheck2, Hammer, Loader2, Save } from "lucide-react";
 import { api, apiUrl, fmtWhen, Job, waitJob } from "./api";
+import { CustomCatalogues } from "./CustomCatalogues";
 import { JobBar } from "./SettingsPage";
-import { Alert, Card, Field, useUI } from "./ui";
+import { Alert, Card, Field, Seg, useUI } from "./ui";
 
 type Scanned = { page: number; pdf: string; product: string; category: string };
 type LastBuild = { pdf_name: string; built_at: string; page_count: number; product_count: number; categories: string[]; exists: boolean };
@@ -12,8 +13,23 @@ const COVER: [string, string, boolean?][] = [["eyebrow", "Eyebrow label (red tex
 const CONTACT: [string, string, boolean?][] = [["company", "Company name"], ["address", "Address", true], ["email", "Email"],
   ["phone", "Phone"], ["website", "Website"], ["footer_tag", "Bottom bar tagline"]];
 
-/** Master Catalogue: design the cover & index pages, preview them, then merge every datasheet into one PDF. */
-export function MasterPage() {
+/** Catalogues: the Master Catalogue (every approved main product, no variants) and custom catalogues
+ * (CustomCatalogues.tsx). #/master and #/master/custom. */
+export function MasterPage({ tab = "master" }: { tab?: "master" | "custom" }) {
+  return (
+    <div className="page-scroll"><div className="page-inner">
+      <div><h1 className="page-title">Catalogues</h1>
+        <div className="muted">Merge approved datasheets into one PDF with a cover and an index. Pages are numbered by their place in the
+          catalogue; a product's own PDF has no page number.</div></div>
+      <div className="cat-tabs"><Seg value={tab} options={[["master", "Master Catalogue"], ["custom", "Custom catalogues"]]}
+        onChange={(t) => { location.hash = t === "custom" ? "/master/custom" : "/master"; }} /></div>
+      {tab === "custom" ? <CustomCatalogues /> : <MasterCatalogue />}
+    </div></div>
+  );
+}
+
+/** Master Catalogue: design the cover & index pages, preview them, then merge every approved main product's datasheet into one PDF. */
+function MasterCatalogue() {
   const { toast } = useUI();
   const [s, setS] = useState<Record<string, any> | null>(null);
   const [inv, setInv] = useState(""); const [sil, setSil] = useState(""); const [outDir, setOutDir] = useState("");
@@ -31,6 +47,7 @@ export function MasterPage() {
     api.get("/api/master-catalogue").then((d) => { setS(d.settings); setInv(d.defaults.inv_logo); setSil(d.defaults.sil_logo); setOutDir(d.defaults.output_dir); setLast(d.last_build); });
   }, []);
   const [scanning, setScanning] = useState(false);
+  const [rescan, setRescan] = useState(0);        // after saving: the order and page numbers follow the settings
   useEffect(() => {
     if (!outDir) return;
     let live = true;
@@ -40,7 +57,7 @@ export function MasterPage() {
         .then((d) => { if (live) { setScanned(d.products); setSkipped(d.skipped || []); } }).finally(() => live && setScanning(false));
     }, 400);
     return () => { live = false; clearTimeout(t); };
-  }, [outDir]);
+  }, [outDir, rescan]);
   if (!s) return <div className="empty-state"><Loader2 className="spin" /></div>;
 
   const set = (k: string, v: any) => setS({ ...s, [k]: v });
@@ -50,7 +67,7 @@ export function MasterPage() {
   const setName = (p: string, v: string) => { const n = { ...nameOv }; if (v !== p) n[p] = v; else delete n[p]; set("name_overrides", n); };
   const setCat = (r: Scanned, v: string) => { const n = { ...catOv }; if (v !== r.category) n[r.product] = v; else delete n[r.product]; set("cat_overrides", n); };
 
-  const save = async () => { await api.put("/api/master-catalogue/settings", s); toast("Settings saved."); };
+  const save = async () => { await api.put("/api/master-catalogue/settings", s); toast("Settings saved."); setRescan((n) => n + 1); };
   const preview = async () => {
     setBusy(true);
     try { setPrev(await api.post("/api/master-catalogue/preview", { settings: s, inv_logo: inv, sil_logo: sil, output_dir: outDir })); }
@@ -70,9 +87,9 @@ export function MasterPage() {
   );
 
   return (
-    <div className="page-scroll"><div className="page-inner">
-      <div><h1 className="page-title">Master Catalogue</h1>
-        <div className="muted">Design the cover and index pages, preview them, then merge every <b>approved</b> product datasheet into one PDF.</div></div>
+    <>
+      <div className="muted">Every <b>approved</b> main product's datasheet (variants are left out), by category in the order set below, then by
+        each product's <b>Position</b>. Design the cover and index pages, preview them, then build.</div>
 
       {last && <Card title="Latest Master Catalogue">
         <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
@@ -90,7 +107,7 @@ export function MasterPage() {
         <div className="grid3">
           <Field label="Invendis logo path"><input className="input" value={inv} onChange={(e) => setInv(e.target.value)} /></Field>
           <Field label="SILBO logo path"><input className="input" value={sil} onChange={(e) => setSil(e.target.value)} /></Field>
-          <Field label="Output folder" hint={scanning ? "Scanning the output folder…" : `${scanned.length} approved datasheets found`}><input className="input" value={outDir} onChange={(e) => setOutDir(e.target.value)} /></Field>
+          <Field label="Output folder" hint={scanning ? "Reading the approved datasheets…" : `${scanned.length} approved main-product datasheets · the PDF is saved beside this folder`}><input className="input" value={outDir} onChange={(e) => setOutDir(e.target.value)} /></Field>
         </div>
       </Card>
 
@@ -107,15 +124,15 @@ export function MasterPage() {
           </div>
           <div><b>Product → category & name</b><div className="small muted">Edit the display name or category for any row. Changes apply only to the index page, not the datasheet PDFs.</div></div>
           {scanned.length ? <div className="tbl"><table>
-            <thead><tr><th style={{ width: 60 }}>Page</th><th>Product (from PDF)</th><th>Display name</th><th style={{ width: 200 }}>Category</th></tr></thead>
+            <thead><tr><th style={{ width: 60 }} title="The page it will be on (after saving the settings)">Page</th><th>Product (from PDF)</th><th>Display name</th><th style={{ width: 200 }}>Category</th></tr></thead>
             <tbody>{scanned.map((r) => (
               <tr key={r.pdf}><td style={{ paddingLeft: 10 }}>{r.page}</td><td style={{ paddingLeft: 10 }}>{r.product}</td>
                 <td><input type="text" value={nameOv[r.product] ?? r.product} onChange={(e) => setName(r.product, e.target.value)} /></td>
                 <td><select className="select" style={{ padding: "5px 8px" }} value={catOv[r.product] ?? r.category} onChange={(e) => setCat(r, e.target.value)}>
                   {knownCats.map((c) => <option key={c}>{c}</option>)}</select></td></tr>
             ))}</tbody></table></div>
-            : scanning ? <div className="small muted row" style={{ gap: 6 }}><Loader2 size={14} className="spin" />Reading the product PDFs in the output folder…</div>
-            : <div className="small muted">(No approved datasheets in this folder yet — approve products first, or check the output folder above.)</div>}
+            : scanning ? <div className="small muted row" style={{ gap: 6 }}><Loader2 size={14} className="spin" />Reading the approved datasheets…</div>
+            : <div className="small muted">(No approved datasheets yet: approve products first.)</div>}
           {skipped.length > 0 && <Alert kind="info">Left out because they aren't approved (never approved, renamed or deleted products, or files copied in by hand): {skipped.join(", ")}</Alert>}
         </div>
       </Card>
@@ -146,6 +163,6 @@ export function MasterPage() {
           </Alert>}
         </div>
       </Card>}
-    </div></div>
+    </>
   );
 }

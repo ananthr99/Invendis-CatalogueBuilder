@@ -14,6 +14,7 @@ export const STEP_FIELDS: Record<string, string[]> = {
   tiles: ["tiles", "badges"],
   hardware: ["hardware"],
   software: ["software"],
+  management: ["management"],
   ordering: ["ordering", "ordering_mode", "ordering_image"],
   physical: ["physical", "use_cases", "ip_rating"],
   compliance: ["compliance"],
@@ -24,9 +25,9 @@ export const STEP_FIELDS: Record<string, string[]> = {
 /** Friendly names for fields, for "Changed for RTS04-1: subtitle, description". */
 export const FIELD_LABEL: Record<string, string> = {
   image: "product image", name: "product name", subtitle: "subtitle", bar_title: "header bar title",
-  category_plural: "header bar category", category: "category", eyebrow: "red labels", order: "page no.",
+  category_plural: "header bar category", category: "category", eyebrow: "red labels", order: "position",
   description: "description", tiles: "spec tiles", badges: "highlights", hardware: "hardware table",
-  software: "software table", ordering: "ordering table", ordering_mode: "ordering table/image",
+  software: "software table", management: "Management Function table", ordering: "ordering table", ordering_mode: "ordering table/image",
   ordering_image: "ordering image", physical: "physical table", use_cases: "use cases", ip_rating: "IP rating",
   compliance: "compliance marks", footer: "footer", placement: "section placement", density: "text size",
 };

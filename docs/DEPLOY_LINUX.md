@@ -106,8 +106,9 @@ Going back replaces only the program. The data stays as it is.
 
 Backups: nightly at 02:15 (the last 14 are kept) and before every update (the last 5 are kept), in
 `/var/backups/catalogue-builder`. Each one holds `work/` (with a consistent copy of the audit log), `output/`,
-`data/`, `assets/logos/` and `config.yaml`. Built catalogues are downloaded from the app itself (product page,
-Master Catalogue page), so nobody needs access to the server's folders.
+`data/`, `assets/logos/` and `config.yaml` (saved custom catalogues are in `output/_catalogues/`, so they are
+backed up too). Built files are downloaded from the app itself (product page, Dashboard, Catalogues page), so
+nobody needs access to the server's folders.
 
 ## 5. Data: what an update changes and what it keeps
 

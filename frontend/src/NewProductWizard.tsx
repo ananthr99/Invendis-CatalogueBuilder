@@ -120,7 +120,7 @@ export function NewProductWizard({ meta, products, onClose, onCreated }:
         <Field label={mode === "copy" ? "Description (leave empty to keep the copied one)" : "Description"} hint={`${f.desc.length} characters — about 350 fits the hero area comfortably.`}>
           <textarea className="textarea" rows={4} value={f.desc} onChange={(e) => set("desc", e.target.value)} placeholder="One or two sentences on what the product is and who it's for." />
         </Field>
-        <Field label="Page no. (optional)" hint="Position in the Master Catalogue. Leave empty to add it at the end." style={{ maxWidth: 220 }}>
+        <Field label="Position (optional)" hint="Its place within its category in the Master Catalogue. Leave empty to add it at the end." style={{ maxWidth: 260 }}>
           <input className="input" type="number" min={0} value={f.order} onChange={(e) => set("order", e.target.value)} />
         </Field>
       </>}

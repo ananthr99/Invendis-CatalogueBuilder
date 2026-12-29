@@ -968,6 +968,9 @@ export function ProductPage({
             title="Software & networking specifications"
           />
         )}
+        {section === "management" && (
+          <KvSection {...p} field="management" title="Management Function" />
+        )}
         {section === "ordering" && !vinfo && <OrderingSection {...p} />}
         {section === "ordering" && vinfo && (
           // a variant datasheet has no ordering information: the step is shown, its table stays empty

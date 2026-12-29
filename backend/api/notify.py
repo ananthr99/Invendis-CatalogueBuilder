@@ -19,7 +19,7 @@ from core import variants
 from . import audit, mailer, roles
 
 IST = timezone(timedelta(hours=5, minutes=30))
-SECTION_LABELS = {"header": "Header", "tiles": "Tiles & highlights", "hardware": "Hardware", "software": "Software",
+SECTION_LABELS = {"header": "Header", "tiles": "Tiles & highlights", "hardware": "Hardware", "software": "Software", "management": "Management Function",
                   "ordering": "Ordering", "physical": "Physical & use cases", "compliance": "Compliance",
                   "footer": "Footer", "layout": "Page layout"}
 

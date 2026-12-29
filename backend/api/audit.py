@@ -71,6 +71,10 @@ ACTIONS = {
     "master.build": "Started Master Catalogue build",
     "master.done": "Built Master Catalogue",
     "master.download": "Downloaded Master Catalogue",
+    "catalogue.build": "Built custom catalogue",
+    "catalogue.rebuild": "Rebuilt custom catalogue",
+    "catalogue.download": "Downloaded custom catalogue",
+    "catalogue.delete": "Deleted custom catalogue",
     "job.error": "Background job failed",
 }
 

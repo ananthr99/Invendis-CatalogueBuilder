@@ -1,13 +1,10 @@
 """Master Catalogue Assembly
 ==============================================
-Builds a single merged PDF:
-  Page 1  — Branded cover page
-  Page 2  — Category-wise index with clickable hyperlinks
-  Page 3+ — Product datasheets sorted by the page number
-             printed at the top of each datasheet PDF.
-
-Usage (standalone test):
-  python -m core.assemble --output master_catalogue.pdf
+Builds a single merged PDF (the Master Catalogue and custom catalogues):
+  Page 1   — Branded cover page
+  Page 2+  — Category-wise index with clickable hyperlinks (more pages when it doesn't fit on one)
+  then     — The datasheets in the catalogue's order, each printed with the page number it lands on
+             (a product's own PDF has none; see core.catalogue_pages).
 """
 
 from __future__ import annotations
@@ -113,64 +110,14 @@ def _prepare_logos(invendis_logo: Optional[str], silbo_logo: Optional[str]) -> t
     return inv_path, sil_path
 
 
-# ---------------------------------------------------------------------------
-# 1. Extract page number from a product PDF
-# ---------------------------------------------------------------------------
-def extract_page_number(pdf_path: str) -> int:
-    """Read the first page of *pdf_path* and return the catalogue page number."""
-    if pymupdf is None:
-        raise RuntimeError("pymupdf is not installed — run: pip install pymupdf")
-    doc = pymupdf.open(pdf_path)
-    try:
-        text = doc[0].get_text()
-    finally:
-        doc.close()
-    m = re.search(r"\bPage\s+(\d+)\b", text, re.IGNORECASE)
-    return int(m.group(1)) if m else 0
-
-
-# ---------------------------------------------------------------------------
-# 2. Scan output directory → sorted list of (page_no, pdf_path, name, category)
-# ---------------------------------------------------------------------------
-def scan_output_dir(output_dir: str, only: Optional[set] = None) -> list[tuple[int, str, str, str]]:
-    """Return a list of tuples sorted by page number.
-    only: the folders to use (resolved paths, e.g. the approved catalogues); None = every folder."""
-    if pymupdf is None:
-        raise RuntimeError("pymupdf is not installed — run: pip install pymupdf")
-
-    base = Path(output_dir)
-    results: list[tuple[int, str, str, str]] = []
-
-    for folder in base.iterdir():
-        if not folder.is_dir():
-            continue
-        if only is not None and str(folder.resolve()) not in only:
-            continue
-        # prefer the copy with the page number (master/<NAME>_Catalogue_master.pdf); catalogues built before the
-        # single-product downloads dropped their page number have only the one PDF, which still has it
-        newest = lambda fs: sorted(fs, key=lambda f: f.stat().st_mtime, reverse=True)  # noqa: E731
-        pdfs = newest((folder / "master").glob("*_master.pdf")) or newest(folder.glob("*.pdf"))
-        if not pdfs:
-            continue
-        pdf_path = str(pdfs[0])
-        try:
-            doc = pymupdf.open(pdf_path)
-            text = doc[0].get_text()
-            doc.close()
-        except Exception:
-            continue
-
-        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-        m = re.search(r"\bPage\s+(\d+)\b", text, re.IGNORECASE)
-        page_no = int(m.group(1)) if m else 0
-
-        prod_name = lines[2] if len(lines) > 2 else folder.name
-        category  = lines[4] if len(lines) > 4 else "Other"
-
-        results.append((page_no, pdf_path, prod_name, category))
-
-    results.sort(key=lambda t: (t[0] == 0, t[0]))
-    return results
+def _fit_text(c, text, font, size, x, y, max_w=None):
+    """drawString, the font made smaller (down to 40%) so the text stays within the page."""
+    max_w = max_w or (W - x - 14 * mm)
+    s = size
+    while s > size * 0.4 and c.stringWidth(text, font, s) > max_w:
+        s -= 0.5
+    c.setFont(font, s)
+    c.drawString(x, y, text)
 
 
 # ---------------------------------------------------------------------------
@@ -271,18 +218,14 @@ def build_cover_pdf(out_path: str,
     text_centre_y = BODY_BOT + (STRIPE_Y - BODY_BOT) * 0.56
 
     c.setFillColor(WHITE)
-    c.setFont("Helvetica-Bold", 9.5)
-    c.drawString(14 * mm, text_centre_y + 42 * mm, eyebrow)
+    _fit_text(c, eyebrow, "Helvetica-Bold", 9.5, 14 * mm, text_centre_y + 42 * mm)
     c.setStrokeColor(RED)
     c.setLineWidth(1.0)
     c.line(14 * mm, text_centre_y + 40 * mm, 65 * mm, text_centre_y + 40 * mm)
 
     c.setFillColor(WHITE)
-    c.setFont("Helvetica", 32)
-    c.drawString(14 * mm, text_centre_y + 24 * mm, title_top)
-
-    c.setFont("Helvetica-Bold", 54)
-    c.drawString(14 * mm, text_centre_y - 4 * mm, title_main)
+    _fit_text(c, title_top, "Helvetica", 32, 14 * mm, text_centre_y + 24 * mm)
+    _fit_text(c, title_main, "Helvetica-Bold", 54, 14 * mm, text_centre_y - 4 * mm)
 
     c.setStrokeColor(RED)
     c.setLineWidth(3.5)
@@ -293,8 +236,7 @@ def build_cover_pdf(out_path: str,
     c.drawString(14 * mm, text_centre_y - 18 * mm, year)
 
     c.setFillColor(WHITE)
-    c.setFont("Helvetica", 10.5)
-    c.drawString(14 * mm, text_centre_y - 27 * mm, tagline)
+    _fit_text(c, tagline, "Helvetica", 10.5, 14 * mm, text_centre_y - 27 * mm)
 
     # ── 6. Silbo logo ────────────────────────────────────────────────────────
     if sil_logo:
@@ -356,358 +298,271 @@ def build_cover_pdf(out_path: str,
 
 
 # ---------------------------------------------------------------------------
-# 4. Index page — category-wise TOC with clickable hyperlinks
+# 4. Index pages — category-wise TOC with clickable hyperlinks
 # ---------------------------------------------------------------------------
-def build_index_pdf(out_path: str,
-                    products: list[tuple[int, str, str, str]],
-                    page_offset: int = 2,
-                    invendis_logo: Optional[str] = None,
-                    settings: Optional[dict] = None) -> tuple[str, list]:
-    """Generate the index page with category-wise TOC.
+IDX_HEADER_H = 22 * mm if rl_canvas else 0
+IDX_COLS, IDX_MARGIN, IDX_COL_GAP = 2, 10 * mm, 6 * mm
+IDX_ROW_H, IDX_CAT_H, IDX_GAP, IDX_BOTTOM = 6.0 * mm, 7.5 * mm, 3.5 * mm, 14 * mm
 
-    Returns (out_path, link_specs) where link_specs is a list of dicts:
-        {"rect": (x0,y0,x1,y1), "target_page": int}  — PDF coords (pt), 0-based target page
-    """
+
+def _index_layout(groups):
+    """groups: [(category, [(page_no, name), ...]), ...]. Places the category bars and rows in two columns per page,
+    continuing onto further index pages (a category that doesn't fit carries on under a "(cont.)" bar).
+    Returns a list of ops {"kind": "cat"|"row", "page", "col", "y", ...}; the layout doesn't depend on the page
+    numbers, so the number of index pages is known before the datasheets are numbered."""
+    title_y = H - IDX_HEADER_H - 14 * mm
+    start_y = title_y - 7 * mm
+    ops, page, col, y = [], 0, 0, start_y
+
+    def next_col():
+        nonlocal page, col, y
+        col += 1
+        if col >= IDX_COLS:
+            page, col = page + 1, 0
+        y = start_y
+
+    for cat, rows in groups:
+        # the bar plus at least one row (and the whole category if it fits in an empty column) on this column
+        need = IDX_CAT_H + min(len(rows), 1) * IDX_ROW_H
+        whole = IDX_CAT_H + len(rows) * IDX_ROW_H
+        if y - need < IDX_BOTTOM:
+            next_col()                  # not even the bar and one row fit
+        elif y - whole < IDX_BOTTOM and y < start_y and whole <= start_y - IDX_BOTTOM:
+            next_col()                  # keep a category together when it fits in a fresh column
+        y -= IDX_CAT_H
+        ops.append({"kind": "cat", "page": page, "col": col, "y": y, "cat": cat, "count": len(rows), "cont": False})
+        for i, (pg, name) in enumerate(rows):
+            if y - IDX_ROW_H < IDX_BOTTOM:
+                next_col()
+                y -= IDX_CAT_H
+                ops.append({"kind": "cat", "page": page, "col": col, "y": y, "cat": cat, "count": len(rows), "cont": True})
+            y -= IDX_ROW_H
+            ops.append({"kind": "row", "page": page, "col": col, "y": y, "i": i, "name": name, "pg": pg})
+        y -= IDX_GAP
+    return ops
+
+
+def index_page_count(groups) -> int:
+    ops = _index_layout(groups)
+    return (max(o["page"] for o in ops) + 1) if ops else 1
+
+
+def build_index_pdf(out_path: str, groups, invendis_logo: Optional[str] = None,
+                    settings: Optional[dict] = None, footer_label: str = "") -> tuple[str, list, int]:
+    """The index pages. groups: [(category, [(page_no, name), ...])] in the order they appear; page_no is the
+    catalogue page (1 = cover) printed as "p.NN" and linked to.
+    Returns (out_path, link_specs, page_count); link_specs: {"index_page": 0-based page of the index,
+    "rect": (x0, y0, x1, y1) in PDF points from the bottom, "target_page": 0-based page of the catalogue}."""
     if rl_canvas is None:
         raise RuntimeError("reportlab is not installed — run: pip install reportlab")
 
     s = settings or {}
-    index_title    = s.get("index_title", "Product Index")
-    cat_order_str  = s.get("cat_order", "")
-    name_overrides = s.get("name_overrides", {})
-    cat_overrides  = s.get("cat_overrides", {})
+    index_title = s.get("index_title") or "Product Index"
+    footer_label = footer_label or f"PRODUCT CATALOGUE {s.get('year', '')}".strip()
 
     inv_logo = None
     if invendis_logo and os.path.exists(invendis_logo):
-        if os.path.exists(_INV_LOGO_TMP):
+        if os.path.exists(_INV_LOGO_TMP) or _prepare_logo(invendis_logo, _INV_LOGO_TMP, threshold=60):
             inv_logo = _INV_LOGO_TMP
-        else:
-            if _prepare_logo(invendis_logo, _INV_LOGO_TMP, threshold=60):
-                inv_logo = _INV_LOGO_TMP
+
+    ops = _index_layout(groups)
+    n_pages = (max(o["page"] for o in ops) + 1) if ops else 1
+    n_products = sum(len(r) for _, r in groups)
+    n_cats = len({cat for cat, _ in groups})
+    col_w = (W - 2 * IDX_MARGIN - IDX_COL_GAP) / 2
+    left_x = [IDX_MARGIN, IDX_MARGIN + col_w + IDX_COL_GAP]
+    title_y = H - IDX_HEADER_H - 14 * mm
 
     c = rl_canvas.Canvas(out_path, pagesize=A4)
+    links: list[dict] = []
 
-    # ── background ──────────────────────────────────────────────────────────
-    c.setFillColor(WHITE)
-    c.rect(0, 0, W, H, fill=1, stroke=0)
-
-    # ── top header band (white, matching cover page) ─────────────────────────
-    HEADER_H = 22 * mm
-    c.setFillColor(WHITE)
-    c.rect(0, H - HEADER_H, W, HEADER_H, fill=1, stroke=0)
-
-    if inv_logo:
-        try:
-            logo_w = 36 * mm
-            logo_h = 11 * mm
-            c.drawImage(inv_logo,
-                        10 * mm,
-                        H - HEADER_H + (HEADER_H - logo_h) / 2,
-                        width=logo_w, height=logo_h,
-                        preserveAspectRatio=True, mask="auto")
-        except Exception:
-            # Fallback: text header
-            c.setFillColor(BLUE)
-            c.setFont("Helvetica-Bold", 11)
-            c.drawString(10 * mm, H - HEADER_H + HEADER_H / 2 - 4, "Invendis Technologies")
-
-    c.setFillColor(DGREY)
-    c.setFont("Helvetica", 8)
-    c.drawRightString(W - 10 * mm,
-                      H - HEADER_H + HEADER_H / 2 - 3,
-                      "www.invendis.com")
-
-    # Red accent stripe
-    c.setFillColor(RED)
-    c.rect(0, H - HEADER_H - 2.5 * mm, W, 2.5 * mm, fill=1, stroke=0)
-
-    # ── page title ───────────────────────────────────────────────────────────
-    TITLE_Y = H - HEADER_H - 14 * mm
-    c.setFillColor(BLUE)
-    c.setFont("Helvetica-Bold", 22)
-    c.drawString(10 * mm, TITLE_Y, index_title)
-
-    c.setFillColor(DGREY)
-    c.setFont("Helvetica", 8.5)
-    n_cats = len(set(p[3] for p in products))
-    c.drawRightString(W - 10 * mm, TITLE_Y + 1 * mm,
-                      f"{len(products)} products across {n_cats} categories")
-
-    # underline
-    c.setStrokeColor(RED)
-    c.setLineWidth(2.0)
-    c.line(10 * mm, TITLE_Y - 2.5 * mm, W - 10 * mm, TITLE_Y - 2.5 * mm)
-    c.setStrokeColor(GREY)
-    c.setLineWidth(0.5)
-    c.line(10 * mm, TITLE_Y - 3 * mm, W - 10 * mm, TITLE_Y - 3 * mm)
-
-    # ── build merged-page lookup ──────────────────────────────────────────────
-    pg_to_merged: dict[int, int] = {}
-    for idx, (pg_no, _, _, _) in enumerate(products):
-        pg_to_merged[pg_no] = page_offset + idx  # 0-based merged page
-
-    categories: dict[str, list] = defaultdict(list)
-    for pg_no, _, name, cat in products:
-        effective_cat = cat_overrides.get(name, cat)
-        categories[effective_cat].append((pg_to_merged[pg_no], name, pg_no))
-
-    # Category order — from settings if provided, else hard default
-    if cat_order_str:
-        CAT_ORDER = [c.strip() for c in cat_order_str.split(",") if c.strip()]
-    else:
-        CAT_ORDER = [
-            "Edge Computers", "Computer", "Routers", "Gateways",
-            "Switches", "Outdoor Unit", "PCB", "Other", "Energy Meter",
-        ]
-    ordered_cats = [cn for cn in CAT_ORDER if cn in categories]
-    for cn in categories:
-        if cn not in ordered_cats:
-            ordered_cats.append(cn)
-
-    # ── 2-column layout ──────────────────────────────────────────────────────
-    COLS        = 2
-    MARGIN      = 10 * mm
-    COL_GAP     = 6 * mm
-    COL_W       = (W - 2 * MARGIN - COL_GAP) / 2
-    LEFT_X      = [MARGIN, MARGIN + COL_W + COL_GAP]
-    ROW_H       = 6.0 * mm
-    CAT_H       = 7.5 * mm
-    INTER_GAP   = 3.5 * mm
-    START_Y     = TITLE_Y - 7 * mm
-    BOTTOM      = 14 * mm
-
-    cur_col = 0
-    cur_y   = START_Y
-    link_specs: list[dict] = []
-
-    for cat_name in ordered_cats:
-        entries = sorted(categories[cat_name], key=lambda e: e[2])
-
-        needed = CAT_H + len(entries) * ROW_H + INTER_GAP
-        if cur_y - needed < BOTTOM:
-            cur_col += 1
-            cur_y = START_Y
-            if cur_col >= COLS:
-                break
-
-        x = LEFT_X[cur_col]
-
-        # ── Category header ─────────────────────────────────────────────────
-        cur_y -= CAT_H
+    def header(page):
+        c.setFillColor(WHITE)
+        c.rect(0, 0, W, H, fill=1, stroke=0)
+        if inv_logo:
+            try:
+                c.drawImage(inv_logo, 10 * mm, H - IDX_HEADER_H + (IDX_HEADER_H - 11 * mm) / 2,
+                            width=36 * mm, height=11 * mm, preserveAspectRatio=True, mask="auto")
+            except Exception:
+                c.setFillColor(BLUE)
+                c.setFont("Helvetica-Bold", 11)
+                c.drawString(10 * mm, H - IDX_HEADER_H + IDX_HEADER_H / 2 - 4, "Invendis Technologies")
+        c.setFillColor(DGREY)
+        c.setFont("Helvetica", 8)
+        c.drawRightString(W - 10 * mm, H - IDX_HEADER_H + IDX_HEADER_H / 2 - 3, "www.invendis.com")
+        c.setFillColor(RED)
+        c.rect(0, H - IDX_HEADER_H - 2.5 * mm, W, 2.5 * mm, fill=1, stroke=0)
         c.setFillColor(BLUE)
-        c.rect(x, cur_y, COL_W, CAT_H, fill=1, stroke=0)
-        c.setFillColor(RED)
-        c.rect(x, cur_y, 3 * mm, CAT_H, fill=1, stroke=0)
-        c.setFillColor(WHITE)
-        c.setFont("Helvetica-Bold", 8.5)
-        c.drawString(x + 5 * mm, cur_y + 2.3 * mm, cat_name.upper())
+        c.setFont("Helvetica-Bold", 22)
+        c.drawString(10 * mm, title_y, index_title + (" (continued)" if page else ""))
+        c.setFillColor(DGREY)
+        c.setFont("Helvetica", 8.5)
+        right = f"{n_products} product{'s' if n_products != 1 else ''} across {n_cats} categor{'ies' if n_cats != 1 else 'y'}"
+        if n_pages > 1:
+            right += f"  ·  index page {page + 1} of {n_pages}"
+        c.drawRightString(W - 10 * mm, title_y + 1 * mm, right)
+        c.setStrokeColor(RED)
+        c.setLineWidth(2.0)
+        c.line(10 * mm, title_y - 2.5 * mm, W - 10 * mm, title_y - 2.5 * mm)
+        c.setStrokeColor(GREY)
+        c.setLineWidth(0.5)
+        c.line(10 * mm, title_y - 3 * mm, W - 10 * mm, title_y - 3 * mm)
 
-        count_label = str(len(entries))
-        pill_w = c.stringWidth(count_label, "Helvetica-Bold", 7) + 4 * mm
+    def footer():
+        c.setFillColor(BLUE)
+        c.rect(0, 0, W, 10 * mm, fill=1, stroke=0)
         c.setFillColor(RED)
-        c.roundRect(x + COL_W - pill_w - 2 * mm,
-                    cur_y + 1.2 * mm,
-                    pill_w, 5 * mm, 1.5 * mm, fill=1, stroke=0)
+        c.rect(0, 10 * mm - 1.5 * mm, W, 1.5 * mm, fill=1, stroke=0)
         c.setFillColor(WHITE)
+        c.setFont("Helvetica", 7)
+        c.drawString(10 * mm, 3.5 * mm, "Invendis Technologies India Pvt. Ltd.  |  www.invendis.com")
         c.setFont("Helvetica-Bold", 7)
-        c.drawCentredString(x + COL_W - pill_w / 2 - 2 * mm,
-                            cur_y + 2.4 * mm, count_label)
+        c.drawRightString(W - 10 * mm, 3.5 * mm, footer_label.upper())
 
-        # ── Product rows ────────────────────────────────────────────────────
-        for row_i, (merged_pg, name, orig_pg) in enumerate(
-                [(mp, name_overrides.get(nm, nm), op) for mp, nm, op in entries]):
-            if cur_y - ROW_H < BOTTOM:
-                break
-            cur_y -= ROW_H
-
-            if row_i % 2 == 0:
+    for page in range(n_pages):
+        header(page)
+        for o in (o for o in ops if o["page"] == page):
+            x, y = left_x[o["col"]], o["y"]
+            if o["kind"] == "cat":
+                c.setFillColor(BLUE)
+                c.rect(x, y, col_w, IDX_CAT_H, fill=1, stroke=0)
+                c.setFillColor(RED)
+                c.rect(x, y, 3 * mm, IDX_CAT_H, fill=1, stroke=0)
+                c.setFillColor(WHITE)
+                c.setFont("Helvetica-Bold", 8.5)
+                label = o["cat"].upper() + (" (CONT.)" if o["cont"] else "")
+                while c.stringWidth(label, "Helvetica-Bold", 8.5) > col_w - 20 * mm and len(label) > 4:
+                    label = label[:-2]
+                c.drawString(x + 5 * mm, y + 2.3 * mm, label)
+                count = str(o["count"])
+                pill_w = c.stringWidth(count, "Helvetica-Bold", 7) + 4 * mm
+                c.setFillColor(RED)
+                c.roundRect(x + col_w - pill_w - 2 * mm, y + 1.2 * mm, pill_w, 5 * mm, 1.5 * mm, fill=1, stroke=0)
+                c.setFillColor(WHITE)
+                c.setFont("Helvetica-Bold", 7)
+                c.drawCentredString(x + col_w - pill_w / 2 - 2 * mm, y + 2.4 * mm, count)
+                continue
+            if o["i"] % 2 == 0:
                 c.setFillColor(colors.HexColor("#F5F6FA"))
-                c.rect(x, cur_y, COL_W, ROW_H, fill=1, stroke=0)
-
+                c.rect(x, y, col_w, IDX_ROW_H, fill=1, stroke=0)
             c.setStrokeColor(colors.HexColor("#E8EAF0"))
             c.setLineWidth(0.3)
-            c.line(x, cur_y, x + COL_W, cur_y)
-
+            c.line(x, y, x + col_w, y)
             c.setFillColor(BLUE)
             c.setFont("Helvetica", 8)
-            max_name_w = COL_W - 18 * mm
-            display_name = name
-            while c.stringWidth(display_name, "Helvetica", 8) > max_name_w and len(display_name) > 4:
-                display_name = display_name[:-2]
-            c.drawString(x + 4 * mm, cur_y + 1.8 * mm, display_name)
-
-            pg_label = f"p.{orig_pg:02d}"
+            name = o["name"]
+            while c.stringWidth(name, "Helvetica", 8) > col_w - 18 * mm and len(name) > 4:
+                name = name[:-2]
+            c.drawString(x + 4 * mm, y + 1.8 * mm, name)
+            pg_label = f"p.{o['pg']:02d}"
             badge_w = c.stringWidth(pg_label, "Helvetica-Bold", 7.5) + 3.5 * mm
             c.setFillColor(colors.HexColor("#ECEFFE"))
-            c.roundRect(x + COL_W - badge_w - 1.5 * mm,
-                        cur_y + 0.8 * mm,
-                        badge_w, 4.4 * mm, 1.2 * mm, fill=1, stroke=0)
+            c.roundRect(x + col_w - badge_w - 1.5 * mm, y + 0.8 * mm, badge_w, 4.4 * mm, 1.2 * mm, fill=1, stroke=0)
             c.setFillColor(RED)
             c.setFont("Helvetica-Bold", 7.5)
-            c.drawCentredString(x + COL_W - badge_w / 2 - 1.5 * mm,
-                                cur_y + 1.8 * mm, pg_label)
-
-            link_specs.append({
-                "rect": (x, cur_y, x + COL_W, cur_y + ROW_H),
-                "target_page": merged_pg,
-            })
-
-        cur_y -= INTER_GAP
-
-    # ── footer ───────────────────────────────────────────────────────────────
-    c.setFillColor(BLUE)
-    c.rect(0, 0, W, 10 * mm, fill=1, stroke=0)
-    c.setFillColor(RED)
-    c.rect(0, 10 * mm - 1.5 * mm, W, 1.5 * mm, fill=1, stroke=0)
-    c.setFillColor(WHITE)
-    c.setFont("Helvetica", 7)
-    c.drawString(10 * mm, 3.5 * mm, "Invendis Technologies India Pvt. Ltd.  |  www.invendis.com")
-    c.setFont("Helvetica-Bold", 7)
-    c.drawRightString(W - 10 * mm, 3.5 * mm, "PRODUCT CATALOGUE 2026")
-
-    c.showPage()
+            c.drawCentredString(x + col_w - badge_w / 2 - 1.5 * mm, y + 1.8 * mm, pg_label)
+            links.append({"index_page": page, "rect": (x, y, x + col_w, y + IDX_ROW_H), "target_page": o["pg"] - 1})
+        footer()
+        c.showPage()
     c.save()
-    return out_path, link_specs
+    return out_path, links, n_pages
 
 
 # ---------------------------------------------------------------------------
 # 5. Merge PDFs with working GoTo hyperlinks
 # ---------------------------------------------------------------------------
-def merge_catalogue(cover_pdf: str,
-                    index_pdf: str,
-                    products: list[tuple[int, str, str, str]],
-                    out_path: str,
-                    link_specs: list | None = None) -> str:
-    """Merge cover + index + sorted product PDFs into one file."""
+def merge_catalogue(cover_pdf: str, index_pdf: str, product_pdfs: list[str], out_path: str,
+                    link_specs: list | None = None) -> int:
+    """Merge cover + index pages + the datasheets (in order) into one file. Returns the page count."""
     if pymupdf is None:
         raise RuntimeError("pymupdf is not installed — run: pip install pymupdf")
-
     merged = pymupdf.open()
-
     with pymupdf.open(cover_pdf) as doc:
         merged.insert_pdf(doc)
-
+    cover_pages = len(merged)
     with pymupdf.open(index_pdf) as doc:
         merged.insert_pdf(doc)
-
-    for _pg_no, pdf_path, _name, _cat in products:
-        try:
-            with pymupdf.open(pdf_path) as doc:
-                merged.insert_pdf(doc)
-        except Exception as e:
-            print(f"Warning: could not add {pdf_path}: {e}")
-
-    if link_specs:
-        index_page = merged[1]
-        ph = index_page.rect.height
-        for spec in link_specs:
-            x0, y0_rl, x1, y1_rl = spec["rect"]
-            fitz_y0 = ph - y1_rl
-            fitz_y1 = ph - y0_rl
-            rect = pymupdf.Rect(x0, fitz_y0, x1, fitz_y1)
-            target_pg = spec["target_page"]
-            if 0 <= target_pg < len(merged):
-                link = {
-                    "kind": pymupdf.LINK_GOTO,
-                    "from": rect,
-                    "page": target_pg,
-                    "to": pymupdf.Point(0, 0),
-                    "zoom": 0.0,
-                }
-                index_page.insert_link(link)
-
+    for pdf_path in product_pdfs:
+        with pymupdf.open(pdf_path) as doc:
+            merged.insert_pdf(doc)
+    for spec in link_specs or []:
+        page = merged[cover_pages + spec["index_page"]]
+        ph = page.rect.height
+        x0, y0, x1, y1 = spec["rect"]
+        if 0 <= spec["target_page"] < len(merged):
+            page.insert_link({"kind": pymupdf.LINK_GOTO, "from": pymupdf.Rect(x0, ph - y1, x1, ph - y0),
+                              "page": spec["target_page"], "to": pymupdf.Point(0, 0), "zoom": 0.0})
+    n = len(merged)
     merged.save(out_path, garbage=4, deflate=True)
     merged.close()
-    return out_path
+    return n
 
 
 # ---------------------------------------------------------------------------
-# 6. High-level entry point
+# 6. High-level entry point: a catalogue from datasheets in a given order
 # ---------------------------------------------------------------------------
-def build_master_catalogue(
-    output_dir: str,
-    out_pdf: str,
-    invendis_logo: Optional[str] = None,
-    silbo_logo: Optional[str] = None,
-    work_dir: str = "work",
-    progress_callback=None,
-    settings: Optional[dict] = None,
-    only: Optional[set] = None,
-) -> dict:
-    """Build the complete master catalogue PDF (only: the product folders to include, see scan_output_dir)."""
-    tmp = tempfile.mkdtemp()
+def group_by_category(items: list[dict], cat_order: list[str] | None = None) -> list[tuple[str, list]]:
+    """items (in catalogue order, each with "category", "name", "page") -> [(category, [(page, name)])].
+    cat_order: the category order (the Master Catalogue's setting); otherwise categories appear in the order of
+    their first datasheet (a custom catalogue: the order the user arranged)."""
+    groups: dict[str, list] = {}
+    for it in items:
+        groups.setdefault(it["category"] or "Other", []).append((it["page"], it["name"]))
+    names = list(groups)
+    if cat_order:
+        names = [c for c in cat_order if c in groups] + [c for c in names if c not in cat_order]
+    return [(c, groups[c]) for c in names]
 
-    if progress_callback:
-        progress_callback(0.05, "Scanning product PDFs…")
 
-    products = scan_output_dir(output_dir, only)
-    if not products:
-        raise ValueError(f"No approved product PDFs found in {output_dir}")
+def assign_pages(items: list[dict], cat_order: list[str] | None = None) -> list[dict]:
+    """Copies of items with "page": the page each datasheet starts on. The cover is page 1, then the index pages
+    (as many as the index needs), then the datasheets in order (a datasheet of several pages takes several)."""
+    items = [dict(it) for it in items]
 
-    if progress_callback:
-        progress_callback(0.15, f"Found {len(products)} products — preparing logos…")
+    def number(first):
+        pg = first
+        for it in items:
+            it["page"] = pg
+            pg += max(1, int(it.get("pages") or 1))
 
-    # Pre-process logos once (saves them to temp files for ReportLab)
+    number(3)
+    number(2 + index_page_count(group_by_category(items, cat_order)))
+    return items
+
+
+def build_catalogue_pdf(items: list[dict], out_pdf: str, settings: dict, invendis_logo: Optional[str] = None,
+                        silbo_logo: Optional[str] = None, cat_order: list[str] | None = None,
+                        min_density: float = 0.86, footer_label: str = "", progress_callback=None) -> dict:
+    """Cover + index + datasheets, each datasheet numbered with the page it lands on.
+    items: [{"id", "name", "category", "pdf", "html", "pages"}] in catalogue order (name and category as the index
+    shows them). Returns {pdf, page_count, product_count, categories, warnings}."""
+    from .catalogue_pages import numbered
+
+    def progress(p, msg):
+        if progress_callback:
+            progress_callback(p, msg)
+
+    if not items:
+        raise ValueError("No datasheets to put in the catalogue.")
+    tmp = tempfile.mkdtemp(prefix="catalogue_")
+    progress(0.03, "Preparing the cover page…")
     _prepare_logos(invendis_logo, silbo_logo)
-
-    if progress_callback:
-        progress_callback(0.25, "Generating cover page…")
-
     cover_path = os.path.join(tmp, "_cover.pdf")
     build_cover_pdf(cover_path, invendis_logo, silbo_logo, settings=settings)
 
-    if progress_callback:
-        progress_callback(0.45, "Generating index page…")
+    items = assign_pages(items, cat_order)
 
+    progress(0.08, "Making the index…")
     index_path = os.path.join(tmp, "_index.pdf")
-    page_offset = 2
-    _index_path, link_specs = build_index_pdf(
-        index_path, products, page_offset=page_offset,
-        invendis_logo=invendis_logo, settings=settings
-    )
+    _, links, _ = build_index_pdf(index_path, group_by_category(items, cat_order), invendis_logo=invendis_logo,
+                                  settings=settings, footer_label=footer_label)
 
-    if progress_callback:
-        progress_callback(0.65, "Merging all pages…")
+    progress(0.1, f"Numbering the pages (0 of {len(items)})…")
+    pdfs, warnings = numbered(items, min_density,
+                              lambda d, n: progress(0.1 + 0.8 * d / n, f"Numbering the pages ({d} of {n})…"))
 
-    merge_catalogue(cover_path, index_path, products, out_pdf, link_specs=link_specs)
-
-    if progress_callback:
-        progress_callback(1.0, "Done!")
-
-    cats = sorted(set(cat for _, _, _, cat in products))
-    return {
-        "pdf": out_pdf,
-        "page_count": len(products) + 2,
-        "product_count": len(products),
-        "categories": cats,
-    }
-
-
-# ---------------------------------------------------------------------------
-# CLI helper
-# ---------------------------------------------------------------------------
-if __name__ == "__main__":
-    import argparse
-
-    ap = argparse.ArgumentParser(description="Build master Invendis catalogue PDF")
-    ap.add_argument("--output-dir", default="output", help="Folder containing product sub-folders")
-    ap.add_argument("--output", default="master_catalogue.pdf")
-    ap.add_argument("--invendis-logo", default="")
-    ap.add_argument("--silbo-logo", default="")
-    args = ap.parse_args()
-
-    def progress(pct, msg):
-        bar = "█" * int(pct * 30)
-        print(f"\r[{bar:<30}] {pct*100:4.0f}%  {msg}", end="", flush=True)
-
-    result = build_master_catalogue(
-        output_dir=args.output_dir,
-        out_pdf=args.output,
-        invendis_logo=args.invendis_logo or None,
-        silbo_logo=args.silbo_logo or None,
-        progress_callback=progress,
-    )
-    print()
-    print(f"\n✅  Master catalogue saved: {result['pdf']}")
-    print(f"   {result['page_count']} pages  |  {result['product_count']} products")
-    print(f"   Categories: {', '.join(result['categories'])}")
+    progress(0.92, "Merging all pages…")
+    page_count = merge_catalogue(cover_path, index_path, pdfs, out_pdf, link_specs=links)
+    progress(1.0, "Done!")
+    return {"pdf": out_pdf, "page_count": page_count, "product_count": len(items),
+            "categories": [c for c, _ in group_by_category(items, cat_order)], "warnings": warnings}

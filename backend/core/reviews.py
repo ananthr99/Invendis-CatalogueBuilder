@@ -225,6 +225,7 @@ SECTION_FIELDS = {
     "tiles": ["tiles", "badges"],
     "hardware": ["hardware"],
     "software": ["software"],
+    "management": ["management"],
     "ordering": ["ordering", "ordering_mode", "ordering_image"],
     "physical": ["physical", "use_cases", "ip_rating"],
     "compliance": ["compliance"],

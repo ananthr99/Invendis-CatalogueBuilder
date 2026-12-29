@@ -163,7 +163,7 @@ def _edited_during_review(pid, j, me, fields):
 
 
 # sections an approver can comment on (the editor's step names; "general" is separate)
-REVIEW_SECTIONS = ("header", "tiles", "hardware", "software", "ordering", "physical", "compliance", "footer", "layout")
+REVIEW_SECTIONS = ("header", "tiles", "hardware", "software", "management", "ordering", "physical", "compliance", "footer", "layout")
 
 
 def _changed_sections(new, old):

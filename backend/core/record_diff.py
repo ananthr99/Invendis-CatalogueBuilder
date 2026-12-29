@@ -10,14 +10,14 @@ from .reviews import SECTION_FIELDS, _NOT_CONTENT
 
 LABELS = {
     "name": "Product name", "subtitle": "Subtitle", "bar_title": "Header bar title", "category_plural": "Header bar category",
-    "category": "Category", "eyebrow": "Red labels", "order": "Page no.", "description": "Description",
+    "category": "Category", "eyebrow": "Red labels", "order": "Position", "description": "Description",
     "image": "Product image", "tiles": "Spec tiles", "badges": "Highlights", "hardware": "Hardware table",
-    "software": "Software table", "ordering": "Ordering table", "ordering_mode": "Ordering table / image",
+    "software": "Software table", "management": "Management Function table", "ordering": "Ordering table", "ordering_mode": "Ordering table / image",
     "ordering_image": "Ordering image", "physical": "Physical table", "use_cases": "Use cases",
     "ip_rating": "IP rating", "compliance": "Compliance marks", "footer": "Footer", "placement": "Section placement",
     "density": "Text size",
 }
-KV_TABLES = {"hardware", "software", "physical"}     # rows of {"key", "value", "show"}
+KV_TABLES = {"hardware", "software", "management", "physical"}     # rows of {"key", "value", "show"}
 
 
 def _t(v) -> str:

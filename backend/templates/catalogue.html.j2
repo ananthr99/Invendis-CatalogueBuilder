@@ -60,6 +60,8 @@ body { font-family: "Roboto", "Segoe UI", Arial, sans-serif; color: var(--ink); 
 table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed", "Roboto", Arial, sans-serif; font-size: 11px; }
 .kv td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.32; }
 .kv td:first-child { width: 33%; background: var(--shade); color: #2a3150; font-weight: 500; }
+/* Management Function: a value may have several lines (e.g. "Support V1/2/3" / "Support trap: …") */
+.sec[data-id="management"] .kv td:last-child { white-space: pre-line; }
 .ord th { background: var(--navy); color: #fff; font-weight: 700; padding: 5px 4px; font-size: 11px; border-right: 1px solid rgba(255,255,255,.18); }
 .ord td { text-align: center; padding: 4px; border-bottom: 1px solid var(--line); }
 .ord tr:nth-child(even) td { background: var(--shade); }
@@ -110,6 +112,7 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
     </div>
     <div class="bar">
       <div class="t">{{ r.name }}<span class="dot">·</span>{{ r.bar_title }}</div>
+      {# catalogues add "| Page NN" to this div when they are built (core/catalogue_pages.py looks for <div class="p">) #}
       <div class="p">{{ r.category_plural }}{% if page_number %}<span>|</span>Page {{ '%02d' % (r.order|int) }}{% endif %}</div>
     </div>
   </div>
@@ -171,8 +174,8 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
 window.fitPage = function (start, min) {
   var root = document.documentElement, page = document.getElementById('page');
   var L = document.getElementById('col0'), R = document.getElementById('col1');
-  var ORDER = {hardware: 0, software: 0, physical: 1, ordering: 2, usecases: 3, compliance: 4};
-  var DEF = {physical: 'left', ordering: 'left', usecases: 'right', compliance: 'right'};
+  var ORDER = {hardware: 0, software: 0, management: 0.5, physical: 1, ordering: 2, usecases: 3, compliance: 4};
+  var DEF = {management: 'right', physical: 'left', ordering: 'left', usecases: 'right', compliance: 'right'};
   var all = Array.prototype.slice.call(page.querySelectorAll('#cols .sec'));
   var byId = {}; all.forEach(function (e) { byId[e.dataset.id] = e; });
   var movable = all.filter(function (e) { return DEF[e.dataset.id]; }).map(function (e) { return e.dataset.id; });

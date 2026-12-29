@@ -16,7 +16,7 @@ from ..state import LOCK, S, get_master, pdf_page_png, products
 
 router = APIRouter(prefix="/api", tags=["library"])
 
-SEC_NAMES = {"physical": "Physical specifications", "ordering": "Ordering information",
+SEC_NAMES = {"management": "Management Function", "physical": "Physical specifications", "ordering": "Ordering information",
              "usecases": "Use cases", "compliance": "Compliance"}
 
 

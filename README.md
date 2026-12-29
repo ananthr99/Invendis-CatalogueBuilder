@@ -117,7 +117,11 @@ flowchart LR
   stays available while a new version is being worked on.
 - **Approve & build** prints a pixel-exact PDF with headless Chromium and writes an editable Word version; the
   datasheet then shows **"Approved by X on dd-mm-yyyy hh:mm:ss IST"** and is locked.
-- **Master Catalogue**: design the cover and index, then merge every approved datasheet into one PDF.
+- **Master Catalogue**: design the cover and index, then merge every approved main product's datasheet into one PDF.
+- **Custom catalogues** ([§2.4](#24-how-the-master-catalogue-and-custom-catalogues-are-assembled)): choose any
+  approved datasheets (variants too), put them in order, set the cover text, name it and build. Every one built is
+  kept with who made it and when, to download again, rebuild with the latest approved datasheets, or start a new one
+  from. Catalogues number their pages by position; a product's own PDF has no page number.
 - **Microsoft sign-in**, role badges, and an **audit log** of who did what, with pagination and Excel export.
 - **Preview zoom**: zoom in (up to 400 %), scroll around, or open the datasheet full screen to read every line.
 - Fits laptop screens: **no horizontal scrolling** at common widths (checked at 1920, 1440, 1280, 1100 and 900 px).
@@ -135,7 +139,7 @@ flowchart TD
     C -->|"values agree"| D["Merged record"]
     C -->|"values differ"| X["⚠️ Source difference<br/>editor picks which one"]
     X --> D
-    D --> E["Editor<br/>(10 steps, autosaved as a draft)"]
+    D --> E["Editor<br/>(11 steps, autosaved as a draft)"]
     E --> F["render.py<br/>record → HTML (Jinja template)"]
     F --> G["pdf_worker.py<br/>Chromium prints the HTML to A4 PDF"]
     G --> H{"Fits on one page?"}
@@ -160,9 +164,7 @@ flowchart TD
 output/<NAME>/
 ├─ <NAME>_Datasheet.pdf          ← the download: no page number
 ├─ <NAME>_Datasheet.docx         ← editable Word version
-├─ <NAME>_Datasheet.html         ← the HTML the PDF was printed from
-├─ master/
-│  └─ <NAME>_Datasheet_master.pdf ← same page with "Page NN": used by the Master Catalogue
+├─ <NAME>_Datasheet.html         ← the HTML the PDF was printed from: catalogues print it again with "Page NN"
 └─ variants/                      ← variant datasheets of this product (never in the Master Catalogue)
    └─ <PART>/<PART>_Datasheet.pdf + .docx + .html     e.g. variants/RTS04-1/RTS04-1_Datasheet.pdf
 ```
@@ -171,8 +173,13 @@ Files built before 26-12-2026 are named `<NAME>_Catalogue.*`. The app still find
 old-named files are replaced by `<NAME>_Datasheet.*` (Settings → **Batch rebuild** renames all at once).
 
 It also records **who approved it, when, and who sent it for approval** in `work/completed.json`, which is what the
-product page shows as "Approved by …". The page number (_Page no._ in the Header step) is printed only in the Master
-Catalogue copy.
+product page shows as "Approved by …".
+
+**No page numbers on a product's own files.** Page numbers are given when a catalogue is built, by each datasheet's
+place in it ([§2.4](#24-how-the-master-catalogue-and-custom-catalogues-are-assembled)). Before 29-12-2026 approval
+also wrote `master/<NAME>_Datasheet_master.pdf`, a copy with the page number; it is no longer used and is removed
+when the product is next built. Datasheets built by older versions of the app may still show "Page NN" in their own
+PDF until they are rebuilt (Settings → **Batch rebuild**).
 
 ### 2.3 The life of a product
 
@@ -214,29 +221,46 @@ A product can also become _completed_ without being built in this app: _Settings
 PDFs already in `output/`, and products can be marked completed by hand. Variant datasheets have the same states,
 plus a **needs update** tag when their main product changed after they were approved ([§2.5](#25-variant-datasheets)).
 
-### 2.4 How the Master Catalogue is assembled
+### 2.4 How the Master Catalogue and custom catalogues are assembled
 
 ```mermaid
 flowchart LR
-    REG["Completed register<br/>work/completed.json"] --> OK["Approved folders only"]
-    S["output/*/master/<br/>*_master.pdf"] --> OK
-    OK --> N["Read each page's<br/>number, name and category"]
-    N --> O["Sort by page number"]
-    CS["Cover settings<br/>(title, year, tagline, contact)"] --> CV["Cover page<br/>(ReportLab)"]
-    IS["Index settings<br/>(heading, category order,<br/>name/category overrides)"] --> IX["Index page with<br/>clickable links"]
-    O --> IX
+    REG["Completed register<br/>work/completed.json"] --> DS["Approved datasheets:<br/>PDF + the HTML it was printed from"]
+    DS --> M["Master Catalogue:<br/>every main product, no variants,<br/>by category order, then Position"]
+    DS --> C["Custom catalogue:<br/>the chosen datasheets<br/>(variants too) in the chosen order"]
+    M --> P["Pages: 1 cover · 2… index ·<br/>then each datasheet in order"]
+    C --> P
+    P --> NB["Print each datasheet again<br/>with 'Page NN' (Chromium,<br/>a few browsers side by side)"]
+    CS["Cover text<br/>(title, year, tagline, contact)"] --> CV["Cover page<br/>(ReportLab)"]
+    P --> IX["Index pages, grouped by category,<br/>clickable 'p.NN' links"]
     CV --> MG["Merge<br/>(PyMuPDF)"]
     IX --> MG
-    O --> MG
-    MG --> F["master_catalogue.pdf<br/>p.1 cover · p.2 index · p.3+ products"]
+    NB --> MG
+    MG --> F["One PDF"]
 ```
 
-- Only **approved** datasheets are included: folders in `output/` that belong to a completed product. Folders of
-  deleted or renamed products, never-approved products, or files copied in by hand are **left out**, and the page
-  lists them. Variant datasheets are never included: one page per main product, whose ordering table lists its
-  variants.
-- **Anyone** can build and download the Master Catalogue. The build runs in the background with progress; the last
-  build is remembered in `work/mc_last_build.json`.
+- Only **approved** datasheets go in: products in the completed register whose PDF exists. While a newer version
+  is being edited or reviewed, the **last approved version** is used (the custom catalogue list says so).
+- **Page numbers** belong to the catalogue, not the datasheet: page 1 is the cover, then the index (it carries on
+  to more pages when it doesn't fit on one, with "(continued)"), then the datasheets in order, each printed again
+  from its approved HTML with "Page NN" in its header bar. The index's "p.NN" are the same numbers and link to the
+  pages. A datasheet without that HTML (files made outside the app) goes in as it is, without a page number, and
+  the build says so. Printing takes about 1 s per datasheet.
+- **Master Catalogue** (_Catalogues → Master Catalogue_): every approved **main product**; variants are never
+  included (the main product's ordering table lists them). Order: categories in the order set on the page, then
+  each product's **Position** (Header step), then name. The PDF is saved beside the output folder; the last build
+  is remembered in `work/mc_last_build.json`. Folders in `output/` that aren't an approved datasheet are listed as
+  left out.
+- **Custom catalogues** (_Catalogues → Custom catalogues_): for the people added in Settings. Tick approved
+  datasheets (main products and variants, searchable, by category), arrange them (drag, or the arrows), set the
+  cover's title, year, tagline, label and index heading (address and contact come from the Master Catalogue tab),
+  name it and **Build catalogue**. The index groups them by category, in the order the categories first appear.
+- **Saved catalogues**: every custom catalogue built is kept (`work/custom_catalogues.json`, PDFs in
+  `output/_catalogues/`) and listed for everyone added in Settings with its name, who created it and when, and its
+  size. **PDF** downloads it as `<name>.pdf`; **Start from this** fills the builder with its datasheets, order and
+  cover (as a new catalogue); **Rebuild** builds it again with the latest approved versions, keeping its name, cover
+  and order (a note shows when datasheets were approved again since, or aren't approved any more). The creator or
+  an admin can delete one. Builds, rebuilds, downloads and deletions are in the audit log.
 
 ### 2.5 Variant datasheets
 
@@ -386,6 +410,8 @@ flowchart LR
 | **Change the reviewers** of a waiting datasheet           | ✅ own | ✅ own                           | ✅                         | ❌     |
 | **Withdraw** a submission                                 | ✅ own | ✅ own                           | ✅                         | ❌     |
 | Build / download the Master Catalogue                     | ✅     | ✅                               | ✅                         | download |
+| Build / download / rebuild **custom catalogues**          | ✅     | ✅                               | ✅                         | ❌     |
+| Delete a custom catalogue                                 | ✅ own | ✅ own                           | ✅ own (the admin: any)    | ❌     |
 | Settings → **Users and approvers**                        | ❌     | ❌                               | ✅ (and the admin)         | ❌     |
 | Settings → **Approval workflow**, **Email**               | ❌     | ❌                               | ❌ (the admin only)        | ❌     |
 
@@ -791,7 +817,7 @@ flowchart TD
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Invendis │ Dashboard · Products · Awaiting approval (2) · Master Catalogue · Settings · Audit log │ [+ New product] AR [Reviewer] Sign out │
+│ Invendis │ Dashboard · Products · Awaiting approval (2) · Catalogues · Settings · Audit log │ [+ New product] AR [Reviewer] Sign out │
 ├───────────────────────┬───────────────────────────────────────────────────────────────────────┤
 │ 🔍 Search             │  RVXX [Draft]                                         Draft saved ✓   │
 │ All·To do·Awaiting·…  │ ┌──────────────────────────────┐  ┌──────────────────────────────────┐ │
@@ -806,7 +832,7 @@ flowchart TD
 
 ### 5.2 Top bar
 
-- Tabs: **Dashboard · Products · Awaiting approval** (with a red count) **· Master Catalogue · Settings · Audit
+- Tabs: **Dashboard · Products · Awaiting approval** (with a red count) **· Catalogues · Settings · Audit
   log**, then **+ New product**, your avatar, your **role badge** and **Sign out**. A viewer sees only **Dashboard**,
   the grey **Viewer** badge and Sign out.
 - On narrower screens it tightens in stages so it never runs off the right edge: name and email move into the
@@ -823,20 +849,21 @@ flowchart TD
   hide them (remembered). Filters and search show matching variants automatically; **update** marks variants that
   need updating. The progress bar counts main products.
 
-### 5.4 The editor: ten steps
+### 5.4 The editor: eleven steps
 
 | #   | Step                     | What you do there                                                                                                                                                                    |
 | --- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 1   | **Sources**              | See differences between the website JSON and the Master PDF and choose which value to keep. Pick the Master Catalogue pages and re-import. Set the product image. Discard your edits |
-| 2   | **Header**               | Name, subtitle, category, description, page number (Master Catalogue only)                                                                                                           |
+| 2   | **Header**               | Name, subtitle, category, description, Position (its place within its category in the Master Catalogue)                                                                              |
 | 3   | **Tiles & highlights**   | The five spec tiles and the highlight badges (including an SFP port symbol). Symbols are shown as pictures, and there is a logo library                                             |
 | 4   | **Hardware**             | Hardware specification table                                                                                                                                                         |
 | 5   | **Software**             | Software & networking table                                                                                                                                                          |
-| 6   | **Ordering**             | Ordering table and/or image. Load it from the JSON or the Master PDF                                                                                                                 |
-| 7   | **Physical & use cases** | Dimensions, enclosure, mounting… and the typical applications                                                                                                                        |
-| 8   | **Compliance**           | CE, FCC, RoHS, WEEE, ISO 9001, Made in India… Ready-made marks, or reset to defaults                                                                                                 |
-| 9   | **Footer**               | Per-product overrides of the shared footer (✎)                                                                                                                                       |
-| 10  | **Page layout**          | Where each section sits on the page, and the text size                                                                                                                               |
+| 6   | **Management Function** | Management features (CLI, Telnet, SSH, SNMP, Web, RMON …). ⇄ on a Software row moves it here, and back. Values can have several lines. Empty: not on the page                         |
+| 7   | **Ordering**             | Ordering table and/or image. Load it from the JSON or the Master PDF                                                                                                                 |
+| 8   | **Physical & use cases** | Dimensions, enclosure, mounting… and the typical applications                                                                                                                        |
+| 9   | **Compliance**           | CE, FCC, RoHS, WEEE, ISO 9001, Made in India… Ready-made marks, or reset to defaults                                                                                                 |
+| 10  | **Footer**               | Per-product overrides of the shared footer (✎)                                                                                                                                       |
+| 11  | **Page layout**          | Where each section sits on the page, and the text size                                                                                                                               |
 
 - Every table: switch rows on or off, add, delete and **reorder rows with ↑ ↓**.
 - Edits are **autosaved** as a draft every few seconds ("Draft saved" next to the title).
@@ -865,14 +892,30 @@ flowchart LR
 New products are stored as JSON in `backend/data/json/custom/`, in the same format as the website JSONs. They can be
 deleted; website products can't.
 
-### 5.6 Master Catalogue page
+### 5.6 Catalogues page
+
+Two tabs (`#/master` and `#/master/custom`):
+
+**Master Catalogue**
 
 1. **Latest Master Catalogue**: download the most recent build.
-2. **Logos & output folder** (shows how many **approved** datasheets were found).
+2. **Logos & output folder** (shows how many approved main-product datasheets go in; the PDF is saved beside the
+   folder).
 3. **Cover**: eyebrow, title, year, tagline, company and contact details.
-4. **Index**: heading, category order, and each product's display name and category. Folders left out because they
-   aren't approved are listed.
+4. **Index**: heading, category order, and each product's display name and category, with the page it will be on
+   (after **Save settings**). Folders left out because they aren't approved are listed.
 5. **Preview cover & index**, then **Build Master Catalogue** (background, with progress) and **Download PDF**.
+
+**Custom catalogues**
+
+1. **Saved catalogues**: name, created by, created, datasheets and pages; **PDF**, **Start from this**, **Rebuild**,
+   and delete (creator or admin). Notes show when datasheets were approved again since it was built.
+2. **Build a custom catalogue**: on the left the approved datasheets (search, category, **Add all shown**; variants
+   under their main product; "last approved version" when a newer one is being worked on); on the right the chosen
+   ones in order with their page numbers (drag, ↑ ↓, ✕, **Clear**).
+3. **Catalogue name** (also the download's name) and the cover text: title lines, year, tagline, label, index
+   heading.
+4. **Preview cover & index**, then **Build catalogue** (background, with progress); it is saved and listed above.
 
 ### 5.7 Settings page
 
@@ -891,7 +934,8 @@ deleted; website products can't.
 | ---------------------- | -------------------------------------------------------------------------------------------------------- |
 | A product's PDF / Word | Product page, **only when approved**. Reopened / waiting products offer the **last approved version**    |
 | A variant's PDF / Word | The variant's page, the same way (files in `output/<MAIN>/variants/<PART>/`)                              |
-| The Master Catalogue   | Master Catalogue page: **Download PDF**                                                                  |
+| The Master Catalogue   | Catalogues → Master Catalogue: **Download PDF** (also on the Dashboard)                                  |
+| A custom catalogue     | Catalogues → Custom catalogues → Saved catalogues: **PDF** (`<name>.pdf`)                                |
 | The audit log          | Audit log page: **Export to Excel (CSV)**                                                                |
 
 Downloads are never cached by the browser, so you always get the latest build.
@@ -928,8 +972,11 @@ The **landing page** for everyone (`#/`), and the **only** page for viewers (any
 isn't added in Settings, [§9](#9-sign-in-and-access-control)). It is the repository of finished datasheets:
 
 ```
-┌ Datasheets ───────────────────────────────────────────────────────────────────────────────────┐
-│ 📖 Master Catalogue · 53 products · 55 pages · built 19-12-2026 18:09 IST   [⬇ Download PDF]   │
+┌ Catalogues ───────────────────────────────────────────────────────────────────────────────────┐
+│ Catalogue                        Created by   Date        Contents                  Download    │
+│ 📖 Master Catalogue              Mona         29-12-2026  53 products · 55 pages    [PDF]       │
+│ 📚 Routers for ACME (custom)     Darshan      29-12-2026  6 datasheets · 8 pages    [PDF]       │
+├ Datasheets ───────────────────────────────────────────────────────────────────────────────────┤
 │ [🔍 Search products, categories, people…]  [All categories ▾]  58 datasheets                   │
 │ Product          Category  Created by  Reviewed by       Approved by     Last approved  Download│
 │ ▾ RTSXX · 2 var. Router    Imported    Rita, Raj         Mona            28-12-2026  [PDF][Word] │
@@ -938,6 +985,9 @@ isn't added in Settings, [§9](#9-sign-in-and-access-control)). It is the reposi
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
+- **Catalogues**: the latest **Master Catalogue** and every **custom catalogue** built on the Catalogues page
+  (newest first; the first 5, then _Show all_), with who built / created it, when, its size and a **PDF** download
+  (`<name>.pdf`). Viewers can download them too; building, rebuilding and deleting stay on the Catalogues page.
 - Every datasheet that is **approved or being worked on** is listed (products nobody has started are not), with a
   **Status** pill: _Needs review_ ([§3.17](#317-reviewing-every-existing-datasheet)) · _Edited_ (reopened or a draft) · _Review requested_ · _Reviewed 1 of 2_ (some reviewers approved)
   · _Pending approval_ (every reviewer approved, with management) · _Changes requested_ · _Approved_. Variants are
@@ -1026,14 +1076,9 @@ sequenceDiagram
     A->>UI: Approve & build
     UI->>API: POST /api/products/{id}/approve (record)
     API->>API: signed in? may approve this product? no open differences? not locked?
-    par download copy
-        API->>R: build_pdf (no page number)
-        R->>C: print HTML → A4 PDF
-        C-->>R: PDF (density reduced if it overflowed)
-    and master copy
-        API->>R: build_pdf (with "Page NN")
-        R->>C: print HTML → A4 PDF
-    end
+    API->>R: build_pdf (no page number: catalogues add it when they are built)
+    R->>C: print HTML → A4 PDF
+    C-->>R: PDF (density reduced if it overflowed)
     API->>FS: write PDF, HTML, Word into output/NAME/
     API->>FS: save approved record, mark completed (locked) + approval (who, when, requested by)
     API->>FS: clear the approval request (work/reviews.json)
@@ -1077,6 +1122,7 @@ Invendis-CatalogueBuilder/
 │  │  ├─ notify.py               which email goes to whom, and the email templates
 │  │  ├─ jobs.py                 background jobs (batch rebuild, Master build) with progress
 │  │  ├─ state.py                shared state: products, records, statuses, locking
+│  │  ├─ catalogue_data.py       the approved datasheets catalogues are built from (Master + custom)
 │  │  └─ routers/
 │  │     ├─ products.py          editor record, autosave, submit (one or a group) / withdraw / request changes /
 │  │     │                       approve, reopen, images, downloads, new products, variant datasheets
@@ -1088,7 +1134,8 @@ Invendis-CatalogueBuilder/
 │  │     ├─ workflow.py          Settings → Approval workflow (on / off, the admin only)
 │  │     ├─ records.py           live preview HTML, source-difference choices
 │  │     ├─ library.py           icons, logos, compliance presets, categories, Master PDF page images
-│  │     ├─ master.py            Master Catalogue settings, preview, build (approved only), download
+│  │     ├─ master.py            Master Catalogue settings, preview, build (approved main products only), download
+│  │     ├─ catalogues.py        custom catalogues: choices, preview, build, saved list, rebuild, download, delete
 │  │     ├─ admin.py             completed register, batch rebuild, shared footer, jobs, images
 │  │     └─ audit_log.py         read and export the audit log
 │  ├─ core/                      the datasheet engine (no web code)
@@ -1103,7 +1150,9 @@ Invendis-CatalogueBuilder/
 │  │  ├─ render.py               record → HTML → PDF, auto-fit to one page
 │  │  ├─ pdf_worker.py           Chromium printing in a subprocess
 │  │  ├─ docx_export.py          the Word version
-│  │  ├─ assemble.py             Master Catalogue: cover, index, merge
+│  │  ├─ assemble.py             catalogues: cover, index pages, page numbers, merge
+│  │  ├─ catalogue_pages.py      prints each datasheet again with "Page NN" (pdf_batch_worker.py: many per browser)
+│  │  ├─ custom_catalogues.py    the saved custom catalogues (work/custom_catalogues.json)
 │  │  ├─ custom_products.py      products created in the app
 │  │  └─ compliance.py, icons.py, footer.py, mc_state.py
 │  ├─ scripts/make_graph_cert.py makes the email certificate (.pem stays, .cer goes to IT)
@@ -1123,9 +1172,10 @@ Invendis-CatalogueBuilder/
 │  │  ├─ DashboardPage.tsx       the Dashboard (landing page; the only page for viewers)
 │  │  ├─ HistoryPage.tsx         one datasheet's history as review rounds
 │  │  ├─ editor/inherit.ts       variant markers: what a variant changes compared with its main product
-│  │  ├─ editor/sections.tsx     the ten editor steps
+│  │  ├─ editor/sections.tsx     the eleven editor steps
 │  │  ├─ NewProductWizard.tsx    new product wizard
-│  │  ├─ MasterPage.tsx          Master Catalogue
+│  │  ├─ MasterPage.tsx          Catalogues: Master Catalogue tab
+│  │  ├─ CustomCatalogues.tsx    Catalogues: Custom catalogues tab (builder + saved catalogues)
 │  │  ├─ SettingsPage.tsx        Settings (incl. the Email card)
 │  │  ├─ AuditPage.tsx           Audit log
 │  │  ├─ auth.tsx, api.ts        sign-in (keeps the #/… address through sign-in), API calls, IST times
@@ -1189,6 +1239,7 @@ flowchart TB
 | `work/mail_outbox.json`, `work/mail/`              | Emails waiting / sent / failed; console-mode copies                   | the email sender                     |
 | `work/page_mappings.json`                          | Which Master PDF pages belong to which product                        | Sources step                         |
 | `work/mc_settings.json`, `work/mc_last_build.json` | Master Catalogue settings, and the last build                         | Master Catalogue page                |
+| `work/custom_catalogues.json`, `output/_catalogues/` | Saved custom catalogues (name, datasheets in order, cover, who / when) and their PDFs | Custom catalogues tab |
 | `work/use_case_library.json`                       | Reusable use-case texts                                               | the editor                           |
 | `work/audit_log.db`                                | The audit log                                                         | every action                         |
 | `output/<NAME>/`                                   | Built PDFs, Word and HTML files (approved versions); variant datasheets in `variants/<PART>/` | Approve & build                      |
@@ -1537,7 +1588,8 @@ sequenceDiagram
 
 Built files don't change by themselves:
 
-- **Master Catalogue** (cover / index changes): open the Master Catalogue page and build again.
+- **Master Catalogue** (cover / index changes): open Catalogues → Master Catalogue and build again.
+- **Custom catalogues**: Catalogues → Custom catalogues → **Rebuild** on the ones still in use.
 - **Product pages** (template / footer changes): Settings → **Batch rebuild**, or _rebuild completed products now_
   under the shared footer. Approvals are kept.
 
@@ -1640,6 +1692,7 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | **Records**          | `POST /records/preview` (live preview HTML) · `POST /records/apply-conflict` · `POST /records/normalize`                                                                                                                                                                            |
 | **Library**          | `GET /meta` · `GET /icons/{name}` · `GET/POST /logos` · `DELETE /logos/{name}` · `GET /master/page/{n}.png` · `POST /compliance/preset-row` · `POST /compliance/defaults`                                                                                                           |
 | **Master Catalogue** | `GET /master-catalogue` · `PUT …/settings` · `POST …/preview` · `POST …/build` · `GET …/download` · `GET …/scan` (approved datasheets + left-out folders)                                                                                                                            |
+| **Custom catalogues** | `GET /catalogues` (saved + choices) · `POST …/preview` · `POST …/build` · `POST …/{id}/rebuild` · `GET …/{id}/download` · `DELETE …/{id}` (creator or admin)                                                                                                                        |
 | **Admin**            | `GET /completed` · `POST /completed/scan` · `POST /completed/mark` · `POST /jobs/rebuild` · `GET /jobs/{id}` · `GET/PUT /footer/shared`                                                                                                                                             |
 | **Email**            | `GET /mail/status` · `POST /mail/test` (the admin only)                                                                                                                                                                                                                            |
 | **Approval workflow** | `GET /settings/workflow` (everyone) · `PUT /settings/workflow` `{approval_required: true/false}` (the admin only) |
@@ -1666,7 +1719,8 @@ Interactive documentation: `http://localhost:8000/docs` when running locally.
 | A reviewer was asked again although they had approved    | Someone changed a section they had checked (during review, or before sending it again). The screen and email say which |
 | No "What changed since it was sent back" panel           | It only appears on a datasheet sent again after being sent back, from the first send-back after this feature was installed |
 | No download buttons                                      | The product has never been approved. Files appear after **Approve & build**                                                                                                                 |
-| A product is missing from the Master Catalogue           | It isn't approved, or its folder in `output/` doesn't belong to it (renamed product). The Master Catalogue page lists left-out folders                                                     |
+| A product is missing from the Master Catalogue           | It isn't approved (no approved PDF), or it is a variant (variants only go in custom catalogues). The Master Catalogue tab lists left-out folders                                         |
+| A page in a catalogue has no page number                 | Its datasheet has no approved HTML beside the PDF (made outside the app); the build lists it. Approve & build it again in the app                                                       |
 | No emails arrive                                         | Settings → Email: check the mode (`console` only saves files), any red problem message, and the last failure. The audit log shows _Email failed_ with the reason                           |
 | Emails only reach me, with `[TEST]`                      | `MAIL_REDIRECT_TO` is set. Remove it to go live                                                                                                                                             |
 | An email link opens Products instead of the review       | Make sure the link has `#/review/…`; sign-in keeps it. Check `PUBLIC_URL` points to the site                                                                                               |
