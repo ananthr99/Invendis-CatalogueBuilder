@@ -2508,3 +2508,5 @@ a.btn.primary {
 .appr-stage { color: var(--pending); font-weight: 600; margin-top: 2px; }
 .rvp-pill.kept { background: color-mix(in srgb, var(--ok) 10%, #fff); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
 .rvp-note { font-weight: 500; opacity: 0.85; }
+.rprog-edits { padding: 6px 8px; border-radius: 8px; background: #f7f9fc; border: 1px dashed var(--line-strong); }
+.card.editing-by { border-color: color-mix(in srgb, var(--pending) 45%, var(--line)); background: color-mix(in srgb, var(--pending) 5%, #fff); }

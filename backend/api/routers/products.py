@@ -11,7 +11,7 @@ from core.render import build_catalogue, safe_name
 from core.sources import content_key, find_images
 from core.timeutil import now_iso
 
-from .. import audit, auth, notify, roles, workflow
+from .. import audit, auth, edit_locks, notify, roles, workflow
 from ..state import (LOCK, S, SOURCE_TEXT, all_products, deep, fresh_record, get_master, get_product, is_locked,
                      next_to_review, parent_base, pdf_page_png, products, variant_doc, variant_outdated,
                      variant_overrides, variant_record, working_record)
@@ -110,10 +110,56 @@ def _can_build(me: dict, cat: str, pid: str) -> bool:
     return me.get("role") == "management"
 
 
-def _check_editable(pid):
-    """No changes while the product waits for approval (after "changes requested" it is editable again)."""
-    if reviews.is_pending(S.work, pid):
+def _review_editor(me: dict, pid: str, rv: dict | None = None) -> bool:
+    """May edit a datasheet while it waits for review: its picked reviewers and management while it is with the
+    reviewers; only management once it is with management. Older requests: nobody (withdraw to edit)."""
+    rv = _waiting(pid, rv)
+    if not rv or not reviews.two_stage(rv):
+        return False
+    if me.get("role") == "management":
+        return True
+    return rv.get("stage") == "review" and (me.get("email") or "").lower() in (rv.get("reviewers") or {})
+
+
+def _check_editable(pid, me: dict | None = None, during_review: bool = False):
+    """No changes while the datasheet waits for review, except (during_review) by those _review_editor allows;
+    and none while someone else is editing it (api/edit_locks.py). After "changes requested" it is editable."""
+    rv = _waiting(pid)
+    if rv and not (during_review and me is not None and _review_editor(me, pid, rv)):
+        if reviews.two_stage(rv) and rv.get("stage") == "management":
+            raise HTTPException(409, "This datasheet is with management for the final approval: only management can "
+                                     "edit it now.")
+        if reviews.two_stage(rv):
+            raise HTTPException(409, "This datasheet is being reviewed: only its reviewers and management can edit "
+                                     "it now. Withdraw it to make changes yourself.")
         raise HTTPException(409, "This product is waiting for approval. Withdraw it to make changes.")
+    if me is not None:
+        h = edit_locks.held_by_other(pid, me)
+        if h:
+            raise HTTPException(409, f"{h['name']} is editing this datasheet right now. You can view it; editing "
+                                     "opens again when they're done.")
+
+
+def _can_edit(me: dict, pid: str) -> bool:
+    """For the product page: may this person change the datasheet now (ignoring who else is editing)?"""
+    return not is_locked(pid) and (not reviews.is_pending(S.work, pid) or _review_editor(me, pid))
+
+
+def _edited_during_review(pid, j, me, fields):
+    """A save while it waits for review: note the sections per person; reviewers who had approved one of them
+    are asked to check again (email), and it goes back to the reviewers if it was with management."""
+    sections = reviews.fields_to_sections(fields)
+    if not sections or not _waiting(pid):
+        return
+    with LOCK:
+        reset = reviews.record_edit(S.work, pid, me, sections)
+    if reset:
+        rv = reviews.get(S.work, pid)
+        audit.log("product.review_reset", "product", pid, j.get("name", pid),
+                  f"{me.get('name') or me.get('email')} changed {', '.join(sections)}: "
+                  f"{', '.join(rv['reviewers'][e].get('name') or e for e in reset)} must check again",
+                  {"sections": sections, "reset": reset, "group": rv.get("group")})
+        notify.safely(notify.recheck, pid, rv.get("name") or j.get("name", pid), rv, reset, me)
 
 
 # sections an approver can comment on (the editor's step names; "general" is separate)
@@ -173,6 +219,8 @@ def open_product(pid: str, request: Request):
     out["can_approve"] = _can_build(_me(request), j.get("cat", ""), pid)   # Approve & build (final approval)
     out["can_review"] = _reviewer_turn(_me(request), pid)                  # approve as a reviewer
     out["can_send_back"] = _can_send_back(_me(request), pid)               # request changes
+    out["can_edit"] = _can_edit(_me(request), pid)                         # may change it now (review rules)
+    out["editing_by"] = edit_locks.held_by_other(pid, _me(request))        # someone else is editing it
     out["approval_required"] = workflow.approval_required()
     mine = (_me(request).get("email") or "").lower()
     out["reviewers_available"] = [e for e in roles.reviewers() if e != mine]   # for Send for review
@@ -264,27 +312,36 @@ def rebuild_variants(pid: str, request: Request):
 
 
 @router.put("/{pid}/draft")
-def save_draft(pid: str, rec: dict = Body(...)):
-    """Autosave: store the record as a draft when what the page shows has changed."""
-    get_product(pid)
+def save_draft(pid: str, request: Request, rec: dict = Body(...)):
+    """Autosave: store the record as a draft when what the page shows has changed. Saving a change takes the
+    edit hold (one person edits at a time); while it waits for review, its reviewers and management may edit."""
+    j = get_product(pid)
+    me = _me(request)
     if rec.get("id") != pid:
         raise HTTPException(400, "Record id does not match the product.")
     with LOCK:
         if is_locked(pid):
             raise HTTPException(409, "This product is completed and locked. Reopen it to edit.")
-        _check_editable(pid)
+        _check_editable(pid, me, during_review=True)
         if variants.is_variant(pid):
-            return _save_variant_draft(pid, rec)
-        cur = S.store.draft(pid) or S.store.approved(pid)
-        changed = cur is None or content_key(rec) != content_key(cur) or rec.get("density") != cur.get("density")
-        if changed:
-            sections = _changed_sections(rec, cur)
-            rec["updated"] = now_iso()
-            rec["status"] = "draft"
-            S.store.save_draft(rec)
-            audit.log("product.edit", "product", pid, rec.get("name") or _name(pid),
-                      "Draft saved", {"changed": sections}, merge=True)
-        return {"saved": changed, "status": S.store.status(pid), "updated": rec.get("updated")}
+            out, sections = _save_variant_draft(pid, rec)
+        else:
+            cur = S.store.draft(pid) or S.store.approved(pid)
+            changed = cur is None or content_key(rec) != content_key(cur) or rec.get("density") != cur.get("density")
+            sections = []
+            if changed:
+                sections = _changed_sections(rec, cur)
+                rec["updated"] = now_iso()
+                rec["status"] = "draft"
+                S.store.save_draft(rec)
+                audit.log("product.edit", "product", pid, rec.get("name") or _name(pid),
+                          "Draft saved", {"changed": sections}, merge=True)
+            out = {"saved": changed, "status": S.store.status(pid), "updated": rec.get("updated")}
+        if out["saved"]:
+            edit_locks.acquire(pid, me)
+    if out["saved"]:
+        _edited_during_review(pid, j, me, sections)
+    return out
 
 
 def _save_variant_draft(vid, rec):
@@ -300,8 +357,39 @@ def _save_variant_draft(vid, rec):
         S.store.save_draft(doc)
         sections = sorted(k for k in set(ov) | set(cur_ov or {}) if ov.get(k) != (cur_ov or {}).get(k))
         audit.log("product.edit", "product", vid, _name(vid), "Draft saved", {"changed": sections}, merge=True)
-    return {"saved": changed, "status": S.store.status(vid), "updated": doc["updated"] if changed else None,
-            "changed": variants.changed_parts(ov)}
+    return ({"saved": changed, "status": S.store.status(vid), "updated": doc["updated"] if changed else None,
+             "changed": variants.changed_parts(ov)}, sections if changed else [])
+
+
+@router.get("/{pid}/lock")
+def lock_status(pid: str, request: Request):
+    """Who is editing this datasheet: {"editing_by": {"email", "name", "since"} or None, "mine": bool}."""
+    me = _me(request)
+    h = edit_locks.holder(pid)
+    return {"editing_by": edit_locks.held_by_other(pid, me), "mine": bool(h and not edit_locks.held_by_other(pid, me))}
+
+
+@router.post("/{pid}/lock")
+def lock_take(pid: str, request: Request, body: dict = Body(default={})):
+    """Take or keep the edit hold (the page's heartbeat while someone edits). {"take": true}: management or the
+    admin take over someone else's hold. -> {"ok": bool, "editing_by": the other holder or None}"""
+    me = _me(request)
+    if not _can_edit(me, pid):
+        raise HTTPException(409, "You can't edit this datasheet now.")
+    take = bool((body or {}).get("take")) and (me.get("role") == "management" or bool(me.get("admin")))
+    before = edit_locks.held_by_other(pid, me)
+    other = edit_locks.acquire(pid, me, take=take)
+    if take and before and not other:
+        audit.log("product.lock_take", "product", pid, _name(pid), f"Took over editing from {before['name']}",
+                  {"from": before["email"]})
+    return {"ok": other is None, "editing_by": other}
+
+
+@router.post("/{pid}/unlock")
+def lock_release(pid: str, request: Request):
+    """Leaving the page: let others edit (also sent by the browser when the tab closes)."""
+    edit_locks.release(pid, _me(request))
+    return {"ok": True}
 
 
 @router.post("/{pid}/approve")
@@ -369,6 +457,7 @@ def _approve_one(pid, me, rec):
                     "at": rec["approved_at"], "requested_by": rv["by"] if rv else None}
         completed.mark(S.work, pid, rec["name"], info["pdf"], info["docx"], "app", approval=approval)
         reviews.clear(S.work, pid)
+        edit_locks.release(pid, me)
     # someone sent it for approval: tell them (before the log entry, which resets "editors since approval").
     # In a group request, one summary email goes out when every item is decided.
     if rv and not _group_decision(rv, pid, "approved", me):
@@ -395,6 +484,7 @@ def submit(pid: str, request: Request, body: dict = Body(...)):
     with LOCK:
         _check_can_send(pid, rec)
         rv = _submit_one(pid, j, rec, me, str(body.get("note") or ""), picked, fresh=bool(body.get("fresh")))
+        edit_locks.release(pid, me)         # the reviewers may edit it now
     if rv.get("stage") == "management":     # every approval still holds
         notify.safely(notify.final_needed, pid, rv["name"], j.get("cat", ""), rv)
     else:
@@ -568,7 +658,8 @@ def review_approve(pid: str, request: Request, body: dict = Body(...)):
     with LOCK:
         if not _reviewer_turn(me, pid):
             raise HTTPException(409, "This datasheet isn't waiting for your review any more.")
-        reviews.reviewer_answer(S.work, pid, me, "approved", sections=sections, comment=comment)
+        reviews.reviewer_answer(S.work, pid, me, "approved", sections=sections, comment=comment,
+                                snap=reviews.snapshot(working_record(pid)))   # what they approved (step 4)
     audit.log("product.review_ok", "product", pid, j.get("name", pid),
               f"Reviewed and approved: {', '.join(sections)}" + (f". {comment}" if comment else ""),
               {"sections": sections, "comment": comment, "group": (reviews.get(S.work, pid) or {}).get("group")})
@@ -628,9 +719,9 @@ def reopen(pid: str):
 
 
 @router.post("/{pid}/keep-delivered")
-def keep_delivered(pid: str):
+def keep_delivered(pid: str, request: Request):
     """Lock again without building anything; edits stay saved as a draft."""
-    _check_editable(pid)
+    _check_editable(pid, _me(request))
     with LOCK:
         completed.set_locked(S.work, pid, True)
     audit.log("product.keep_delivered", "product", pid, _name(pid), "Locked again without rebuilding")
@@ -638,10 +729,10 @@ def keep_delivered(pid: str):
 
 
 @router.post("/{pid}/discard")
-def discard(pid: str):
+def discard(pid: str, request: Request):
     """Discard my edits and rebuild from sources."""
     j = get_product(pid)
-    _check_editable(pid)
+    _check_editable(pid, _me(request))
     with LOCK:
         S.store.discard_draft(pid)
     if variants.is_variant(pid):            # back to the last approved version, or the main product + its row
@@ -652,12 +743,12 @@ def discard(pid: str):
 
 
 @router.post("/{pid}/reimport")
-def reimport(pid: str, body: dict = Body(...)):
+def reimport(pid: str, request: Request, body: dict = Body(...)):
     """Rebuild the record from the chosen Master Catalogue pages (edits are discarded)."""
     j = get_product(pid)
     if variants.is_variant(pid):
         raise HTTPException(400, "A variant takes its sources from its main product: re-import there.")
-    _check_editable(pid)
+    _check_editable(pid, _me(request))
     mc = get_master()
     if not mc:
         raise HTTPException(400, "Master Catalogue PDF not found.")
@@ -692,20 +783,20 @@ def _save_upload(up: UploadFile, stem: str, replace_glob: str | None = None):
 
 
 @router.post("/{pid}/image")
-def upload_image(pid: str, file: UploadFile = File(...)):
+def upload_image(pid: str, request: Request, file: UploadFile = File(...)):
     get_product(pid)
-    _check_editable(pid)
+    _check_editable(pid, _me(request), during_review=True)
     path = _save_upload(file, pid)
     audit.log("product.image", "product", pid, _name(pid), Path(path).name)
     return {"path": path}
 
 
 @router.post("/{pid}/ordering-image")
-def upload_ordering_image(pid: str, file: UploadFile = File(...)):
+def upload_ordering_image(pid: str, request: Request, file: UploadFile = File(...)):
     get_product(pid)
     if variants.is_variant(pid):
         raise HTTPException(400, "A variant datasheet has no ordering information.")
-    _check_editable(pid)
+    _check_editable(pid, _me(request), during_review=True)
     path = _save_upload(file, f"{pid}_ordering", f"{pid}_ordering.*")
     audit.log("product.ordering_image", "product", pid, _name(pid), Path(path).name)
     return {"path": path}
@@ -878,13 +969,13 @@ def create_variants(pid: str, request: Request, body: dict = Body(...)):
 
 
 @router.post("/{pid}/prefill")
-def prefill_variant(pid: str, body: dict = Body(...)):
+def prefill_variant(pid: str, request: Request, body: dict = Body(...)):
     """Fill a variant's current record in from its row (title, subtitle, tiles, highlights, cellular / Wi-Fi /
     RS485 … rows, ordering). Returns the record; the editor shows it and autosave stores it."""
     j = get_product(pid)
     if not variants.is_variant(pid):
         raise HTTPException(400, "Only variant datasheets are filled in from a variants table.")
-    _check_editable(pid)
+    _check_editable(pid, _me(request))
     rec = body.get("record") or working_record(pid)
     return {"record": variants.apply_details(rec, j["variant"], j["parent_name"]),
             "details": variants.details(j["variant"].get("attrs") or {})}

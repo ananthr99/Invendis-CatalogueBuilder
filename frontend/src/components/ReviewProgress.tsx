@@ -43,7 +43,7 @@ export function ReviewProgress({ rv }: { rv: ReviewInfo }) {
             )}
             {r.state === "pending" && !!r.recheck?.length && (
               <div className="small rprog-c" style={{ color: "var(--pending)" }}>
-                Changed since they checked it: {r.recheck.map(sectionLabel).join(", ")}
+                Changed since they checked it{r.changed_by ? ` (by ${r.changed_by})` : ""}: {r.recheck.map(sectionLabel).join(", ")}
               </div>
             )}
             {r.comment && <div className="small muted rprog-c">{r.comment}</div>}
@@ -55,6 +55,12 @@ export function ReviewProgress({ rv }: { rv: ReviewInfo }) {
           </div>
         </div>
       ))}
+      {!!Object.keys(rv.edits || {}).length && (
+        <div className="small rprog-edits">
+          <b>Edited during review:</b>{" "}
+          {Object.entries(rv.edits!).map(([e, x]) => `${x.name || nameOf(e)}: ${x.sections.map(sectionLabel).join(", ")}`).join(" · ")}
+        </div>
+      )}
     </div>
   );
 }

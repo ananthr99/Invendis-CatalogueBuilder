@@ -272,6 +272,26 @@ def final_needed_group(gid: str, g: dict):
                  g["family_name"])
 
 
+def recheck(pid: str, name: str, rv: dict, reset: list, actor: dict):
+    """Someone edited sections a reviewer had already approved: that reviewer checks again."""
+    who = actor.get("name") or actor.get("email")
+    lines = [((rv["reviewers"][e].get("name") or e), "Changed: " + ", ".join(SECTION_LABELS.get(s, s)
+              for s in rv["reviewers"][e].get("recheck") or [])) for e in reset]
+    block_html, block_text = _list_block("Please check again", lines)
+    html, text = _page(
+        tone="action", label="Check again", heading=f"{name} changed after you approved it",
+        intro=f"{who} edited {name} while it was being reviewed, in a section you had checked. Your approval was "
+              "put back to \"not answered\": please look at those sections again, then approve or request changes.",
+        product=name, category=rv.get("category", ""),
+        rows=_variant_of(pid) + [("Changed by", who), ("Sent by", rv["by"]["name"])],
+        extra_html=block_html, extra_text=block_text,
+        button="Review the datasheet", url=mailer.link(f"/review/{pid}"),
+        preheader=f"{who} changed {name} after you approved it: please check again.",
+        why="You're receiving this as a reviewer of this datasheet, as management, or as its editor.")
+    mailer.queue("submitted", reset, _without(roles.management() + [rv["by"]["email"]], actor.get("email")),
+                 f"Check again: {name} changed after you approved it", html, text, pid, name)
+
+
 def approved(pid: str, name: str, approval: dict, rv: dict):
     by, editor = approval["by"], rv["by"]
     cc = _without(roles.management() + list(rv.get("reviewers") or {}) + _editors(pid), by["email"])

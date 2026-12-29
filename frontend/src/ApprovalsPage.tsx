@@ -10,6 +10,7 @@ import {
   Layers,
   Loader2,
   MessageSquareWarning,
+  Pencil,
   Plus,
   Undo2,
   X,
@@ -258,6 +259,7 @@ type Opened = {
   can_approve: boolean;    // final approval (Approve & build)
   can_review?: boolean;    // a picked reviewer who hasn't answered yet
   can_send_back?: boolean; // may request changes
+  can_edit?: boolean;      // may edit it during review (its reviewers, management)
   review?: ReviewInfo;
   variant?: { parent: string; parent_name: string; attrs: Record<string, string> };
 };
@@ -474,6 +476,15 @@ export function ReviewScreen({
               <div className="small muted" style={{ marginTop: 8 }}>No note from the editor.</div>
             )}
             <ReviewProgress rv={rv} />
+            {data.can_edit && (
+              <div className="row" style={{ gap: 8, marginTop: 10 }}>
+                <button className="btn sm" onClick={() => openProduct(pid)}
+                  title="Opens the editor. A reviewer who already approved a section you change is asked to check it again.">
+                  <Pencil size={13} />Edit this datasheet
+                </button>
+                <span className="small muted">Fix small things yourself instead of sending it back.</span>
+              </div>
+            )}
           </div>
 
           {data.can_review && (

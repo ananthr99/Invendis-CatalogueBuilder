@@ -262,7 +262,52 @@ def carry_over(prev: dict | None, rec: dict, picked: list[str], fresh: bool = Fa
     changed = changed_since((prev or {}).get("snapshot"), rec) if two_stage(prev) else None
     for e in picked:
         r = last.get(e) or {}
+        if r.get("snap"):                   # compare with what they saw when they approved (edits during review)
+            changed = changed_since(r["snap"], rec)
+        else:
+            changed = changed_since((prev or {}).get("snapshot"), rec) if two_stage(prev) else None
         mine = [s for s in r.get("sections") or [] if changed is not None and s in changed]
         keep = (not fresh and changed is not None and r.get("state") == "approved" and not mine)
         out[e] = {"keep": keep, "changed": mine, "before": r.get("state")}
     return out
+
+
+# ---------------------------------------------------------------- editing during review
+def fields_to_sections(fields) -> list[str]:
+    """Record fields (hardware, tiles, image, ...) -> the review sections they belong to."""
+    out = []
+    for f in fields or []:
+        if f in _NOT_CONTENT or f.startswith("_"):
+            continue
+        sec = next((s for s, fs in SECTION_FIELDS.items() if f in fs), "layout")
+        if sec not in out:
+            out.append(sec)
+    return [s for s in SECTION_FIELDS if s in out]
+
+
+def record_edit(work_dir, pid, user, sections) -> list[str]:
+    """Someone edited a datasheet that waits for review: note which sections, per person, and put back to
+    "hasn't answered" every other reviewer who had approved one of those sections (they checked an earlier
+    version). Their own approval stays. If the request was with management, it goes back to the reviewers.
+    Returns the emails whose approval was reset."""
+    reg = load(work_dir)
+    e = reg.get(pid)
+    if not two_stage(e) or e.get("state", "pending") != "pending" or not sections:
+        return []
+    me = (user.get("email") or "").lower()
+    ed = e.setdefault("edits", {}).setdefault(me, {"name": user.get("name") or me, "sections": []})
+    ed["sections"] = [s for s in SECTION_FIELDS if s in set(ed["sections"]) | set(sections)]
+    ed["at"] = _now()
+    reset = []
+    for em, r in (e.get("reviewers") or {}).items():
+        if em == me or r.get("state") != "approved":
+            continue
+        hit = [s for s in r.get("sections") or [] if s in sections]
+        if hit:
+            e["reviewers"][em] = {"state": "pending", "recheck": hit, "changed_by": user.get("name") or me}
+            reset.append(em)
+    if reset and e.get("stage") == "management":
+        e["stage"] = "review"
+        e.pop("management_at", None)
+    save(work_dir, reg)
+    return reset

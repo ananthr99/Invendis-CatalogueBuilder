@@ -19,6 +19,7 @@ import {
   Send,
   Trash2,
   Undo2,
+  UserCog,
 } from "lucide-react";
 import {
   api,
@@ -58,6 +59,7 @@ import {
 
 import { changedFields, FIELD_LABEL, resetFields, stepOf } from "./editor/inherit";
 
+type Holder = { email: string; name: string; since: string };
 type Opened = {
   id: string;
   status: Status;
@@ -70,6 +72,8 @@ type Opened = {
   can_approve: boolean;    // Approve & build (final approval, or management's own edits)
   can_review?: boolean;    // a picked reviewer who hasn't answered yet
   can_send_back?: boolean; // may request changes
+  can_edit?: boolean;      // may change it now (while it waits for review: its reviewers and management)
+  editing_by?: Holder | null; // someone else is editing it right now
   approval_required?: boolean; // false: Settings > Approval workflow is off, editors build directly
   reviewers_available: string[]; // Settings > Users and approvers > Reviewer, without me: for Send for review
   review?: ReviewInfo;
@@ -148,6 +152,10 @@ export function ProductPage({
   const lastSaved = useRef("");
   const recRef = useRef<Rec | null>(null);
   recRef.current = rec;
+  // one person edits at a time (backend api/edit_locks.py): we hold it after our first saved change
+  const holding = useRef(false);
+  const [otherBy, setOtherBy] = useState<Holder | null>(null); // someone else is editing it
+  const [editing, setEditing] = useState(false);              // editing a datasheet that waits for review
 
   const firstLoad = useRef(true);
   const load = useCallback(
@@ -165,6 +173,7 @@ export function ProductPage({
           setSection("header");
       }
       setData(d);
+      setOtherBy(d.editing_by || null);
       // the reviewers picked so far, or (sent back with changes) the ones it went to last time
       const avail = d.reviewers_available || [];
       setPicked((p) => (p.length ? p : d.review?.approvers || []).filter((e) => avail.includes(e)));
@@ -190,13 +199,18 @@ export function ProductPage({
       const key = contentKey(r);
       setSave("saving");
       try {
-        await api.put(`/api/products/${r.id}/draft`, r);
+        const res = await api.put<{ saved: boolean }>(`/api/products/${r.id}/draft`, r);
         lastSaved.current = key;
+        if (res?.saved) holding.current = true;
         setSave((s) => (s === "saving" ? "saved" : s));
         onStatus();
       } catch (e: any) {
         setSave("error");
         toast(`Couldn't save: ${e.message}`, true);
+        // someone else started editing it: switch to their view
+        api.get<{ editing_by: Holder | null }>(`/api/products/${r.id}/lock`)
+          .then((d) => { if (d.editing_by) { holding.current = false; setOtherBy(d.editing_by); } })
+          .catch(() => {});
       }
     },
     [onStatus, toast],
@@ -232,6 +246,34 @@ export function ProductPage({
     },
     [onStatus],
   );
+
+  // ---- one editor at a time: keep our hold alive, watch for others, let go when leaving
+  useEffect(() => {
+    setEditing(false);
+    const release = () => {
+      if (!holding.current) return;
+      holding.current = false;
+      try { navigator.sendBeacon(apiUrl(`/api/products/${pid}/unlock`)); } catch { /* best effort */ }
+    };
+    let wasOther = false;
+    const tick = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        if (holding.current) {
+          const d = await api.post<{ ok: boolean; editing_by: Holder | null }>(`/api/products/${pid}/lock`, {});
+          if (!d.ok) { holding.current = false; setOtherBy(d.editing_by); wasOther = true; }
+        } else {
+          const d = await api.get<{ editing_by: Holder | null }>(`/api/products/${pid}/lock`);
+          setOtherBy(d.editing_by);
+          if (d.editing_by) wasOther = true;
+          else if (wasOther) { wasOther = false; await load(); } // they're done: show their latest version
+        }
+      } catch { /* offline or no longer editable: ignore */ }
+    };
+    const t = setInterval(tick, 20000);
+    addEventListener("pagehide", release);
+    return () => { clearInterval(t); removeEventListener("pagehide", release); release(); };
+  }, [pid]); // eslint-disable-line
 
   // Send for review after "changes": ask the server whose approval still holds (nothing they checked changed)
   const resending = showSend && data?.status === "changes" && data?.review?.flow === 2;
@@ -343,7 +385,7 @@ export function ProductPage({
           <Layers size={14} />Variants · {data.variants}
         </button>
       )}
-      {!data.locked && data.status !== "pending" && <SaveState s={save} />}
+      {!data.locked && (data.status !== "pending" || editing) && !otherBy && <SaveState s={save} />}
       <button
         className="iconbtn"
         disabled={!nav.prev}
@@ -628,8 +670,50 @@ export function ProductPage({
     }
   };
 
+  // ------------------------------------------------------------------ someone else is editing: view only
+  if (otherBy && !data.locked) {
+    const canTake = user.role === "management" || !!user.admin;
+    return (
+      <div className="workspace">
+        <div className="editor-col">
+          {header}
+          {variantsPanel}
+          <div className="stack" style={{ marginTop: 12 }}>
+            <div className="card editing-by">
+              <div className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+                <UserCog size={20} color="var(--pending)" />
+                <div className="grow">
+                  <h3 style={{ margin: 0 }}>Being edited by {otherBy.name}</h3>
+                  <div className="small muted" style={{ marginTop: 3 }}>
+                    Since {fmtWhen(otherBy.since)}. You see the latest saved version; editing opens again when
+                    they're done (this page checks every 20 seconds).
+                  </div>
+                </div>
+              </div>
+              {canTake && (
+                <div style={{ marginTop: 10 }}>
+                  <button className="btn sm" onClick={async () => {
+                    if (!(await confirm({ title: `Take over from ${otherBy.name}?`, body: `${otherBy.name} can't save any more changes until they reopen it. Anything they haven't saved yet is lost.`, ok: "Take over", danger: true }))) return;
+                    try {
+                      const d = await api.post<{ ok: boolean }>(`/api/products/${pid}/lock`, { take: true });
+                      if (d.ok) { holding.current = true; setOtherBy(null); await load(); }
+                    } catch (e: any) { toast(e.message, true); }
+                  }}>Take over editing</button>
+                </div>
+              )}
+            </div>
+            {data.status === "pending" && data.review && <div className="card"><ReviewProgress rv={data.review} /></div>}
+          </div>
+        </div>
+        <div className="preview-col">
+          <Preview rec={rec} />
+        </div>
+      </div>
+    );
+  }
+
   // ------------------------------------------------------------------ waiting for approval: read-only
-  if (data.status === "pending" && data.review) {
+  if (data.status === "pending" && data.review && !editing) {
     const rv = data.review;
     const mine = rv.by.email.toLowerCase() === (user.email || "").toLowerCase();
     return (
@@ -657,6 +741,15 @@ export function ProductPage({
                 </div>
               )}
             </div>
+            {data.can_edit && (
+              <div className="row" style={{ gap: 8 }}>
+                <button className="btn" onClick={() => setEditing(true)}
+                  title="Change it yourself. A reviewer who already approved a section you change is asked to check it again.">
+                  <Pencil size={15} />Edit this datasheet
+                </button>
+                <span className="small muted">Your changes are recorded under your name.</span>
+              </div>
+            )}
             {data.can_approve || data.can_review || data.can_send_back ? (
               <div className="row">
                 <a className="btn primary" href={`#/review/${pid}`}>
@@ -918,6 +1011,34 @@ export function ProductPage({
 
       <div className="preview-col">
         <div className="prev-top">
+          {data.status === "pending" ? (
+            <div className="stack" style={{ gap: 8 }}>
+              <span className="small muted">
+                <Pencil size={12} style={{ verticalAlign: -1 }} /> Editing while it's being reviewed. Changes save as
+                you go and are recorded under your name; a reviewer who already approved a section you change is
+                asked to check it again.
+              </span>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <button className="btn" onClick={async () => {
+                  await flush(rec);
+                  if (holding.current) { holding.current = false; await api.post(`/api/products/${pid}/unlock`).catch(() => {}); }
+                  setEditing(false);
+                  await load();
+                }}>
+                  <CheckCircle2 size={15} />Done editing
+                </button>
+                {(data.can_review || data.can_approve) && (
+                  <button className="btn primary" onClick={async () => {
+                    await flush(rec);
+                    if (holding.current) { holding.current = false; await api.post(`/api/products/${pid}/unlock`).catch(() => {}); }
+                    location.hash = `/review/${pid}`;
+                  }}>
+                    Done: back to the review<ChevronRight size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (<>
           {reopened && (() => {
             const e = data.entry!;
             const last = "Last approved version" + (e.approval ? ` (${e.approval.by.name}, ${fmtWhen(e.approval.at)})` : "");
@@ -1064,6 +1185,7 @@ export function ProductPage({
               downloads become available once it's {selfBuild(data) ? "built" : "approved"}.
             </div>
           )}
+          </>)}
           {(unresolved.length > 0 || !rec.image || missingUc > 0) && (
             <div className="notes">
               {unresolved.length > 0 && (

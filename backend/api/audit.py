@@ -39,6 +39,8 @@ ACTIONS = {
     "product.review_ok": "Reviewed and approved",
     "product.review_changes": "Reviewed: asked for changes",
     "product.to_management": "Ready for final approval",
+    "product.review_reset": "Edited during review: approval reset",
+    "product.lock_take": "Took over editing",
     "mail.sent": "Email sent",
     "mail.failed": "Email failed",
     "mail.test": "Sent a test email",

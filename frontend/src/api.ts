@@ -49,7 +49,8 @@ export interface ReviewerAnswer {
   comments?: Record<string, string>; // changes: per section
   general?: string;                  // changes
   kept?: boolean;                    // sent again: this approval was kept (nothing they checked changed)
-  recheck?: string[];                // sent again: their checked sections that changed, so they review again
+  recheck?: string[];                // their checked sections that changed (sent again, or edited during review)
+  changed_by?: string;               // edited during review by this person, so they check again
 }
 /** A review request (backend work/reviews.json). */
 export interface ReviewInfo {
@@ -64,6 +65,7 @@ export interface ReviewInfo {
   flow?: 2; // two stages: every picked reviewer approves, then management (older requests: one approval)
   stage?: "review" | "management";
   reviewers?: Record<string, ReviewerAnswer>;
+  edits?: Record<string, { name: string; sections: string[]; at?: string }>; // edited during review, per person
   review?: {
     by: Person;
     at: string;
