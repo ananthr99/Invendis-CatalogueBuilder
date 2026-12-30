@@ -139,6 +139,36 @@ def _extra_pages(doc, r, cfg, pages, total):
         doc.add_page_break()
         _header(doc, r, cfg, f"  |  Page {n} of {total}")
         for b in blocks:
+            if b["type"] == "cols":             # tables in two columns, each as page 1's (same widths, same look)
+                if b.get("gap"):
+                    _para(doc, size=4)
+                col_w = (PAGE_W - 6) / 2
+                t = doc.add_table(rows=1, cols=3)
+                _widths(t, [col_w, 6, col_w])
+                _borders(t, inside_h=False)
+                _cell_margins(t, 0, 0, 0, 0)
+                for cell, blocks_ in zip((t.rows[0].cells[0], t.rows[0].cells[2]), b["cols"]):
+                    cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.TOP
+                    first = True
+                    for x in blocks_:
+                        if x["type"] == "heading":
+                            p = _para(cell, first=first, space_after=3)
+                            if not first:
+                                p.paragraph_format.space_before = Pt(9)
+                            _run(p, x["text"].upper(), 10, True, navy)
+                            _bottom_rule(p, navy)
+                        else:
+                            kt = cell.add_table(rows=0, cols=2)
+                            _borders(kt)
+                            _cell_margins(kt, 12, 12, 60, 60)
+                            for row in x["rows"]:
+                                k, v = kt.add_row().cells
+                                _shade(k, "F4F6FA")
+                                _para(k, row["key"], 7.5, True, "2A3150", first=True)
+                                _para(v, row["value"], 7.5, first=True)
+                            _widths(kt, [col_w * 0.36, col_w * 0.64])
+                        first = False
+                continue
             if b["type"] == "heading":
                 p = _para(doc, space_after=3)
                 p.paragraph_format.space_before = Pt(6 if b.get("gap") else 0)

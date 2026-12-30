@@ -6,10 +6,20 @@ The record holds sections, shown in order after page 1:
                         "items": [{"image": "<path>", "caption": "Top View", "size": "full" | "half",
                                    "dim_w": "123.2 mm", "dim_h": "120.6 mm"}, ...]}]
 
+                       {"id": "s2", "kind": "table", "title": "Interfaces",
+                        "rows": [{"key": "LAN", "value": "4 x 10/100", "show": true}, ...]}]
+
 dim_w / dim_h (optional): a dimension line with arrows under the picture (its width) / on its right (its height),
 labelled with the text given, as on a technical drawing. Empty: no line.
 
-Only "pictures" sections exist for now; other kinds can be added later (each kind lays itself out in blocks).
+Kinds: "pictures" and "table" (a two-column table like Hardware on page 1; rows switched off aren't printed).
+Every table has page 1's dimensions: one column of page 1's two-column layout wide, its first column a third of it.
+Table sections that follow one another fill two columns side by side, as on page 1, each going into the shorter
+column (so the columns stay even); a table that doesn't fit goes on in the other column or on the next page, under its
+heading "(continued)"; a row is never cut. A pictures section after them starts below the longer column. Its rows' heights are worked
+out from their text, measured with the page's own font (Roboto Condensed 11px) and wrapped a little early, so a row is
+never taller on the page than here (at most a few pixels of space are left over); each row is then printed exactly
+that tall.
 
 Nobody arranges pages by hand. paginate() places the sections onto A4 pages the way the tables arrange themselves on
 page 1: in order, a new page when one is full. A picture is never cut across pages: one that nearly fits is made a
@@ -45,7 +55,62 @@ FULL_W = BODY_W - FRAME
 HALF_W = (BODY_W - HALF_GAP) // 2 - FRAME
 MAX_IMG_H = BODY_H - HEAD_H - FRAME - CAP_H      # a single picture always fits an empty page under its heading
 
-KINDS = ("pictures",)
+KINDS = ("pictures", "table")
+
+# a table (templates/catalogue.html.j2 .xkv, like page 1's .kv): 11px Roboto Condensed, line height 1.32,
+# 4px + 4px padding and a 1px rule per row; as wide as one of page 1's two columns, the first column a third of it
+TBL_LINE = 11 * 1.32
+TBL_PAD = 4 + 4 + 1
+COL_GAP = 26            # between the two columns (page 1's .cols column-gap)
+COL_W = (BODY_W - COL_GAP) // 2
+KEY_W = round(COL_W * 0.33)
+KEY_TEXT_W = KEY_W - 16
+VAL_TEXT_W = COL_W - KEY_W - 16
+WRAP_AT = 0.985          # wrap a little early: the browser's text can be a touch wider than measured here
+
+
+@lru_cache(maxsize=1)
+def _font():
+    from PIL import ImageFont
+    from .sources import ROOT
+    return ImageFont.truetype(str(ROOT / "assets" / "fonts" / "RobotoCondensed.woff2"), 110)   # 10 x 11px
+
+
+def _text_w(s: str) -> float:
+    return _font().getlength(s) / 10
+
+
+def _lines(text: str, width: float) -> int:
+    """How many lines the text takes in a cell `width` pixels wide (line breaks kept, long words broken)."""
+    width *= WRAP_AT
+    n = 0
+    for para in str(text or "").split("\n"):
+        line = ""
+        n += 1
+        for word in para.split(" "):
+            cand = f"{line} {word}" if line else word
+            if _text_w(cand) <= width:
+                line = cand
+                continue
+            if line:
+                n += 1
+            line = word
+            while _text_w(line) > width:        # a word longer than the cell: broken (CSS overflow-wrap: anywhere)
+                k = max(1, int(len(line) * width / _text_w(line)))
+                line = line[k:]
+                n += 1
+    return max(1, n)
+
+
+def _row_px(row: dict) -> int:
+    import math
+    lines = max(_lines(row.get("key", ""), KEY_TEXT_W), _lines(row.get("value", ""), VAL_TEXT_W))
+    return math.ceil(lines * TBL_LINE) + TBL_PAD + 1
+
+
+def _table_rows(s: dict) -> list:
+    return [r for r in s.get("rows") or [] if isinstance(r, dict) and r.get("show", True)
+            and (str(r.get("key") or "").strip() or str(r.get("value") or "").strip())]
 
 
 @lru_cache(maxsize=64)
@@ -79,9 +144,14 @@ def sections(r: dict) -> list:
     for s in r.get("extra_sections") or []:
         if not isinstance(s, dict) or s.get("kind", "pictures") not in KINDS:
             continue
+        if s.get("kind") == "table":
+            rows = _table_rows(s)
+            if rows:
+                out.append({**s, "rows": rows})
+            continue
         items = [it for it in s.get("items") or [] if it.get("image") and image_size(it["image"])]
         if items:
-            out.append({**s, "items": items})
+            out.append({**s, "kind": "pictures", "items": items})
     return out
 
 
@@ -150,7 +220,7 @@ def _row_h(block: dict) -> int:
 
 def _small(s: dict) -> bool:
     """A section with a single half-width picture: it can share its row with another one."""
-    return len(s["items"]) == 1 and s["items"][0].get("size") == "half"
+    return s["kind"] == "pictures" and len(s["items"]) == 1 and s["items"][0].get("size") == "half"
 
 
 def _units(secs: list) -> list:
@@ -186,10 +256,13 @@ def _shrunk(block: dict, room: int):
 
 def paginate(r: dict) -> list:
     """The additional pages: [[block, ...], ...], a block being {"type": "heading", "text"},
+    {"type": "cols", "cols": [[left blocks], [right blocks]], "h"}: tables in two columns, a column's blocks being
+    headings and {"type": "table", "rows": [{"key", "value"}], "row_h": [each row's height]},
     {"type": "row", "cells": [{"image", "caption", "w", "h", "half", "dim_w", "dim_h"}], "inner"} or
     {"type": "pair", "titles": [two headings], "cells": [two half-width pictures], "inner"}: two small sections side by
     side. [] when there is nothing to add."""
     pages, page, used = [], [], 0
+    band = None                                  # tables being placed in two columns: {"top", "gap", "cols", "ch"}
 
     def new_page():
         nonlocal page, used
@@ -197,7 +270,61 @@ def paginate(r: dict) -> list:
             pages.append(page)
         page, used = [], 0
 
+    def flush():
+        """The two columns of tables go on the page."""
+        nonlocal band, used
+        if band and (band["cols"][0] or band["cols"][1]):
+            page.append({"type": "cols", "cols": band["cols"], "gap": band["gap"], "h": max(band["ch"]) - band["top"]})
+            used = _used(page)
+        band = None
+
+    def fit(hs, i, room):
+        k, h = 0, 0
+        while i + k < len(hs) and h + hs[i + k] <= room:
+            h += hs[i + k]
+            k += 1
+        return k, h
+
+    def place_table(s):
+        nonlocal band
+        title = (s.get("title") or "").strip()
+        head = HEAD_H if title else 0
+        rows = [{"key": str(x.get("key") or ""), "value": str(x.get("value") or "")} for x in s["rows"]]
+        hs = [_row_px(x) for x in rows]
+        i, first, last = 0, True, -1             # last: the column the table's previous part is in
+        while i < len(rows):
+            if band is None:
+                gap = SEC_GAP if page else 0
+                band = {"top": used + gap, "gap": gap, "cols": [[], []], "ch": [used + gap] * 2}
+                last = -1
+            # the shorter column first; but a column where the rest of the table fits whole wins. A table that goes
+            # on reads forward: from the left column to the right one, then on the next page (never back to the left)
+            order = sorted((c for c in (0, 1) if c > last), key=lambda c: band["ch"][c])
+            room = lambda c: BODY_H - band["ch"][c] - (SEC_GAP if band["cols"][c] else 0) - head  # noqa: E731
+            whole = [c for c in order if fit(hs, i, room(c))[0] == len(rows) - i]
+            c = next((c for c in (whole or order) if fit(hs, i, room(c))[0] > 0), None)
+            if c is None:
+                if page or band["cols"][0] or band["cols"][1]:
+                    flush()                      # neither column has room for a row: next page
+                    new_page()
+                    continue
+                c = 0                            # a row taller than a whole page: it goes in anyway
+            k, h = fit(hs, i, room(c))
+            k = max(k, 1)
+            h = sum(hs[i:i + k])
+            gap = SEC_GAP if band["cols"][c] else 0
+            col = band["cols"][c]
+            if title:
+                col.append({"type": "heading", "text": title if first else f"{title} (continued)", "gap": gap})
+            col.append({"type": "table", "rows": rows[i:i + k], "row_h": hs[i:i + k], "gap": 0 if title else gap})
+            band["ch"][c] += gap + head + h
+            i, first, last = i + k, False, c
+
     for unit in _units(sections(r)):
+        if unit[1]["kind"] == "table":
+            place_table(unit[1])
+            continue
+        flush()
         if unit[0] == "pair":                    # two small sections side by side, their headings in the row
             block = {**_row_block([unit[1]["items"][0], unit[2]["items"][0]]), "type": "pair",
                      "titles": [(unit[1].get("title") or "").strip(), (unit[2].get("title") or "").strip()]}
@@ -230,6 +357,7 @@ def paginate(r: dict) -> list:
             page.append({**fitted, "gap": gap})
             used = _used(page)
             first = False
+    flush()
     new_page()
     return pages
 
@@ -238,7 +366,8 @@ def _used(page: list) -> int:
     """Height taken by the blocks on a page (the same sums the template's CSS produces)."""
     h = 0
     for b in page:
-        h += b.get("gap", 0) + (HEAD_H if b["type"] == "heading" else _row_h(b))
+        h += b.get("gap", 0) + (HEAD_H if b["type"] == "heading" else b["h"] if b["type"] == "cols"
+                                else _row_h(b))
     return h
 
 

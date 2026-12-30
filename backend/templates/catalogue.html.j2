@@ -111,6 +111,12 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
 .xrow { display: flex; gap: 16px; justify-content: center; }
 .xrow.half { justify-content: flex-start; }
 .xcol { width: 369px; }
+/* a table section: like page 1's tables, each row exactly as tall as core/extra_pages.py worked out */
+.xcols { display: flex; gap: 26px; align-items: flex-start; }
+.xcolumn { width: 364px; flex: none; }
+.xkv { table-layout: fixed; }
+.xkv td { vertical-align: top; white-space: pre-line; overflow-wrap: anywhere; }
+.xkv td:first-child { width: 33%; }
 .xfig { width: 754px; }
 .xrow.half .xfig { width: 369px; }
 .xframe { border: 1px solid var(--line); border-radius: 4px; padding: 8px; display: flex; align-items: center; justify-content: center; background: #fff; }
@@ -214,6 +220,11 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
   <div class="xbody">
   {% for b in pg %}{% if b.type == 'heading' %}
     <div class="xh" style="margin-top:{{ b.gap }}px"><span>{{ b.text }}</span></div>
+  {% elif b.type == 'cols' %}
+    <div class="xcols" style="margin-top:{{ b.gap }}px;height:{{ b.h }}px">{% for col in b.cols %}<div class="xcolumn">
+    {% for x in col %}{% if x.type == 'heading' %}<div class="xh" style="margin-top:{{ x.gap }}px"><span>{{ x.text }}</span></div>
+    {% else %}<table class="kv xkv" style="margin-top:{{ x.gap }}px">{% for row in x.rows %}<tr style="height:{{ x.row_h[loop.index0] }}px"><td>{{ row.key }}</td><td>{{ row.value }}</td></tr>{% endfor %}</table>
+    {% endif %}{% endfor %}</div>{% endfor %}</div>
   {% elif b.type == 'pair' %}{% set head = b.titles|select|list %}
     <div class="xrow half" style="margin-top:{{ b.gap }}px">{% for c in b.cells %}
       <div class="xcol">{% if head %}<div class="xh"><span>{{ b.titles[loop.index0] }}{% if not b.titles[loop.index0] %}&nbsp;{% endif %}</span></div>{% endif %}
@@ -312,6 +323,15 @@ window.fitPage = function (start, min) {
       ? 'Overflows the page by ' + r.overflow_px + ' px even at density ' + r.density + ' — untick rows or shorten text.'
       : (r.density < {{ r.density or 1 }} || r.compact ? 'auto density ' + r.density + (r.compact ? ' · compact spacing' : '') : '');
     if (el.textContent) page.appendChild(el);
+    // additional pages: should anything not fit its page (it shouldn't), say so in the preview
+    Array.prototype.forEach.call(document.querySelectorAll('.xbody'), function (b) {
+      if (b.scrollHeight > b.clientHeight + 1) {
+        var w = document.createElement('div');
+        w.className = 'no-print overflow';
+        w.textContent = 'Something on this page is cut off at the bottom: shorten a table row or move a picture.';
+        b.parentNode.appendChild(w);
+      }
+    });
   }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(run); else window.onload = run;
 })();

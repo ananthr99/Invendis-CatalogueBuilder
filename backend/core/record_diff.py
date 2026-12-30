@@ -137,20 +137,28 @@ def _extra_sections(b, a):
     bi = {s.get("id") or f"#{i}": s for i, s in enumerate(b)}
     ai = {s.get("id") or f"#{i}": s for i, s in enumerate(a)}
     title = lambda s: (s.get("title") or "").strip() or "Untitled section"
+
+    def content(s):                         # a section's content in a line: its pictures, or its table rows
+        if s.get("kind") == "table":
+            rows = [r for r in s.get("rows") or [] if isinstance(r, dict) and (r.get("key") or r.get("value"))]
+            return "table: " + "; ".join(f"{_t(r.get('key'))} = {_t(r.get('value'))}" for r in rows) if rows else "empty table"
+        return "; ".join(_pic_text(it) for it in s.get("items") or []) or "no pictures"
+
     for k in list(bi) + [k for k in ai if k not in bi]:
         sb, sa = bi.get(k), ai.get(k)
         if sb is None:
-            out.append({"what": f"section added: {title(sa)}", "before": None,
-                        "after": "; ".join(_pic_text(it) for it in sa.get("items") or []) or "no pictures yet"})
+            out.append({"what": f"section added: {title(sa)}", "before": None, "after": content(sa)})
             continue
         if sa is None:
-            out.append({"what": f"section removed: {title(sb)}",
-                        "before": "; ".join(_pic_text(it) for it in sb.get("items") or []) or "no pictures", "after": None})
+            out.append({"what": f"section removed: {title(sb)}", "before": content(sb), "after": None})
             continue
         name = title(sa)
         if (sb.get("title") or "").strip() != (sa.get("title") or "").strip():
             out.append({"what": f"{name} · heading", "before": (sb.get("title") or "").strip() or None,
                         "after": (sa.get("title") or "").strip() or None})
+        if sa.get("kind") == "table" or sb.get("kind") == "table":    # rows by name, as Hardware / Software
+            out += [{**c, "what": f"{name} · {c['what']}"} for c in _kv_table(sb.get("rows"), sa.get("rows"))]
+            continue
         pb = _keyed([{**it, "_f": _file(it.get("image"))} for it in sb.get("items") or []], "_f")
         pa = _keyed([{**it, "_f": _file(it.get("image"))} for it in sa.get("items") or []], "_f")
         before_n = len(out)

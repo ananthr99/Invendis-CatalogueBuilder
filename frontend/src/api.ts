@@ -34,10 +34,16 @@ export const SECTIONS: [string, string][] = [
   ["pages", "Additional pages"],
 ];
 export const REVIEW_SECTIONS = SECTIONS.filter(([k]) => k !== "sources");
+/** Whether an additional-pages section prints anything (a picture, or a table row switched on and filled in). */
+export const sectionHasContent = (s: any) => s?.kind === "table"
+  ? (s.rows || []).some((r: any) => r && r.show !== false && (String(r.key || "").trim() || String(r.value || "").trim()))
+  : (s?.items || []).length > 0;
+/** Whether the datasheet has additional pages. */
+export const hasExtraPages = (rec?: Rec | null) => (rec?.extra_sections || []).some(sectionHasContent);
 /** The sections a reviewer can check or comment on for this datasheet: a variant has no ordering section, and
- *  "Additional pages" only when it has some (a pictures section with a picture). */
+ *  "Additional pages" only when it has some. */
 export const reviewSections = (variant?: boolean, rec?: Rec | null) => {
-  const pages = (rec?.extra_sections || []).some((s: any) => s?.items?.length);
+  const pages = hasExtraPages(rec);
   return REVIEW_SECTIONS.filter(([k]) => !(variant && k === "ordering") && (k !== "pages" || pages));
 };
 export const sectionLabel = (k: string) =>

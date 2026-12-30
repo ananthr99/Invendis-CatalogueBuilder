@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Loader2, Maximize2, Minus, Plus, Scan, X } from "lucide-react";
-import { api, Rec } from "../api";
+import { api, hasExtraPages, Rec } from "../api";
 
 const W = 794, H = 1123;   // one A4 page at 96 dpi, as the template lays it out
 const GAP = 24;            // between pages, in "All pages" (the template's .page + .page margin)
@@ -10,7 +10,7 @@ const STEPS = [1, 1.5, 2, 2.5, 3, 4];   // zoom, as a multiple of "fit the page 
  *  Zoom in (−/Fit/+, or Ctrl + mouse wheel) and scroll around to read the small print; ⛶ shows it full screen.
  *  A datasheet with additional pages: "1 page" / "All pages" switches between its two versions. */
 export function Preview({ rec }: { rec: Rec }) {
-  const hasExtra = (rec.extra_sections || []).some((s: any) => s?.items?.length);
+  const hasExtra = hasExtraPages(rec);
   const [all, setAll] = useState(false);
   const allPages = hasExtra && all;
   const [html, setHtml] = useState("");

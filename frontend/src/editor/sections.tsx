@@ -30,7 +30,7 @@ export function Mark({ f, rec, set, base, baseName }: { f: string } & Pick<SecPr
   );
 }
 
-const kvCols: Col[] = [
+export const kvCols: Col[] = [
   { key: "show", label: "Show", type: "bool", width: 56 },
   { key: "key", label: "Specification", width: "34%" },
   { key: "value", label: "Value", type: "long" },
