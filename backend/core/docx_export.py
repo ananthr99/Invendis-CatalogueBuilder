@@ -12,10 +12,10 @@ from docx.shared import Mm, Pt, RGBColor
 
 import segno
 
-from . import compliance
+from . import compliance, extra_pages
 from .footer import company_ctx, effective_footer
 from .icons import icon_png, is_logo
-from .render import FILE_WORD, OLD_FILE_WORD, layout, safe_name
+from .render import FILE_WORD, FULL_SUFFIX, OLD_FILE_WORD, layout, safe_name
 from .sources import prepared_image
 
 PAGE_W = 186  # usable width in mm (A4 210 - 2 x 12)
@@ -107,9 +107,66 @@ def _bottom_rule(p, color):
     pPr.append(bdr)
 
 
-def build_docx(r, cfg, out_dir, fit=None, page_number=False):
+def _header(doc, r, cfg, page_label=""):
+    """The logo and the navy bar ("RU60 · Industrial - Router" ... "Routers | Page 2 of 3"), at the top of a page."""
+    navy, red, blue = cfg["brand"]["primary_dark"], cfg["brand"]["accent"], cfg["brand"]["primary"]
+    t = doc.add_table(rows=1, cols=2)
+    _widths(t, [40, PAGE_W - 40])
+    _borders(t, inside_h=False)
+    lc, bc = t.rows[0].cells
+    p = _para(lc, first=True)
+    _run(p, "Inven", 22, color=blue, font="Times New Roman")
+    _run(p, "dis", 22, color=red, italic=True, font="Times New Roman")
+    _para(lc, cfg["company"]["tagline"], 7.5, color="444444", align=WD_ALIGN_PARAGRAPH.RIGHT)
+    _shade(bc, navy)
+    bc.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    p = _para(bc, first=True)
+    p.paragraph_format.tab_stops.add_tab_stop(Mm(PAGE_W - 40 - 4), WD_TAB_ALIGNMENT.RIGHT)
+    _run(p, f"{r['name']}  ·  {r['bar_title']}", 10.5, True, "FFFFFF")
+    _run(p, f"\t{r['category_plural']}{page_label}", 9, color="C9D1F3")
+    _para(doc, size=4)
+
+
+# the additional pages: CSS pixels of the PDF page (core/extra_pages.py) -> mm in Word, a little smaller so a page's
+# pictures never spill onto another page (Word's own line spacing adds a few mm the PDF doesn't have)
+PX_MM = PAGE_W / extra_pages.BODY_W * 0.9
+
+
+def _extra_pages(doc, r, cfg, pages, total):
+    """The additional pages after page 1: each on a new page with the header bar, its headings and pictures."""
+    navy = cfg["brand"]["primary_dark"]
+    for n, blocks in enumerate(pages, start=2):
+        doc.add_page_break()
+        _header(doc, r, cfg, f"  |  Page {n} of {total}")
+        for b in blocks:
+            if b["type"] == "heading":
+                p = _para(doc, space_after=3)
+                p.paragraph_format.space_before = Pt(6 if b.get("gap") else 0)
+                _run(p, b["text"].upper(), 10, True, navy)
+                _bottom_rule(p, navy)
+                continue
+            cells = b["cells"]
+            if b.get("gap"):
+                _para(doc, size=4)
+            half = cells[0]["half"]
+            t = doc.add_table(rows=1, cols=2 if half else 1)
+            _borders(t, inside_h=False)
+            _cell_margins(t, 40, 40, 40, 40)
+            _widths(t, [PAGE_W / 2] * 2 if half else [PAGE_W])
+            for c, cell in zip(t.rows[0].cells, cells):
+                c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.BOTTOM
+                ip = _para(c, first=True, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=2)
+                png = prepared_image(cell["image"], "PNG")      # Word doesn't take WebP (what the PDF page uses)
+                ip.add_run().add_picture(io.BytesIO(png), width=Mm(cell["w"] * PX_MM), height=Mm(cell["h"] * PX_MM))
+                if cell["caption"]:
+                    _para(c, cell["caption"], 8, True, navy, align=WD_ALIGN_PARAGRAPH.CENTER)
+
+
+def build_docx(r, cfg, out_dir, fit=None, page_number=False, full=False):
     """fit: the result of build_pdf (density, compact) so the Word tables shrink the same way the PDF did.
-    page_number: print "| Page NN" in the header bar (the single-product Word file doesn't)."""
+    page_number: print "| Page NN" in the header bar (the single-product Word file doesn't).
+    full: page 1 and the additional pages (core/extra_pages.py), "Page n of N" in each header bar, written as
+    <NAME>_Datasheet_Full.docx."""
     fit = fit or {}
     r = compliance.normalize(copy.deepcopy(r), cfg)
     dens = max(float(fit.get("density") or 1), 0.8)
@@ -130,22 +187,10 @@ def build_docx(r, cfg, out_dir, fit=None, page_number=False):
     st.paragraph_format.space_after = Pt(0)
 
     # header: logo | navy bar
-    t = doc.add_table(rows=1, cols=2)
-    _widths(t, [40, PAGE_W - 40])
-    _borders(t, inside_h=False)
-    lc, bc = t.rows[0].cells
-    p = _para(lc, first=True)
-    _run(p, "Inven", 22, color=blue, font="Times New Roman")
-    _run(p, "dis", 22, color=red, italic=True, font="Times New Roman")
-    _para(lc, cfg["company"]["tagline"], 7.5, color="444444", align=WD_ALIGN_PARAGRAPH.RIGHT)
-    _shade(bc, navy)
-    bc.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
-    p = _para(bc, first=True)
-    p.paragraph_format.tab_stops.add_tab_stop(Mm(PAGE_W - 40 - 4), WD_TAB_ALIGNMENT.RIGHT)
-    _run(p, f"{r['name']}  ·  {r['bar_title']}", 10.5, True, "FFFFFF")
-    page = f"  |  Page {int(r.get('order') or 0):02d}" if page_number else ""
-    _run(p, f"\t{r['category_plural']}{page}", 9, color="C9D1F3")
-    _para(doc, size=4)
+    extra = extra_pages.paginate(r) if full else []
+    total = 1 + len(extra)
+    _header(doc, r, cfg, f"  |  Page {int(r.get('order') or 0):02d}" if page_number
+            else f"  |  Page 1 of {total}" if total > 1 else "")
 
     # hero: image | intro | badges
     t = doc.add_table(rows=1, cols=3)
@@ -281,9 +326,11 @@ def build_docx(r, cfg, out_dir, fit=None, page_number=False):
                     _widths(ct, [width(m) for m in row_marks])
                     ct.alignment = WD_TABLE_ALIGNMENT.LEFT
 
+    if extra:
+        _extra_pages(doc, r, cfg, extra, total)
     _compact_empty_paragraphs(doc)
 
-    # footer: contact details left, QR code right
+    # footer (every page): contact details left, QR code right
     foot = effective_footer(r, cfg)
     co = company_ctx(foot, cfg)
     q = {"url": foot["qr_url"].strip(), "title": foot["qr_title"], "caption": foot["qr_caption"]}
@@ -329,10 +376,20 @@ def build_docx(r, cfg, out_dir, fit=None, page_number=False):
     pPr.append(sp)
     _top_border_table(ft)
 
-    out = Path(out_dir) / f"{safe_name(r)}_{FILE_WORD}.docx"
+    out = Path(out_dir) / f"{safe_name(r)}_{FILE_WORD}{FULL_SUFFIX if full else ''}.docx"
     doc.save(out)
     (Path(out_dir) / f"{safe_name(r)}_{OLD_FILE_WORD}.docx").unlink(missing_ok=True)   # from before the rename
     return str(out)
+
+
+def build_docx_versions(r, cfg, out_dir, fit=None) -> tuple:
+    """Approve & build: the Word file, and with additional pages the all-pages one too (an old one is removed when the
+    datasheet has none any more). -> (docx, full docx or None)"""
+    single = build_docx(r, cfg, out_dir, fit)
+    if extra_pages.has_extra(r):
+        return single, build_docx(r, cfg, out_dir, fit, full=True)
+    (Path(out_dir) / f"{safe_name(r)}_{FILE_WORD}{FULL_SUFFIX}.docx").unlink(missing_ok=True)
+    return single, None
 
 
 def _compact_empty_paragraphs(doc):

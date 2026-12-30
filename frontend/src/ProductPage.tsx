@@ -38,6 +38,7 @@ import {
   waitJob,
 } from "./api";
 import { Preview } from "./components/Preview";
+import { DownloadButton } from "./components/DownloadButton";
 import { VariantsPanel } from "./components/VariantsPanel";
 import { GroupSend } from "./components/GroupSend";
 import { nameOf, ReviewerPicker, type PickNote } from "./components/ReviewerPicker";
@@ -100,14 +101,17 @@ type Opened = {
     docx_exists: boolean;
     pdf_name: string | null;
     docx_name: string | null;
+    full: Full | null;          // the all-pages version (a datasheet with additional pages)
     has_saved_record: boolean;
   };
 };
+type Full = { pages: number; pdf_name: string | null; docx_name: string | null };
 type BuildInfo = {
   density: number;
   overflow_px: number;
   pdf_name: string;
   docx_name: string;
+  pages?: number;
 };
 
 export function ProductPage({
@@ -481,6 +485,7 @@ export function ProductPage({
                     ) : (
                       "not found"
                     )}
+                    {e.full && <> · with the additional pages ({e.full.pages} pages): <span className="kbd">{e.full.pdf_name}</span></>}
                   </div>
                 ) : (
                   e.source !== "manual" && (
@@ -492,22 +497,14 @@ export function ProductPage({
                 )}
                 <div className="row">
                   {e.pdf_exists && (
-                    <a
-                      className="btn primary"
-                      href={apiUrl(`/api/products/${pid}/download/pdf`)}
-                    >
-                      <Download size={15} />
-                      Download PDF
-                    </a>
+                    <DownloadButton className="btn primary" icon={<Download size={15} />} label="Download PDF"
+                      href={apiUrl(`/api/products/${pid}/download/pdf`)} pages={e.full?.pages}
+                      fullHref={e.full?.pdf_name ? apiUrl(`/api/products/${pid}/download/full-pdf`) : null} />
                   )}
                   {e.docx_exists && (
-                    <a
-                      className="btn"
-                      href={apiUrl(`/api/products/${pid}/download/docx`)}
-                    >
-                      <FileDown size={15} />
-                      Download Word
-                    </a>
+                    <DownloadButton className="btn" icon={<FileDown size={15} />} label="Download Word"
+                      href={apiUrl(`/api/products/${pid}/download/docx`)} pages={e.full?.pages}
+                      fullHref={e.full?.docx_name ? apiUrl(`/api/products/${pid}/download/full-docx`) : null} />
                   )}
                 </div>
               </div>
@@ -1069,16 +1066,14 @@ export function ProductPage({
                     Keep delivered version
                   </button>}
                   {e.pdf_exists && (
-                    <a className="btn sm" title={`${last}: PDF`} href={apiUrl(`/api/products/${pid}/download/pdf`)}>
-                      <Download size={13} />
-                      PDF
-                    </a>
+                    <DownloadButton title={`${last}: PDF`} icon={<Download size={13} />} label="PDF"
+                      href={apiUrl(`/api/products/${pid}/download/pdf`)} pages={e.full?.pages}
+                      fullHref={e.full?.pdf_name ? apiUrl(`/api/products/${pid}/download/full-pdf`) : null} />
                   )}
                   {e.docx_exists && (
-                    <a className="btn sm" title={`${last}: Word`} href={apiUrl(`/api/products/${pid}/download/docx`)}>
-                      <FileDown size={13} />
-                      Word
-                    </a>
+                    <DownloadButton title={`${last}: Word`} icon={<FileDown size={13} />} label="Word"
+                      href={apiUrl(`/api/products/${pid}/download/docx`)} pages={e.full?.pages}
+                      fullHref={e.full?.docx_name ? apiUrl(`/api/products/${pid}/download/full-docx`) : null} />
                   )}                </div>
               </div>
             );

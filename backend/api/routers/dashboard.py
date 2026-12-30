@@ -100,6 +100,7 @@ def dashboard():
                 "approved": bool(pdf or docx) or bool(appr), "pdf": bool(pdf), "docx": bool(docx),
                 "pdf_name": products.download_name(pid, e, "pdf") if pdf else None,
                 "docx_name": products.download_name(pid, e, "docx") if docx else None,
+                "full": products.full_info(pid, e) if e else None,       # the all-pages version, if any
                 "approved_at": approved_at if e else None,
                 "approved_by": ((appr.get("by") or {}).get("name") or (last or {}).get("user_name")
                                 or ("Delivered before the app" if e.get("source") == "detected" else None))

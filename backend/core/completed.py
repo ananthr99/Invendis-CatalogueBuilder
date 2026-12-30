@@ -25,7 +25,7 @@ def load(work_dir):
     f = _path(work_dir)
     reg = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
     for e in reg.values():
-        for k in ("pdf", "docx"):
+        for k in ("pdf", "docx", "full_pdf", "full_docx"):
             if e.get(k):
                 e[k] = relocate(e[k])
     return reg
@@ -35,13 +35,17 @@ def save(work_dir, reg):
     _path(work_dir).write_text(json.dumps(reg, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def mark(work_dir, pid, name, pdf="", docx="", source="app", when=None, approval=None):
+def mark(work_dir, pid, name, pdf="", docx="", source="app", when=None, approval=None, full=None):
     """approval = {"by": {email, name}, "at": ISO time, "requested_by": {email, name} | None} when someone approved
-    it in the app; a rebuild (approval=None) keeps the previous approval, since the content was approved then."""
+    it in the app; a rebuild (approval=None) keeps the previous approval, since the content was approved then.
+    full = {"pdf", "docx", "pages"}: the all-pages version of a datasheet with additional pages (none: it has none)."""
     reg = load(work_dir)
     prev = reg.get(pid) or {}
     reg[pid] = {"name": name, "pdf": str(pdf or ""), "docx": str(docx or ""), "source": source,
                 "generated_at": when or now_iso(), "locked": True}
+    if full and (full.get("pdf") or full.get("docx")):
+        reg[pid].update(full_pdf=str(full.get("pdf") or ""), full_docx=str(full.get("docx") or ""),
+                        pages=int(full.get("pages") or 1))
     if approval or prev.get("approval"):
         reg[pid]["approval"] = approval or prev["approval"]
     if not approval and prev.get("needs_review"):     # a rebuild isn't a review: it still needs one
@@ -148,6 +152,14 @@ def detect(products, store, output_dir, work_dir):
     if added:
         save(work_dir, reg)
     return added
+
+
+def full_files(entry):
+    """Existing all-pages PDF/DOCX of an entry (a datasheet with additional pages), else (None, None)."""
+    pdf = Path((entry or {}).get("full_pdf") or "")
+    docx = Path((entry or {}).get("full_docx") or "")
+    return (pdf if entry.get("full_pdf") and pdf.is_file() else None), \
+        (docx if entry.get("full_docx") and docx.is_file() else None)
 
 
 def files(entry, output_dir=None):

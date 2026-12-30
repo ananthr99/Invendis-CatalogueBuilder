@@ -7,6 +7,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { BookOpen, ChevronDown, ChevronRight, Download, FileDown, LayoutDashboard, Library, Loader2, Search } from "lucide-react";
 import { api, apiUrl, fmtWhen } from "./api";
 import { Alert, When } from "./ui";
+import { DownloadButton } from "./components/DownloadButton";
 
 type Stage = { key: "approved" | "needs" | "edited" | "review" | "reviewed" | "approval" | "changes" | "new"; label: string;
   current?: boolean }; // current: still needs its review; its current files stay downloadable
@@ -14,6 +15,7 @@ type Row = {
   id: string; name: string; cat: string; status: Stage; downloadable: boolean; files_missing?: boolean;
   approved: boolean; pdf: boolean; docx: boolean;
   pdf_name: string | null; docx_name: string | null; approved_at: string | null; approved_by: string | null;
+  full: { pages: number; pdf_name: string | null; docx_name: string | null } | null;   // the all-pages version
   sent_by: string | null; reviewed_by: string[]; created_by: string | null; created_at: string | null; created_how: "created" | "reopened" | null; imported: boolean;
 };
 type Main = Row & { variants: Row[] };
@@ -23,7 +25,8 @@ type Data = { products: Main[]; catalogues: Custom[];
   master: { exists: boolean; pdf_name?: string; built_at?: string; page_count?: number; product_count?: number; built_by?: string | null } };
 const SHOW_CATALOGUES = 5;      // newest first; "Show all" for the rest
 
-const dl = (id: string, kind: "pdf" | "docx") => apiUrl(`/api/dashboard/download/${encodeURIComponent(id)}/${kind}`);
+const dl = (id: string, kind: "pdf" | "docx" | "full-pdf" | "full-docx") =>
+  apiUrl(`/api/dashboard/download/${encodeURIComponent(id)}/${kind}`);
 
 /** Why the downloads are greyed out. */
 const lockedWhy = (r: Row) =>
@@ -48,8 +51,10 @@ function Cells({ r, member, open, variant }: { r: Row; member: boolean; open?: (
         {r.status.key === "approved" && r.files_missing && <span className="db-missing" title={lockedWhy(r)}>files missing</span>}
         {r.downloadable ? (
           <>
-            {r.pdf && <a className="btn sm" href={dl(r.id, "pdf")} title={(r.status.current ? "Current version, not yet reviewed: " : "") + (r.pdf_name || "PDF")}><Download size={13} />PDF</a>}
-            {r.docx && <a className="btn sm" href={dl(r.id, "docx")} title={(r.status.current ? "Current version, not yet reviewed: " : "") + (r.docx_name || "Word")}><FileDown size={13} />Word</a>}
+            {r.pdf && <DownloadButton href={dl(r.id, "pdf")} fullHref={r.full?.pdf_name ? dl(r.id, "full-pdf") : null} pages={r.full?.pages}
+              icon={<Download size={13} />} label="PDF" title={(r.status.current ? "Current version, not yet reviewed: " : "") + (r.pdf_name || "PDF")} />}
+            {r.docx && <DownloadButton href={dl(r.id, "docx")} fullHref={r.full?.docx_name ? dl(r.id, "full-docx") : null} pages={r.full?.pages}
+              icon={<FileDown size={13} />} label="Word" title={(r.status.current ? "Current version, not yet reviewed: " : "") + (r.docx_name || "Word")} />}
           </>
         ) : (
           <>

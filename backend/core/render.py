@@ -170,9 +170,10 @@ FILE_WORD, OLD_FILE_WORD = "Datasheet", "Catalogue"
 FULL_SUFFIX = "_Full"      # <NAME>_Datasheet_Full.pdf / .docx: page 1 + the additional pages
 
 
-def build_pdf(r, cfg, out_dir, page_number=False, suffix="", full=False):
+def build_pdf(r, cfg, out_dir, page_number=False, suffix="", full=False, single_pdf=None):
     """Write HTML + PDF. Auto-reduces density (down to cfg min_density) if the page overflows.
-    full: page 1 and the additional pages (written as <NAME>_Datasheet_Full.*)."""
+    full: page 1 and the additional pages (written as <NAME>_Datasheet_Full.*); single_pdf: also print page 1 alone
+    (no page number) to this file, from the same laid-out page."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     base = out_dir / f"{safe_name(r)}_{FILE_WORD}{suffix}"
@@ -182,7 +183,8 @@ def build_pdf(r, cfg, out_dir, page_number=False, suffix="", full=False):
     html_path.write_text(render_html(r, cfg, page_number=page_number, full=full), encoding="utf-8")
     pdf_path = base.with_suffix(".pdf")
     res = subprocess.run([sys.executable, "-m", "core.pdf_worker", str(html_path), str(pdf_path),
-                          str(r.get("density") or 1.0), str(cfg.get("min_density", 0.86))],
+                          str(r.get("density") or 1.0), str(cfg.get("min_density", 0.86))]
+                         + ([str(single_pdf)] if single_pdf else []),
                          cwd=ROOT, capture_output=True, text=True, timeout=180)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip()[-1500:] or "PDF rendering failed")
@@ -214,22 +216,12 @@ def build_catalogue(r, cfg, out_dir, master=True):
             f.unlink(missing_ok=True)
         info.update(master_pdf=None, full_pdf=None, full_html=None, pages=1)
         return info
-    # printed once, all pages; the single-page PDF is its first page, so page 1 is the same in both versions
-    full = build_pdf(r, cfg, out_dir, suffix=FULL_SUFFIX, full=True)
+    # laid out once: all pages, then page 1 alone (no "Page 1 of N") from the same page, so page 1 is the same in both
     single = Path(out_dir) / f"{safe_name(r)}_{FILE_WORD}"
+    full = build_pdf(r, cfg, out_dir, suffix=FULL_SUFFIX, full=True, single_pdf=single.with_suffix(".pdf"))
     single.with_suffix(".html").write_text(render_html(r, cfg), encoding="utf-8")   # what catalogues re-print
-    first_page(full["pdf"], single.with_suffix(".pdf"))
     for ext in (".pdf", ".html"):
         (Path(out_dir) / f"{safe_name(r)}_{OLD_FILE_WORD}{ext}").unlink(missing_ok=True)
     return {**full, "pdf": str(single.with_suffix(".pdf")), "html": str(single.with_suffix(".html")),
             "full_pdf": full["pdf"], "full_html": full["html"], "pages": extra_pages.page_count(r), "master_pdf": None}
 
-
-def first_page(src, dest):
-    """Write page 1 of the PDF src to dest."""
-    import pymupdf as fitz
-    with fitz.open(src) as d, fitz.open() as out:
-        out.insert_pdf(d, from_page=0, to_page=0)
-        tmp = Path(str(dest) + ".tmp")
-        out.save(tmp, garbage=3, deflate=True)
-    tmp.replace(dest)

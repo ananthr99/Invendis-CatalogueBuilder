@@ -2808,3 +2808,9 @@ a.btn.primary {
 .prev-pages button.on { background: var(--brand); color: #fff; }
 .prev-page.allpages { background: #e9ecf2; box-shadow: none; }
 .prev-page.allpages iframe { background: #e9ecf2; }
+/* a download button with two versions (components/DownloadButton.tsx) */
+.dl-menu { position: relative; display: inline-flex; }
+.dl-menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 190px; display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgba(16, 24, 40, 0.16); padding: 4px; }
+.dl-menu-list a { display: block; padding: 7px 10px; border-radius: 6px; color: var(--text); text-decoration: none; font-weight: 600; font-size: 13px; white-space: nowrap; }
+.dl-menu-list a small { display: block; font-weight: 400; color: var(--muted); font-size: 11.5px; }
+.dl-menu-list a:hover, .dl-menu-list a:focus { background: var(--info-bg); }

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadF
 from fastapi.responses import FileResponse, Response
 
 from core import compliance, completed, custom_products, record_diff, reviews, variants
-from core.docx_export import build_docx
+from core.docx_export import build_docx_versions
 from core.render import build_catalogue, safe_name
 from core.sources import content_key, find_images, hidden_images, hide_image
 from core.timeutil import now_iso
@@ -233,6 +233,7 @@ def open_product(pid: str, request: Request):
                         "pdf_exists": bool(pdf), "docx_exists": bool(docx),
                         "pdf_name": download_name(pid, entry, "pdf") if pdf else None,
                         "docx_name": download_name(pid, entry, "docx") if docx else None,
+                        "full": full_info(pid, entry),
                         "has_saved_record": bool(S.store.approved(pid))}
         if not entry.get("approval") and entry.get("source") == "app":
             # approved before approvals were recorded with the files: the audit log still knows who it was
@@ -532,7 +533,7 @@ def _approve_one(pid, me, rec, force=False):
         out_dir = Path(S.P["output_dir"]) / safe_name(rec)
     before = _approved_record(pid)          # the previous approved version: what this approval changes
     info = build_catalogue(rec, S.cfg, out_dir, master=not is_var)
-    info["docx"] = build_docx(rec, S.cfg, out_dir, info)
+    info["docx"], info["full_docx"] = build_docx_versions(rec, S.cfg, out_dir, info)
     with LOCK:
         rec["status"] = "approved"
         rec["approved_at"] = rec["updated"] = now_iso()
@@ -550,7 +551,7 @@ def _approve_one(pid, me, rec, force=False):
         rv = reviews.get(S.work, pid)
         approval = {"by": {"email": me.get("email", ""), "name": me.get("name") or me.get("email", "")},
                     "at": rec["approved_at"], "requested_by": rv["by"] if rv else None}
-        completed.mark(S.work, pid, rec["name"], info["pdf"], info["docx"], "app", approval=approval)
+        completed.mark(S.work, pid, rec["name"], info["pdf"], info["docx"], "app", approval=approval, full={"pdf": info.get("full_pdf"), "docx": info.get("full_docx"), "pages": info.get("pages", 1)})
         reviews.clear(S.work, pid)
         edit_locks.release(pid, me)
     # someone sent it for approval: tell them (before the log entry, which resets "editors since approval").
@@ -564,7 +565,8 @@ def _approve_one(pid, me, rec, force=False):
                # what changed since the previous approved version (none: the first approval)
                **({"changes": _audit_changes(before, rec)} if before else {})})
     return ({"density": info.get("density", 1), "overflow_px": info.get("overflow_px", 0),
-             "pdf_name": Path(info["pdf"]).name, "docx_name": Path(info["docx"]).name}, S.store.status(pid))
+             "pdf_name": Path(info["pdf"]).name, "docx_name": Path(info["docx"]).name,
+             "pages": info.get("pages", 1)}, S.store.status(pid))
 
 @router.post("/{pid}/submit")
 def submit(pid: str, request: Request, body: dict = Body(...)):
@@ -1069,11 +1071,24 @@ def delivered_png(pid: str):
                     headers={"Cache-Control": "no-cache"})
 
 
+KINDS = ("pdf", "docx", "full-pdf", "full-docx")    # full-*: the all-pages version (with the additional pages)
+
+
 def download_name(pid: str, entry: dict, kind: str) -> str:
-    """What a download is called: <NAME>_Datasheet.pdf / .docx, also for files built before the rename that are
-    still <NAME>_Catalogue.* on disk (or have another name)."""
+    """What a download is called: <NAME>_Datasheet.pdf / .docx (<NAME>_Datasheet_Full.* for the all-pages version),
+    also for files built before the rename that are still <NAME>_Catalogue.* on disk (or have another name)."""
     base = "_".join(p for p in safe_name({"name": entry.get("name") or _name(pid)}).split("_") if p)  # no "__"
-    return f"{base or pid}_Datasheet.{'pdf' if kind == 'pdf' else 'docx'}"
+    full = "_Full" if kind.startswith("full-") else ""
+    return f"{base or pid}_Datasheet{full}.{'pdf' if kind.endswith('pdf') else 'docx'}"
+
+
+def full_info(pid: str, entry: dict) -> dict | None:
+    """The all-pages version of a delivered datasheet: {"pages", "pdf_name", "docx_name"}, or None (it has none)."""
+    pdf, docx = completed.full_files(entry or {})
+    if not (pdf or docx):
+        return None
+    return {"pages": entry.get("pages") or 0, "pdf_name": download_name(pid, entry, "full-pdf") if pdf else None,
+            "docx_name": download_name(pid, entry, "full-docx") if docx else None}
 
 
 @router.get("/{pid}/download/{kind}")
@@ -1082,16 +1097,17 @@ def download(pid: str, kind: str):
         raise HTTPException(409, "Not available while the datasheet is in a review (sent for review, waiting for "
                                  "approval or sent back for changes): PDF and Word can be downloaded once it is approved.")
     entry = completed.load(S.work).get(pid)
-    if not entry or kind not in ("pdf", "docx"):
+    if not entry or kind not in KINDS:
         raise HTTPException(404, "Not built yet.")
-    pdf, docx = completed.files(entry)
-    f = pdf if kind == "pdf" else docx
+    pdf, docx = completed.full_files(entry) if kind.startswith("full-") else completed.files(entry)
+    f = pdf if kind.endswith("pdf") else docx
     if not f:
         raise HTTPException(404, "File not found.")
-    mt = "application/pdf" if kind == "pdf" else \
+    mt = "application/pdf" if kind.endswith("pdf") else \
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     name = download_name(pid, entry, kind)
-    audit.log("product.download", "product", pid, entry.get("name") or _name(pid), f"{kind.upper()}: {name}")
+    what = ("All pages " if kind.startswith("full-") else "") + kind.split("-")[-1].upper()
+    audit.log("product.download", "product", pid, entry.get("name") or _name(pid), f"{what}: {name}")
     # no-store: the URL stays the same after a rebuild, so a cached copy would show the previous version
     return FileResponse(f, media_type=mt, filename=name, headers={"Cache-Control": "no-store"})
 

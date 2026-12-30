@@ -5,7 +5,7 @@ from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import FileResponse
 
 from core import completed, variants
-from core.docx_export import build_docx
+from core.docx_export import build_docx_versions
 from core.footer import save_shared_footer, shared_footer
 from core.render import build_catalogue, safe_name
 
@@ -68,9 +68,9 @@ def _rebuild(progress, include_earlier):
         progress(i / total, r["name"])
         od = Path(S.P["output_dir"]) / safe_name(r)
         info = build_catalogue(r, S.cfg, od)
-        info["docx"] = build_docx(r, S.cfg, od, info)
+        info["docx"], info["full_docx"] = build_docx_versions(r, S.cfg, od, info)
         with LOCK:
-            completed.mark(S.work, p, r["name"], info["pdf"], info["docx"], reg[p].get("source", "app"))
+            completed.mark(S.work, p, r["name"], info["pdf"], info["docx"], reg[p].get("source", "app"), full={"pdf": info.get("full_pdf"), "docx": info.get("full_docx"), "pages": info.get("pages", 1)})
     for k, vid in enumerate(vtodo):
         parent = variants.parent_of(vid)
         base = parent_base(parent)
@@ -78,9 +78,9 @@ def _rebuild(progress, include_earlier):
         progress((len(todo) + k) / total, r["name"])
         od = Path(S.P["output_dir"]) / safe_name(base) / "variants" / safe_name(r)
         info = build_catalogue(r, S.cfg, od, master=False)
-        info["docx"] = build_docx(r, S.cfg, od, info)
+        info["docx"], info["full_docx"] = build_docx_versions(r, S.cfg, od, info)
         with LOCK:       # keeps the approval (who / when): the content is what was approved
-            completed.mark(S.work, vid, r["name"], info["pdf"], info["docx"], reg[vid].get("source", "app"))
+            completed.mark(S.work, vid, r["name"], info["pdf"], info["docx"], reg[vid].get("source", "app"), full={"pdf": info.get("full_pdf"), "docx": info.get("full_docx"), "pages": info.get("pages", 1)})
     names = {v: variants.load(S.work).get(v, {}).get("part", v) for v in skipped}
     audit.log("rebuild.done", "rebuild", "", "", f"Rebuilt {len(todo)} datasheet(s) and {len(vtodo)} variant datasheet(s)"
               + (f"; {len(skipped)} variant(s) need an approver first" if skipped else ""),

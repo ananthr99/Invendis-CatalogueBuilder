@@ -127,7 +127,8 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
     <div class="bar">
       <div class="t">{{ r.name }}<span class="dot">·</span>{{ r.bar_title }}</div>
       {# catalogues add "| Page NN" to this div when they are built (core/catalogue_pages.py looks for <div class="p">) #}
-      <div class="p">{{ r.category_plural }}{% if page_number %}<span>|</span>Page {{ '%02d' % (r.order|int) }}{% elif pages > 1 %}<span>|</span>Page {{ pno }} of {{ pages }}{% endif %}</div>
+      {# several pages: data-cat lets the PDF printer take the page number off for the single-page version #}
+      <div class="p"{% if pages > 1 and not page_number %} data-cat="{{ r.category_plural }}"{% endif %}>{{ r.category_plural }}{% if page_number %}<span>|</span>Page {{ '%02d' % (r.order|int) }}{% elif pages > 1 %}<span>|</span>Page {{ pno }} of {{ pages }}{% endif %}</div>
     </div>
   </div>
 {% endmacro %}
