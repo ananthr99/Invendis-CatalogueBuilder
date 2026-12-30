@@ -231,6 +231,7 @@ SECTION_FIELDS = {
     "compliance": ["compliance"],
     "footer": ["footer"],
     "layout": ["placement", "density"],
+    "pages": ["extra_sections"],          # the additional pages after page 1 (core/extra_pages.py)
 }
 _NOT_CONTENT = {"id", "variant_of", "overrides", "status", "updated", "approved_at", "created", "conflicts", "_built",
                 "sources", "footer_saved"}
@@ -254,7 +255,9 @@ def changed_since(old_snap: dict | None, rec: dict) -> list[str] | None:
     if not old_snap:
         return None
     new = snapshot(rec)
-    return [s for s in SECTION_FIELDS if new.get(s) != old_snap.get(s)]
+    # a section added after the snapshot was taken (e.g. "pages"): changed only if the record has something in it
+    return [s for s in SECTION_FIELDS if (new.get(s) != old_snap.get(s)) if s in old_snap
+            or any(rec.get(f) for f in SECTION_FIELDS[s])]
 
 
 def carry_over(prev: dict | None, rec: dict, picked: list[str], fresh: bool = False) -> dict:

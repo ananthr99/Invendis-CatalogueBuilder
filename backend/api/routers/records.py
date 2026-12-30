@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import HTMLResponse
 
-from core import compliance
+from core import compliance, extra_pages
 from core.merge import apply_conflict
 from core.render import render_html
 
@@ -15,9 +15,16 @@ _FRAME_CSS = "<style>html,body{margin:0;background:#fff;overflow:hidden}</style>
 
 
 @router.post("/preview", response_class=HTMLResponse)
-def preview(rec: dict = Body(...)):
-    html = render_html(rec, S.cfg, preview=True)
-    return HTMLResponse(html.replace("</head>", _FRAME_CSS + "</head>", 1))
+def preview(rec: dict = Body(...), full: bool = False):
+    """The page as HTML. full=true: page 1 and the additional pages, one under the other (the X-Pages header says
+    how many; the UI makes the iframe that tall)."""
+    html = render_html(rec, S.cfg, preview=True, full=full)
+    if full:                                # grey between the pages, as in a PDF viewer
+        html = html.replace("</head>", "<style>html,body{background:#e9ecf2 !important}</style></head>", 1)
+    pages = 1 + html.count('<div class="page xpage">')
+    return HTMLResponse(html.replace("</head>", _FRAME_CSS + "</head>", 1),
+                        headers={"X-Pages": str(pages), "X-Extra": "1" if extra_pages.has_extra(rec) else "0",
+                                 "Access-Control-Expose-Headers": "X-Pages, X-Extra"})
 
 
 @router.post("/apply-conflict")

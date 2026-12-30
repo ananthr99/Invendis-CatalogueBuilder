@@ -24,7 +24,7 @@ from . import audit, mailer, roles
 IST = timezone(timedelta(hours=5, minutes=30))
 SECTION_LABELS = {"header": "Header", "tiles": "Tiles & highlights", "hardware": "Hardware", "software": "Software", "management": "Management Function",
                   "ordering": "Ordering", "physical": "Physical & use cases", "compliance": "Compliance",
-                  "footer": "Footer", "layout": "Page layout"}
+                  "footer": "Footer", "layout": "Page layout", "pages": "Additional pages"}
 
 # colour of each kind of email: (text / accent, light background)
 TONES = {"action": ("#b93d0b", "#ffe9dc"), "ok": ("#1b7a3d", "#e5f5eb"), "err": ("#b42318", "#fde8e7"),

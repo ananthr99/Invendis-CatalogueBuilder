@@ -11,7 +11,7 @@ import segno
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .footer import company_ctx, effective_footer
-from . import compliance
+from . import compliance, extra_pages
 from .icons import icon, is_logo
 from .sources import ROOT, prepared_image
 
@@ -111,18 +111,31 @@ def ordering_image(r):
     return p if mode == "image" else None
 
 
-def render_html(r, cfg, preview=False, page_number=False):
-    """page_number: print "| Page NN" in the header bar (r.order). Nothing uses it any more: a product's own files
+def _extra(r):
+    """The additional pages (core.extra_pages), each picture with its data URI for the page."""
+    pages = extra_pages.paginate(r)
+    for pg in pages:
+        for b in pg:
+            for c in b.get("cells", []):
+                c["src"] = "data:image/webp;base64," + base64.b64encode(extra_pages.prepared(c["image"])[0]).decode()
+    return pages
+
+
+def render_html(r, cfg, preview=False, page_number=False, full=False):
+    """full: page 1 and the additional pages (core.extra_pages), each with "Page n of N" in the header bar when there
+    are several; otherwise page 1 alone, as always.
+    page_number: print "| Page NN" in the header bar (r.order). Nothing uses it any more: a product's own files
     have no page number, and catalogues add it when they are built (core.catalogue_pages.with_page, which looks for
     the header bar's <div class="p"> in templates/catalogue.html.j2)."""
     r = compliance.normalize(copy.deepcopy(r), cfg)          # older records: e.g. Made in Bharat -> Made in India
+    extra = _extra(r) if full else []
     foot = effective_footer(r, cfg)
     img = r.get("image")
     image = _image_uri(img, Path(img).stat().st_mtime) if img and Path(img).exists() else None
     return ENV.get_template("catalogue.html.j2").render(
         r=r, columns=layout(r), image=image, ordering_img=_ordering_img_uri(r), logo=_logo_uri(), fonts=_fonts(), icon=icon,
         company=company_ctx(foot, cfg), brand=cfg["brand"], preview=preview, page_number=page_number,
-        qr=qr_ctx(foot, cfg),
+        qr=qr_ctx(foot, cfg), extra=extra, pages=1 + len(extra),
         min_density=cfg.get("min_density", 0.86))
 
 
@@ -154,15 +167,19 @@ def safe_name(r):
 FILE_WORD, OLD_FILE_WORD = "Datasheet", "Catalogue"
 
 
-def build_pdf(r, cfg, out_dir, page_number=False, suffix=""):
-    """Write HTML + PDF. Auto-reduces density (down to cfg min_density) if the page overflows."""
+FULL_SUFFIX = "_Full"      # <NAME>_Datasheet_Full.pdf / .docx: page 1 + the additional pages
+
+
+def build_pdf(r, cfg, out_dir, page_number=False, suffix="", full=False):
+    """Write HTML + PDF. Auto-reduces density (down to cfg min_density) if the page overflows.
+    full: page 1 and the additional pages (written as <NAME>_Datasheet_Full.*)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     base = out_dir / f"{safe_name(r)}_{FILE_WORD}{suffix}"
     for ext in (".pdf", ".html"):           # files from before the rename (X_Catalogue…): replaced by this build
         (out_dir / f"{safe_name(r)}_{OLD_FILE_WORD}{suffix}{ext}").unlink(missing_ok=True)
     html_path = base.with_suffix(".html")
-    html_path.write_text(render_html(r, cfg, page_number=page_number), encoding="utf-8")
+    html_path.write_text(render_html(r, cfg, page_number=page_number, full=full), encoding="utf-8")
     pdf_path = base.with_suffix(".pdf")
     res = subprocess.run([sys.executable, "-m", "core.pdf_worker", str(html_path), str(pdf_path),
                           str(r.get("density") or 1.0), str(cfg.get("min_density", 0.86))],
@@ -177,12 +194,42 @@ def build_pdf(r, cfg, out_dir, page_number=False, suffix=""):
 MASTER_SUBDIR = "master"     # before 2026-12-29: out_dir/master/ held a copy with the page number
 
 
+def full_paths(out_dir, r) -> dict:
+    """Where the all-pages version of this datasheet goes: {"pdf", "html"}."""
+    base = Path(out_dir) / f"{safe_name(r)}_{FILE_WORD}{FULL_SUFFIX}"
+    return {"pdf": base.with_suffix(".pdf"), "html": base.with_suffix(".html")}
+
+
 def build_catalogue(r, cfg, out_dir, master=True):
     """Approve & build: the product's own PDF (+ the HTML it was printed from), without a page number. Catalogues
     number their pages when they are built, from that HTML (core.catalogue_pages). Returns the PDF's info.
+    With additional pages, the all-pages version is built too (<NAME>_Datasheet_Full.pdf, "full_pdf" in the info,
+    "pages" its page count); without them, an old all-pages version is removed.
     master: no longer used (kept for callers)."""
     import shutil
-    info = build_pdf(r, cfg, out_dir)
     shutil.rmtree(Path(out_dir) / MASTER_SUBDIR, ignore_errors=True)   # the old numbered copy: no longer used
-    info["master_pdf"] = None
-    return info
+    if not extra_pages.has_extra(r):
+        info = build_pdf(r, cfg, out_dir)
+        for f in full_paths(out_dir, r).values():       # it had additional pages before: not any more
+            f.unlink(missing_ok=True)
+        info.update(master_pdf=None, full_pdf=None, full_html=None, pages=1)
+        return info
+    # printed once, all pages; the single-page PDF is its first page, so page 1 is the same in both versions
+    full = build_pdf(r, cfg, out_dir, suffix=FULL_SUFFIX, full=True)
+    single = Path(out_dir) / f"{safe_name(r)}_{FILE_WORD}"
+    single.with_suffix(".html").write_text(render_html(r, cfg), encoding="utf-8")   # what catalogues re-print
+    first_page(full["pdf"], single.with_suffix(".pdf"))
+    for ext in (".pdf", ".html"):
+        (Path(out_dir) / f"{safe_name(r)}_{OLD_FILE_WORD}{ext}").unlink(missing_ok=True)
+    return {**full, "pdf": str(single.with_suffix(".pdf")), "html": str(single.with_suffix(".html")),
+            "full_pdf": full["pdf"], "full_html": full["html"], "pages": extra_pages.page_count(r), "master_pdf": None}
+
+
+def first_page(src, dest):
+    """Write page 1 of the PDF src to dest."""
+    import pymupdf as fitz
+    with fitz.open(src) as d, fitz.open() as out:
+        out.insert_pdf(d, from_page=0, to_page=0)
+        tmp = Path(str(dest) + ".tmp")
+        out.save(tmp, garbage=3, deflate=True)
+    tmp.replace(dest)

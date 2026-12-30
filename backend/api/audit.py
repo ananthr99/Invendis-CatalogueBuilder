@@ -57,6 +57,7 @@ ACTIONS = {
     "product.reimport": "Re-imported from Master Catalogue",
     "product.image": "Uploaded product image",
     "product.ordering_image": "Uploaded ordering image",
+    "product.page_image": "Uploaded a picture for the additional pages",
     "product.delete": "Deleted product",
     "variant.create": "Created variant datasheet",
     "variant.delete": "Removed variant datasheet",

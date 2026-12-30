@@ -2792,3 +2792,19 @@ a.btn.primary {
 }
 .hist-changes { margin-top: 3px; }
 .hist-changes .chg-list { margin-top: 2px; }
+
+/* editor step "Additional pages" (editor/PagesSection.tsx) */
+.xp-items { display: grid; gap: 8px; }
+.xp-item { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.xp-item img { width: 96px; height: 72px; object-fit: contain; display: block; border-radius: 4px; background: #f6f7fb; }
+.xp-fields { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.xp-fields input { flex: 1 1 200px; min-width: 0; }
+.xp-btns { display: flex; gap: 2px; }
+@media (max-width: 600px) { .xp-item { grid-template-columns: 64px minmax(0, 1fr); } .xp-item img { width: 64px; height: 52px; } .xp-btns { grid-column: 1 / -1; justify-content: flex-end; } }
+/* preview: "1 page" / "All pages" of a datasheet with additional pages */
+.prev-pages { position: absolute; left: 14px; top: 14px; z-index: 3; display: flex; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 6px rgba(16, 24, 40, 0.12); overflow: hidden; }
+.prev-pages button { border: 0; background: none; padding: 5px 11px; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.prev-pages button + button { border-left: 1px solid var(--line); }
+.prev-pages button.on { background: var(--brand); color: #fff; }
+.prev-page.allpages { background: #e9ecf2; box-shadow: none; }
+.prev-page.allpages iframe { background: #e9ecf2; }

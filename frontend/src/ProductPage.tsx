@@ -57,6 +57,7 @@ import {
   SourcesSection,
   TilesSection,
 } from "./editor/sections";
+import { PagesSection } from "./editor/PagesSection";
 
 import { changedFields, FIELD_LABEL, resetFields, stepOf } from "./editor/inherit";
 
@@ -977,6 +978,7 @@ export function ProductPage({
         {section === "compliance" && <ComplianceSection {...p} />}
         {section === "footer" && <FooterSection {...p} />}
         {section === "layout" && <LayoutSection {...p} />}
+        {section === "pages" && <PagesSection {...p} />}
         <div className="step-nav">
           {idx > 0 ? (
             <button

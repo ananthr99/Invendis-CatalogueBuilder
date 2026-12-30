@@ -20,6 +20,7 @@ export const STEP_FIELDS: Record<string, string[]> = {
   compliance: ["compliance"],
   footer: ["footer"],
   layout: ["placement", "density"],
+  pages: ["extra_sections"],
 };
 
 /** Friendly names for fields, for "Changed for RTS04-1: subtitle, description". */
@@ -30,6 +31,7 @@ export const FIELD_LABEL: Record<string, string> = {
   software: "software table", management: "Management Function table", ordering: "ordering table", ordering_mode: "ordering table/image",
   ordering_image: "ordering image", physical: "physical table", use_cases: "use cases", ip_rating: "IP rating",
   compliance: "compliance marks", footer: "footer", placement: "section placement", density: "text size",
+  extra_sections: "additional pages",
 };
 
 export const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

@@ -31,6 +31,7 @@ export const SECTIONS: [string, string][] = [
   ["compliance", "Compliance"],
   ["footer", "Footer"],
   ["layout", "Page layout"],
+  ["pages", "Additional pages"],
 ];
 export const REVIEW_SECTIONS = SECTIONS.filter(([k]) => k !== "sources");
 export const sectionLabel = (k: string) =>

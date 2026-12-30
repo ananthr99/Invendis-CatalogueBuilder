@@ -19,7 +19,7 @@ export type SecProps = {
 };
 
 /** On a variant: "changed · use RTSXX's" next to a field label when the field differs from the main product. */
-function Mark({ f, rec, set, base, baseName }: { f: string } & Pick<SecProps, "rec" | "set" | "base" | "baseName">) {
+export function Mark({ f, rec, set, base, baseName }: { f: string } & Pick<SecProps, "rec" | "set" | "base" | "baseName">) {
   if (!base || same(rec[f], base[f])) return null;
   return (
     <span className="inh-mark">

@@ -1043,6 +1043,22 @@ def upload_ordering_image(pid: str, request: Request, file: UploadFile = File(..
     return {"path": path}
 
 
+PAGE_IMG_TYPES = {".png", ".jpg", ".jpeg"}
+
+
+@router.post("/{pid}/page-image")
+def upload_page_image(pid: str, request: Request, file: UploadFile = File(...)):
+    """A picture for the additional pages (drawings, views, 3D renders): png or jpg. Saved as
+    uploads/<pid>_page-<time>.<ext>, kept out of the product-photo list."""
+    get_product(pid)
+    if Path(file.filename or "").suffix.lower() not in PAGE_IMG_TYPES:
+        raise HTTPException(400, "Use a PNG or JPG picture.")
+    _check_editable(pid, _me(request), during_review=True)
+    path = _save_upload(file, f"{pid}_page")
+    audit.log("product.page_image", "product", pid, _name(pid), Path(path).name)
+    return {"path": path}
+
+
 @router.get("/{pid}/delivered.png")
 def delivered_png(pid: str):
     entry = completed.load(S.work).get(pid)

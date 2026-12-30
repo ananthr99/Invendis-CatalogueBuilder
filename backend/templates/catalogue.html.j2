@@ -101,10 +101,24 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
 /* preview-only overflow warning */
 .fitnote { position: absolute; right: 0; top: 0; background: #eef1f8; color: #4a5165; font: 600 11px Arial; padding: 3px 8px; border-radius: 3px; z-index: 9; }
 .overflow { position: absolute; left: 0; right: 0; top: 0; background: #c62828; color: #fff; font: 600 12px Arial; padding: 6px 10px; text-align: center; z-index: 9; }
+
+/* additional pages (core/extra_pages.py lays them out; these sizes must match its constants) */
+.page + .page { margin-top: 24px; }
+@media print { .page { break-after: page; } .page:last-child { break-after: auto; } .page + .page { margin-top: 0; } }
+.xbody { position: absolute; left: 20px; right: 20px; top: 80px; height: 945px; overflow: hidden; }
+.xh { height: 30px; display: flex; align-items: flex-end; color: var(--navy); font-size: 14px; font-weight: 800; letter-spacing: .3px; text-transform: uppercase; }
+.xh span { display: block; width: 100%; border-bottom: 1.5px solid var(--navy); padding-bottom: 5px; margin-bottom: 4px; line-height: 16px; }
+.xrow { display: flex; gap: 16px; justify-content: center; }
+.xrow.half { justify-content: flex-start; }
+.xfig { width: 754px; }
+.xrow.half .xfig { width: 369px; }
+.xframe { border: 1px solid var(--line); border-radius: 4px; padding: 8px; display: flex; align-items: center; justify-content: center; background: #fff; }
+.xframe img { display: block; }
+.xcap { height: 20px; padding-top: 5px; line-height: 15px; font-size: 11px; font-weight: 700; color: var(--navy); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body>
-<div class="page" id="page">
+{% macro top(pno) %}
   <div class="top">
     <div class="logo">
       {% if logo %}<img src="{{ logo }}" alt="logo">{% else %}
@@ -113,9 +127,26 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
     <div class="bar">
       <div class="t">{{ r.name }}<span class="dot">·</span>{{ r.bar_title }}</div>
       {# catalogues add "| Page NN" to this div when they are built (core/catalogue_pages.py looks for <div class="p">) #}
-      <div class="p">{{ r.category_plural }}{% if page_number %}<span>|</span>Page {{ '%02d' % (r.order|int) }}{% endif %}</div>
+      <div class="p">{{ r.category_plural }}{% if page_number %}<span>|</span>Page {{ '%02d' % (r.order|int) }}{% elif pages > 1 %}<span>|</span>Page {{ pno }} of {{ pages }}{% endif %}</div>
     </div>
   </div>
+{% endmacro %}
+{% macro foot() %}
+  <div class="foot">
+    <div class="contact">
+      {% if company.name %}<b>{{ company.name }}</b>{% endif %}
+      {% set contact = [company.city, company.email, company.phone]|select|list %}
+      {% if contact %}<span>{{ contact|join('  ·  ') }}</span>{% endif %}
+      {% if company.websites %}<span>{{ company.websites|join(' | ') }}</span>{% endif %}
+    </div>
+    {% if qr %}<div class="qr">
+      <div><b>{{ qr.title }}</b><span>{{ qr.caption }}</span></div>
+      <a href="{{ qr.url }}"><img src="{{ qr.img }}" alt="QR code: {{ qr.url }}"></a>
+    </div>{% endif %}
+  </div>
+{% endmacro %}
+<div class="page" id="page">
+{{ top(1) }}
 
   <div class="hero">
     <div class="photo">{% if image %}<img src="{{ image }}" alt="{{ r.name }}">{% else %}<div class="ph">No image</div>{% endif %}</div>
@@ -156,19 +187,24 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
     </div>{% endfor %}
   </div>
 
-  <div class="foot">
-    <div class="contact">
-      {% if company.name %}<b>{{ company.name }}</b>{% endif %}
-      {% set contact = [company.city, company.email, company.phone]|select|list %}
-      {% if contact %}<span>{{ contact|join('  ·  ') }}</span>{% endif %}
-      {% if company.websites %}<span>{{ company.websites|join(' | ') }}</span>{% endif %}
-    </div>
-    {% if qr %}<div class="qr">
-      <div><b>{{ qr.title }}</b><span>{{ qr.caption }}</span></div>
-      <a href="{{ qr.url }}"><img src="{{ qr.img }}" alt="QR code: {{ qr.url }}"></a>
-    </div>{% endif %}
-  </div>
+{{ foot() }}
 </div>
+{% for pg in extra %}
+<div class="page xpage">
+{{ top(loop.index + 1) }}
+  <div class="xbody">
+  {% for b in pg %}{% if b.type == 'heading' %}
+    <div class="xh" style="margin-top:{{ b.gap }}px"><span>{{ b.text }}</span></div>
+  {% else %}{% set mh = b.cells|map(attribute='h')|max %}
+    <div class="xrow{{ ' half' if b.cells[0].half }}" style="margin-top:{{ b.gap }}px">{% for c in b.cells %}
+      <div class="xfig"><div class="xframe" style="height:{{ mh + 18 }}px"><img src="{{ c.src }}" alt="{{ c.caption }}" style="width:{{ c.w }}px;height:{{ c.h }}px"></div>
+      <div class="xcap">{{ c.caption }}</div></div>{% endfor %}
+    </div>
+  {% endif %}{% endfor %}
+  </div>
+{{ foot() }}
+</div>
+{% endfor %}
 <script>
 // Shared by the app preview and the PDF build: step table density down until the columns clear the footer.
 window.fitPage = function (start, min) {

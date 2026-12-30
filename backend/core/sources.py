@@ -74,13 +74,14 @@ def hide_image(work_dir, pid, name) -> None:
 
 def find_images(j, images_dir, hidden=()):
     """The product photos to choose from: the website's images for it, then files named after it (uploads too).
-    Its ordering-information image (<id>_ordering.*) isn't a photo; hidden: file names taken off its list."""
+    Its ordering-information image (<id>_ordering.*) and the additional pages' pictures (<id>_page-*) aren't photos;
+    hidden: file names taken off its list."""
     files = [f for f in Path(images_dir).rglob("*") if f.suffix.lower() in IMG_EXT] if Path(images_dir).exists() else []
     wanted = [Path(p).name.lower() for p in j.get("images") or []]
     hits = [f for w in wanted for f in files if f.name.lower() == w]
     pid = j["id"].lower()
     hits += [f for f in files if f.stem.lower().startswith(pid) and f not in hits
-             and not f.stem.lower().startswith(pid + "_ordering")]
+             and not f.stem.lower().startswith((pid + "_ordering", pid + "_page-"))]
     off = {h.lower() for h in hidden}
     return [str(f) for f in hits if f.name.lower() not in off]
 
