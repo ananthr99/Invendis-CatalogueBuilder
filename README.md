@@ -429,7 +429,7 @@ shown can't be called directly either.
 | Admin      | the admin. **Read-only**: set on the server by `ADMIN_EMAILS`                    | `catalogue.conf`         |
 | Editor     | may sign in, edit datasheets and send them for review                           | `work/allowed_users.txt` |
 | Reviewer   | can be picked by an editor to review a datasheet (and may edit datasheets)      | `work/approvers.txt`     |
-| Management | gives the final approval (any one of them); copied on every review email        | `work/approvers.txt`     |
+| Management | gives the final approval (any one of them); copied on review emails (switchable) | `work/approvers.txt`     |
 
 To add someone, type their email in **Add a person**, tick what they do, then **Save**. A person with no tick can't
 use anything but the Dashboard (if their email is on `VIEWER_DOMAINS`). It applies at once (people see their new role
@@ -500,7 +500,8 @@ It opens a dialog:
 - **Reviewers**: type part of a name or email; matching reviewers (people ticked **Reviewer** in Settings) are
   listed; pick one or more. Picked reviewers show as pills below the box, each with **×** to remove. At least one
   is needed; the sender is never offered.
-- A **note** for the reviewers, then **Send for review**. Management is copied on the emails.
+- A **note** for the reviewers, then **Send for review**. Management is copied on the emails (unless the admin turned
+  that off in Settings → Approval workflow).
 - Sent back before? The same reviewers are pre-filled, each pill saying what will happen
   ([§3.9](#39-sending-again-approvals-that-still-hold)).
 
@@ -715,14 +716,18 @@ sent afterwards follows the two stages above.
 
 | When                                  | Label (colour)            | To                                               | Cc                                 | Button opens                      |
 | ------------------------------------- | ------------------------- | ------------------------------------------------ | ---------------------------------- | --------------------------------- |
-| An editor **sends for review**        | ACTION NEEDED (orange)    | The picked reviewers (minus approvals kept), with what changed since it was sent back | Management + the editor(s) | **That product's review screen** |
+| An editor **sends for review**        | ACTION NEEDED (orange)    | The picked reviewers (minus approvals kept), with what changed since it was sent back | Management* + the editor(s) | **That product's review screen** |
 | **Every reviewer approved**           | FINAL APPROVAL NEEDED (orange) | Management                                  | The reviewers + the editor(s)      | The review screen                 |
 | Management gives the **final approval** | APPROVED (green)        | The editor who sent it (incl. _Approve anyway_ and its reason) | Management + reviewers + other editor(s) | The product, to download |
-| **Changes requested** (all reviewers answered, or management) | CHANGES REQUESTED (red) | The editor who sent it, with every comment | Management + reviewers + other editor(s) | The product, with the comments |
-| Someone **edited a section a reviewer had approved** | CHECK AGAIN (orange) | That reviewer                          | Management + the sender            | The review screen                 |
-| A reviewer is **added** / **taken off** | ACTION NEEDED / NO LONGER NEEDED | Them                                  | Management + the sender (added)    | The review screen / Awaiting approval |
-| A submission is **withdrawn**         | WITHDRAWN (grey)          | Its reviewers                                    | Management + the editor(s)         | Awaiting approval                 |
+| **Changes requested** (all reviewers answered, or management) | CHANGES REQUESTED (red) | The editor who sent it, with every comment | Management* + reviewers + other editor(s) | The product, with the comments |
+| Someone **edited a section a reviewer had approved** | CHECK AGAIN (orange) | That reviewer                          | Management* + the sender           | The review screen                 |
+| A reviewer is **added** / **taken off** | ACTION NEEDED / NO LONGER NEEDED | Them                                  | Management* + the sender (added)   | The review screen / Awaiting approval |
+| A submission is **withdrawn**         | WITHDRAWN (grey)          | Its reviewers                                    | Management* + the editor(s)        | Awaiting approval                 |
 
+- **Management\*** = only while **Settings → Approval workflow → Copy management on review emails** is on (the
+  default; the admin turns it off to send management fewer emails). Off, management still gets every approval email
+  (_Final approval needed_, _Approved_, the group summary), and _Changes requested_ / _Withdrawn_ for a datasheet that
+  was already waiting for their final approval.
 - **"The editor(s)"** = whoever sent it, plus anyone else who edited that version since it was last approved
   (from the audit log).
 - Duplicates are removed, and nobody is emailed about their own action (except the editor's own copy).

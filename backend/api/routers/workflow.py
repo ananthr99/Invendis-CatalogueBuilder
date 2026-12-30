@@ -58,3 +58,23 @@ def set_workflow(request: Request, body: dict = Body(...)):
               "Send for approval turned OFF: editors build and download datasheets themselves",
               {"approval_required": on})
     return {**_view(), "changed": True}
+
+
+@router.put("/review-emails")
+def set_review_emails(request: Request, body: dict = Body(...)):
+    """{"management": true | false}: copy management on the review emails (sent for review, check again, changes
+    requested, withdrawn). They always get the approval emails."""
+    me = _me(request)
+    if not me.get("admin"):
+        raise HTTPException(403, "Only the admin can change who gets the review emails.")
+    if not isinstance(body.get("management"), bool):
+        raise HTTPException(400, 'Send {"management": true or false}.')
+    on = body["management"]
+    if on == workflow.management_on_reviews():
+        return {**_view(), "changed": False}
+    workflow.save_management_on_reviews(on, me)
+    audit.log("settings.review_emails", "settings", "workflow", "Approval workflow",
+              "Management copied on review emails again" if on else
+              "Management no longer copied on review emails (they still get the approval emails)",
+              {"management_on_reviews": on})
+    return {**_view(), "changed": True}

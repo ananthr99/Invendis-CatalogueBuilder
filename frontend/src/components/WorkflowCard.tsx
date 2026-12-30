@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { ClipboardCheck, Loader2, Power, Undo2, Workflow } from "lucide-react";
+import { ClipboardCheck, Loader2, Mail, Power, Undo2, Workflow } from "lucide-react";
 import { api, fmtWhen } from "../api";
 import { Alert, Card, useUI } from "../ui";
 
 type WF = { approval_required: boolean; changed_by: { email: string; name: string } | null; changed_at: string | null; pending: number;
-  datasheets: number; needs_review: number };
+  datasheets: number; needs_review: number; management_on_reviews: boolean;
+  mgmt_changed_by: { email: string; name: string } | null; mgmt_changed_at: string | null };
 
 /** Settings > Approval workflow (the admin only): turn "Send for approval" on or off. */
 export function WorkflowCard() {
@@ -51,6 +52,16 @@ export function WorkflowCard() {
     } catch (e: any) { toast(e.message, true); } finally { setBusy(false); }
   };
 
+  const mgmtEmails = async () => {
+    const turnOn = !wf.management_on_reviews;
+    setBusy(true);
+    try {
+      const d = await api.put<WF>("/api/settings/workflow/review-emails", { management: turnOn });
+      setWf(d);
+      toast(turnOn ? "Management is copied on review emails again." : "Management now gets only the approval emails.");
+    } catch (e: any) { toast(e.message, true); } finally { setBusy(false); }
+  };
+
   return (
     <Card title={<span className="row" style={{ gap: 7 }}><Workflow size={16} />Approval workflow</span>}
       sub="Whether editors must send datasheets for approval before they can be downloaded. Only the admin sees this."
@@ -79,6 +90,21 @@ export function WorkflowCard() {
           <button className="btn sm" disabled={busy || !on || wf.needs_review === wf.datasheets} onClick={() => requireAll(false)}
             title={!on ? "Turn sending for approval on first" : ""}>
             <ClipboardCheck size={14} />Require a review for every datasheet
+          </button>
+        </div>
+        <div className="wf-review">
+          <div className="grow">
+            <b><Mail size={14} style={{ verticalAlign: -2 }} /> Copy management on review emails</b>
+            <div className="small muted">
+              {wf.management_on_reviews
+                ? <><b>On.</b> Management is copied on every review email (sent for review, check again, changes requested, withdrawn) as well as the approval emails.</>
+                : <><b>Off.</b> Management gets only the approval emails (final approval needed, approved). Review emails go to the reviewers
+                    and editors; a datasheet already waiting for management's final approval still tells them if it is sent back or withdrawn.</>}
+              {wf.mgmt_changed_at && <> Last changed by {wf.mgmt_changed_by?.name || wf.mgmt_changed_by?.email} · {fmtWhen(wf.mgmt_changed_at)}</>}
+            </div>
+          </div>
+          <button className={"btn sm" + (wf.management_on_reviews ? "" : " primary")} disabled={busy} onClick={mgmtEmails}>
+            <Mail size={14} />{wf.management_on_reviews ? "Stop copying management" : "Copy management"}
           </button>
         </div>
       </div>

@@ -6,6 +6,9 @@
   Withdrawn             To: the category's approvers                         Cc: management + the editor(s)
 "The editor(s)": whoever sent it, plus anyone else who edited this version since it was last approved (audit log).
 The person doing the action is never emailed about it, except the editor's own copy of "Sent for approval".
+Settings > Approval workflow > "Copy management on review emails" off: management is left off the review emails
+(sent for review, check again, reviewer added, changes requested, withdrawn) unless it is waiting for their final
+approval; they always get the approval emails (final approval needed, approved, group result).
 No email when an approver or management approves their own edits (nobody is waiting; the audit log has it).
 Approvers' links open that product's review screen; the editor's links open the product.
 
@@ -54,6 +57,15 @@ def _variant_of(pid: str) -> list:
     from .state import products
     parent = products().get(variants.parent_of(pid)) or {}
     return [("Variant of", parent.get("name", variants.parent_of(pid)))]
+
+
+def _mgmt_review(rv: dict | None = None) -> list[str]:
+    """Management on a review email: only when Settings says so, or when the datasheet is already waiting for their
+    final approval (they were told it is; they need to know it was sent back or withdrawn)."""
+    from . import workflow
+    if workflow.management_on_reviews() or (rv or {}).get("stage") == "management":
+        return roles.management()
+    return []
 
 
 def _without(addrs, *people) -> list[str]:
@@ -216,7 +228,7 @@ def submitted(pid: str, name: str, cat: str, rv: dict):
     by = rv["by"]
     to = _asked(rv) or roles.approvers_for(cat)
     changed_html, changed_text = _changed_block(rv)
-    cc = roles.management() + [by["email"]] + _editors(pid)
+    cc = _mgmt_review() + [by["email"]] + _editors(pid)
     html, text = _page(
         tone="action", label="Action needed", heading="A datasheet is waiting for your review",
         intro=f"{by['name']} has sent {name} for review. Open it to check the finished datasheet, then approve "
@@ -302,7 +314,7 @@ def recheck(pid: str, name: str, rv: dict, reset: list, actor: dict):
         button="Review the datasheet", url=mailer.link(f"/review/{pid}"),
         preheader=f"{who} changed {name} after you approved it: please check again.",
         why="You're receiving this as a reviewer of this datasheet, as management, or as its editor.")
-    mailer.queue("submitted", reset, _without(roles.management() + [rv["by"]["email"]], actor.get("email")),
+    mailer.queue("submitted", reset, _without(_mgmt_review() + [rv["by"]["email"]], actor.get("email")),
                  f"Check again: {name} changed after you approved it", html, text, pid, name)
 
 
@@ -327,7 +339,7 @@ def reviewers_added(pid: str, name: str, cat: str, rv: dict, added: list, actor:
         button="Review the datasheet", url=mailer.link(f"/review/{pid}"),
         preheader=f"{who} added you as a reviewer of {name}.",
         why="You're receiving this as a reviewer it was sent to, as management, or as its editor.")
-    mailer.queue("submitted", added, _without(roles.management() + [by["email"]], actor.get("email")),
+    mailer.queue("submitted", added, _without(_mgmt_review() + [by["email"]], actor.get("email")),
                  f"Review needed: {name}" + (f" ({cat})" if cat else ""), html, text, pid, name)
 
 
@@ -363,7 +375,7 @@ def approved(pid: str, name: str, approval: dict, rv: dict):
 def changes_requested(pid: str, name: str, rv: dict):
     review, editor = rv["review"], rv["by"]
     by = review["by"]
-    cc = _without(roles.management() + list(rv.get("reviewers") or {}) + _editors(pid), by["email"],
+    cc = _without(_mgmt_review(rv) + list(rv.get("reviewers") or {}) + _editors(pid), by["email"],
                   editor["email"])
     block_html, block_text = _comments_block(review)
     n = len(review.get("comments") or {}) + (1 if review.get("general") else 0)
@@ -385,7 +397,7 @@ def withdrawn(pid: str, name: str, cat: str, rv: dict, actor: dict):
     by = rv["by"]
     who = actor.get("name") or actor.get("email")
     to = _without(rv.get("approvers") or roles.approvers_for(cat), actor.get("email"))
-    cc = _without(roles.management() + [by["email"]] + _editors(pid), actor.get("email"))
+    cc = _without(_mgmt_review(rv) + [by["email"]] + _editors(pid), actor.get("email"))
     html, text = _page(
         tone="muted", label="Withdrawn", heading=f"{name} no longer needs your approval",
         intro=f"{who} withdrew this datasheet from approval, so there's nothing for you to review. "
@@ -430,7 +442,7 @@ def submitted_group(gid: str, g: dict):
     for it in g["items"]:
         asked += [e for e in _asked(reg.get(it["id"]) or {}) if e not in asked]
     to = asked or g.get("approvers") or roles.approvers_for(cat)
-    cc = roles.management() + [by["email"]] + _group_editors(g)
+    cc = _mgmt_review() + [by["email"]] + _group_editors(g)
     block_html, block_text = _list_block(f"{n} datasheets to review", [(i["name"], "") for i in g["items"]])
     html, text = _page(
         tone="action", label="Action needed", heading=f"{n} datasheets are waiting for your approval",
@@ -486,7 +498,7 @@ def group_decided(gid: str, g: dict):
 def withdrawn_group(gid: str, g: dict, taken: list, actor: dict):
     who = actor.get("name") or actor.get("email")
     to = _without(g.get("approvers") or roles.approvers_for(g.get("category", "")), actor.get("email"))
-    cc = _without(roles.management() + [g["by"]["email"]] + _group_editors(g), actor.get("email"))
+    cc = _without(_mgmt_review() + [g["by"]["email"]] + _group_editors(g), actor.get("email"))
     block_html, block_text = _list_block("Withdrawn", [(i["name"], "") for i in taken])
     html, text = _page(
         tone="muted", label="Withdrawn", heading=f"{g['family_name']} datasheets no longer need your approval",
