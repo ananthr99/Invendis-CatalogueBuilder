@@ -67,6 +67,7 @@ def dashboard():
     entries = completed.load(S.work)
     created = {**_events("product.create"), **_events("variant.create")}
     submits, oks, approves = _events("product.submit"), _events("product.review_ok"), _events("product.approve")
+    reopens = _events("product.reopen")
 
     def info(pid: str, j: dict) -> dict:
         e = entries.get(pid) or {}
@@ -84,7 +85,13 @@ def dashboard():
                 for r in oks.get(pid, []):
                     if start <= r["at"] <= end and r["user_name"] not in reviewed:
                         reviewed.append(r["user_name"] or r["user_email"])
+        # Created/Reopened by: whoever reopened it last (also a datasheet imported from the old Master Catalogue),
+        # else whoever created it in the app
         c = (created.get(pid) or [None])[0]
+        ro = (reopens.get(pid) or [None])[-1]
+        how = "created" if c else None
+        if ro and (not c or ro["at"] >= c["at"]):
+            c, how = ro, "reopened"
         st = stage(pid)
         return {"id": pid, "name": e.get("name") or j.get("name", pid), "cat": j.get("cat", ""),
                 "status": st, "downloadable": (st["key"] == "approved" or bool(st.get("current"))) and bool(pdf or docx),
@@ -99,8 +106,8 @@ def dashboard():
                                if e else None,
                 "sent_by": (appr.get("requested_by") or {}).get("name"),
                 "reviewed_by": reviewed,
-                "created_by": (c or {}).get("user_name"), "created_at": (c or {}).get("at"),
-                "imported": c is None}
+                "created_by": (c or {}).get("user_name") or (c or {}).get("user_email"), "created_at": (c or {}).get("at"),
+                "created_how": how, "imported": not created.get(pid)}
 
     mains = {}
     for pid, j in prods.items():

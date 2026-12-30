@@ -14,7 +14,7 @@ type Row = {
   id: string; name: string; cat: string; status: Stage; downloadable: boolean; files_missing?: boolean;
   approved: boolean; pdf: boolean; docx: boolean;
   pdf_name: string | null; docx_name: string | null; approved_at: string | null; approved_by: string | null;
-  sent_by: string | null; reviewed_by: string[]; created_by: string | null; created_at: string | null; imported: boolean;
+  sent_by: string | null; reviewed_by: string[]; created_by: string | null; created_at: string | null; created_how: "created" | "reopened" | null; imported: boolean;
 };
 type Main = Row & { variants: Row[] };
 type Custom = { id: string; name: string; created_by: string | null; created_at: string; built_at: string;
@@ -37,8 +37,8 @@ function Cells({ r, member, open, variant }: { r: Row; member: boolean; open?: (
   return (
     <>
       <td className="db-status" data-label="Status"><span className={`db-pill ${r.status.key}`}>{r.status.label}</span></td>
-      <td className="db-created" data-label="Created by">
-        {r.created_by ? <>{r.created_by}<div className="small muted"><When iso={r.created_at} /></div></>
+      <td className="db-created" data-label="Created/Reopened by">
+        {r.created_by ? <>{r.created_by}<div className="small muted">{r.created_how === "reopened" ? "Reopened " : "Created "}<When iso={r.created_at} /></div></>
           : <span className="small muted">{r.imported ? "Imported" : "—"}</span>}
       </td>
       <td className="db-reviewed" data-label="Reviewed by">{r.reviewed_by.length ? r.reviewed_by.join(", ") : <span className="small muted">{r.approved ? "—" : ""}</span>}</td>
@@ -153,7 +153,7 @@ export function DashboardPage({ member, openProduct }: { member: boolean; openPr
               <table className="db">
                 <thead>
                   <tr>
-                    <th className="db-name">Product</th><th>Category</th><th>Status</th><th>Created by</th><th>Reviewed by</th>
+                    <th className="db-name">Product</th><th>Category</th><th>Status</th><th>Created/Reopened by</th><th>Reviewed by</th>
                     <th>Approved by</th><th>Last approved</th><th>Download</th>
                   </tr>
                 </thead>
