@@ -340,7 +340,7 @@ body {
   flex: 1;
 }
 .page-inner {
-  /* Awaiting approval, Master Catalogue, Settings, Audit log: use the screen's width (no wide empty margins),
+  /* Dashboard, Awaiting approval, Master Catalogue, Settings, Audit log: use the screen's width (no wide empty margins),
      capped only on very large screens so lines don't get too long */
   max-width: 1680px;
   margin: 0 auto;
@@ -2559,7 +2559,7 @@ a.btn.primary {
 .chg-arrow { color: var(--muted); flex: none; }
 
 /* dashboard (DashboardPage.tsx) */
-.db-page { max-width: 1400px; }
+/* .db-page: same width as Settings, Audit log, Awaiting approval (.page-inner) */
 .db-master { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .db-h2 { font-size: 16px; font-weight: 700; margin: 18px 0 8px; }
 .db-cats { margin-bottom: 4px; }
