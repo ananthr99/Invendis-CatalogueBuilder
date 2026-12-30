@@ -198,11 +198,15 @@ def _changed_block(rv: dict):
     if changed is None:
         return "", ""
     asked = (prev.get("review") or {}).get("comments") or {}
+    detail = prev.get("changes") or {}           # {section: ["Product image replaced: a.png -> b.png", …]}
     lines = []
     for s in list(SECTION_LABELS):
         if s in changed or s in asked:
             what = "Changed" if s in changed else "Asked, but nothing changed here"
-            lines.append((SECTION_LABELS[s], what + (f". You asked: {asked[s]}" if s in asked else " (not asked for)")))
+            text = what + (f". You asked: {asked[s]}" if s in asked else " (not asked for)")
+            if detail.get(s):
+                text += "\n" + "\n".join(f"• {x}" for x in detail[s])
+            lines.append((SECTION_LABELS[s], text))
     if not lines:
         lines = [("Nothing", "No section changed since it was sent back")]
     return _list_block("What changed since it was sent back", lines)

@@ -1,6 +1,7 @@
 """Products: list + status, the editor record, autosave, approve & build, lock/reopen, images, new products."""
 import copy
 import json
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
@@ -613,9 +614,12 @@ def _submit_one(pid, j, rec, me, note, picked, group=None, fresh=False):
     previous = None
     if prev and prev.get("review"):         # what was asked last time, and which sections changed since
         before = reviews.returned(S.work, pid)
-        changed = sorted({d["section"] for d in record_diff.diff(before["record"], rec)}) if before else None
+        d = record_diff.diff(before["record"], rec) if before else None
+        changed = sorted({g["section"] for g in d}) if d is not None else None
         previous = {"review": prev["review"], "returned_at": (before or {}).get("at") or prev["review"].get("at"),
-                    "changed_sections": changed}
+                    "changed_sections": changed,
+                    # what changed, in words, per section (the email: "Product image replaced: a.png -> b.png")
+                    "changes": record_diff.by_section(d) if d else {}}
     rec["updated"] = now_iso()
     rec["status"] = "draft"
     if variants.is_variant(pid):            # what the approver reviews: the variant's differences, saved now
@@ -1000,15 +1004,21 @@ def remove_image(pid: str, name: str, request: Request):
     return {"deleted": deleted, "images": [{"path": p, "name": Path(p).name} for p in _images(pid)]}
 
 
-def _save_upload(up: UploadFile, stem: str, replace_glob: str | None = None):
+def _save_upload(up: UploadFile, stem: str):
+    """Save an uploaded picture as uploads/<stem>-<yyyymmdd-hhmmss>.<ext>: every upload gets its own file, so a
+    replaced picture shows as a change (reviews, History, audit log), the approved version keeps the picture it was
+    built with, and browsers don't show a cached old one. Pictures nobody uses can be removed with the X."""
     ext = Path(up.filename or "").suffix.lower()
     if ext not in IMG_TYPES:
         raise HTTPException(400, f"Unsupported image type {ext or '?'} (use webp, png or jpg).")
-    dest = Path(S.P["images_dir"]) / "uploads" / f"{stem}{ext}"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if replace_glob:
-        for old in dest.parent.glob(replace_glob):
-            old.unlink()
+    folder = Path(S.P["images_dir"]) / "uploads"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = folder / f"{stem}-{stamp}{ext}"
+    n = 2
+    while dest.exists():
+        dest = folder / f"{stem}-{stamp}-{n}{ext}"
+        n += 1
     dest.write_bytes(up.file.read())
     return str(dest)
 
@@ -1028,7 +1038,7 @@ def upload_ordering_image(pid: str, request: Request, file: UploadFile = File(..
     if variants.is_variant(pid):
         raise HTTPException(400, "A variant datasheet has no ordering information.")
     _check_editable(pid, _me(request), during_review=True)
-    path = _save_upload(file, f"{pid}_ordering", f"{pid}_ordering.*")
+    path = _save_upload(file, f"{pid}_ordering")
     audit.log("product.ordering_image", "product", pid, _name(pid), Path(path).name)
     return {"path": path}
 

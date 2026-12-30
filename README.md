@@ -875,6 +875,9 @@ flowchart TD
 - **Product image** (Sources step): pick a picture, or upload one. The **✕** on a picture takes it off the list (not
   on the one in use): an upload no saved datasheet uses is deleted; a website picture, or one an approved version
   still uses, is only hidden for that datasheet (`work/hidden_images.json`). Ordering images aren't offered as photos.
+- **Every upload is a new file** (`data/images/uploads/<id>-<yyyymmdd-hhmmss>.<ext>`), never written over an older
+  one: a replaced picture shows as a change ("Product image replaced: old → new" in the review email, What changed,
+  History and the audit log), and the approved version keeps the picture it was built with.
 - Edits are **autosaved** as a draft every few seconds ("Draft saved" next to the title).
 - At the top of the preview: **editors** get a note box and **Send for approval** (and, for a family, **Send
   several … datasheets together…**); **approvers and management** get _I have reviewed this datasheet_ and

@@ -119,9 +119,10 @@ def _field(f, b, a):
         return _items(b, a, "mark", ["icon", "label", "show"])
     if f == "ordering":
         return _ordering(b, a)
-    if f == "image":
+    if f in ("image", "ordering_image"):
         name = lambda p: str(p or "").replace("\\", "/").rsplit("/", 1)[-1]
-        return [{"what": "image replaced", "before": name(b) or None, "after": name(a) or None}]
+        return [{"what": "Product image replaced" if f == "image" else "Ordering image replaced",
+                 "before": name(b) or None, "after": name(a) or None}]
     return [{"what": LABELS.get(f, f), "before": _t(b) if b not in (None, "") else None,
              "after": _t(a) if a not in (None, "") else None}]
 
@@ -199,3 +200,23 @@ def audit_changes(before: dict | None, after: dict, limit: int = 80, cut: int = 
         b, a = _around(c["before"], c["after"], cut)
         res.append({"part": c["part"], "what": c["what"], "before": b, "after": a})
     return res
+
+
+def change_text(c: dict, cut: int = 140) -> str:
+    """One change as a line of text: "RAM: 128MB -> 256MB", "row added: VPN = WireGuard", "Product image replaced:
+    a.png -> b.png"."""
+    b, a = _around(c.get("before"), c.get("after"), cut)
+    what = c.get("what") or ""
+    if b is None:
+        return f"{what} = {a}" if what.startswith("row added") else f"{what}: {a}"
+    if a is None:
+        return f"{what} (was {b})"
+    return f"{what}: {b} -> {a}"
+
+
+def by_section(groups: list, per: int = 8) -> dict:
+    """diff() output -> {section: [change lines]}, at most `per` lines a section (then "… and N more")."""
+    out: dict = {}
+    for g in groups:
+        out.setdefault(g["section"], []).extend(change_text(c) for c in g["changes"])
+    return {s: (lines[:per] + [f"… and {len(lines) - per} more"] if len(lines) > per else lines) for s, lines in out.items()}
