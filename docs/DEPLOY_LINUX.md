@@ -101,14 +101,41 @@ Going back replaces only the program. The data stays as it is.
 | Backend log | `sudo journalctl -u catalogue-builder -n 100` (add `-f` to follow) |
 | Restart the backend | `sudo systemctl restart catalogue-builder` |
 | Installation log | `sudo tail -n 100 /var/log/catalogue-builder-install.log` |
-| Back up now | `sudo catalogue-backup` |
+| Back up now (and copy to OneDrive) | `sudo catalogue-backup-offsite` (only the local backup: `sudo catalogue-backup`) |
+| Last nightly backup's result | `sudo journalctl -u catalogue-backup -n 30`; next run: `systemctl list-timers catalogue-backup` |
 | Restore a backup | `sudo systemctl stop catalogue-builder`, then `sudo tar -xzf /var/backups/catalogue-builder/<file>.tar.gz -C /opt/catalogue-builder/app/backend`, then `sudo systemctl start catalogue-builder` |
 
-Backups: nightly at 02:15 (the last 14 are kept) and before every update (the last 5 are kept), in
+Backups: nightly at 00:00 India time (the last 14 are kept) and before every update (the last 5 are kept), in
 `/var/backups/catalogue-builder`. Each one holds `work/` (with a consistent copy of the audit log), `output/`,
 `data/`, `assets/logos/` and `config.yaml` (saved custom catalogues are in `output/_catalogues/`, so they are
 backed up too). Built files are downloaded from the app itself (product page, Dashboard, Catalogues page), so
 nobody needs access to the server's folders.
+
+### Copy of the nightly backup in OneDrive
+
+The server has no backup of its own, so the nightly backup can also go to a OneDrive: one file,
+`Backups/CatalogueBuilder/catalogue-backup-latest.tar.gz`, replaced every night (OneDrive keeps the earlier nights
+as the file's **Version history**). The server signs in with the app registration and certificate it uses for the
+emails (`backend/scripts/onedrive_backup.py`); if a copy fails, the admins get an email.
+
+Set up once:
+
+1. **Azure** (an admin of the tenant): Entra ID > App registrations > the app that sends the emails
+   (`GRAPH_CLIENT_ID`, else `AZURE_CLIENT_ID`) > **API permissions** > Add a permission > Microsoft Graph >
+   **Application permissions** > **Files.ReadWrite.All** > Add, then **Grant admin consent**.
+2. **The server**: add to `/opt/catalogue-builder/app/backend/.env` (`sudo nano …`), with the OneDrive owner's work
+   email:
+   ```
+   BACKUP_ONEDRIVE_USER=<work email>
+   # optional, the file in that OneDrive:
+   # BACKUP_ONEDRIVE_PATH=Backups/CatalogueBuilder/catalogue-backup-latest.tar.gz
+   ```
+   The email certificate (`GRAPH_CERT_PATH`) must already be set up (it is when approval emails work).
+3. **Test**: `sudo catalogue-backup-offsite`. It ends with `OneDrive copy: done (<link>)`, or says what is wrong
+   (403: step 1 is missing or not consented yet; it can take a few minutes after consent).
+
+Restore from OneDrive: download the file (or an older version) to your PC, copy it to the server
+(`scp <file> portal-server:/tmp/`) and unpack it as in the table above.
 
 ## 5. Data: what an update changes and what it keeps
 

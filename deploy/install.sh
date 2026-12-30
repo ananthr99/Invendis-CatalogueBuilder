@@ -366,9 +366,35 @@ fi
 step "13. Commands and nightly backup"
 sed 's/\r$//' "$REPO/deploy/catalogue-deploy.sh" > /usr/local/sbin/catalogue-deploy && chmod 755 /usr/local/sbin/catalogue-deploy
 sed 's/\r$//' "$REPO/deploy/backup.sh" > /usr/local/sbin/catalogue-backup && chmod 755 /usr/local/sbin/catalogue-backup
-echo "15 2 * * * root /usr/local/sbin/catalogue-backup nightly >/dev/null" > /etc/cron.d/catalogue-builder
-chmod 644 /etc/cron.d/catalogue-builder
-note "sudo catalogue-deploy (update), sudo catalogue-backup; nightly backup 02:15 in /var/backups/catalogue-builder"
+sed 's/\r$//' "$REPO/deploy/backup-offsite.sh" > /usr/local/sbin/catalogue-backup-offsite && chmod 755 /usr/local/sbin/catalogue-backup-offsite
+# nightly at 00:00 India time, whatever the server's time zone; run at start-up if the server was off at midnight.
+# It makes the local backup, then copies it to OneDrive when BACKUP_ONEDRIVE_USER is set in backend/.env.
+rm -f /etc/cron.d/catalogue-builder          # the old 02:15 cron job: replaced by this timer
+cat > /etc/systemd/system/catalogue-backup.service <<'UNIT'
+[Unit]
+Description=Invendis Catalogue Builder: nightly backup (and its copy to OneDrive)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/catalogue-backup-offsite
+UNIT
+cat > /etc/systemd/system/catalogue-backup.timer <<'UNIT'
+[Unit]
+Description=Invendis Catalogue Builder: nightly backup at 00:00 India time
+
+[Timer]
+OnCalendar=*-*-* 00:00:00 Asia/Kolkata
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable -q --now catalogue-backup.timer
+onedrive=$(grep -E '^BACKUP_ONEDRIVE_USER=.+' "$LIVE/backend/.env" 2>/dev/null | cut -d= -f2- || true)
+note "sudo catalogue-deploy (update), sudo catalogue-backup-offsite (back up now); nightly 00:00 IST in /var/backups/catalogue-builder$([[ -n $onedrive ]] && echo ", copied to OneDrive of $onedrive" || echo " (OneDrive copy: not set up)")"
 
 # ---------------------------------------------------------------------------------------------------------------
 echo "$REV" > "$APP/DEPLOYED_COMMIT"

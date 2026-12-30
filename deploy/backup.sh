@@ -3,7 +3,8 @@
 # work/ (drafts, approvals, audit log, settings), output/ (built catalogues), data/ (sources, uploads, new
 # products), assets/logos/ (uploaded logos) and config.yaml (shared footer).
 #
-#   sudo catalogue-backup                    nightly (cron, 02:15); the last 14 are kept
+#   sudo catalogue-backup                    nightly at 00:00 India time (catalogue-backup.timer, through
+#                                            catalogue-backup-offsite, which also copies it to OneDrive); last 14 kept
 #   install.sh runs it as "before-update" before every deployment; the last 5 are kept
 #
 # Backups are in /var/backups/catalogue-builder. Restore one (stops the app, unpacks over the data, starts it):

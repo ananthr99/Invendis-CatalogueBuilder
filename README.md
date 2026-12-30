@@ -1509,7 +1509,7 @@ The backend prints `Email: MAIL_MODE=console` at start.
 | Web server       | Nginx on 8444: HTTPS with the company's **`*.invendis.com` certificate** (the Employee Portal's, from `/etc/ssl/portal/`, copied to `/etc/catalogue-builder/tls/`; it expires **25-02-2027**: copy the renewed files there and run `sudo catalogue-deploy`) |
 | Program and data | `/opt/catalogue-builder/app/backend`                                                                  |
 | Settings         | `/etc/catalogue-builder/`: `catalogue.conf`, `graph-mail.pem`. Editors and approvers: in the app      |
-| Backups          | `/var/backups/catalogue-builder`: nightly at 02:15 (14 kept), and before every update (5 kept)        |
+| Backups          | `/var/backups/catalogue-builder`: nightly at 00:00 IST (14 kept; optionally copied to a OneDrive, see docs/DEPLOY_LINUX.md), and before every update (5 kept) |
 
 ### 13.1 Layout on the server
 
@@ -1532,7 +1532,7 @@ The backend prints `Email: MAIL_MODE=console` at start.
 /etc/ssl/catalogue-builder/        the certificate Nginx uses (self-signed until one is put in tls/)
 /usr/local/sbin/catalogue-deploy   install the latest (or a given) commit
 /usr/local/sbin/catalogue-backup   back up now
-/etc/cron.d/catalogue-builder      nightly backup at 02:15
+/etc/systemd/system/catalogue-backup.timer   nightly backup at 00:00 IST (+ OneDrive copy)
 ```
 
 ### 13.2 Day-to-day tasks on the server
