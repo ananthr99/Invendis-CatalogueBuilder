@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileJson, FileText, Plus, RotateCcw, Trash2, Wand2 } from "lucide-react";
+import { FileJson, FileText, Plus, RotateCcw, Trash2, Wand2, X } from "lucide-react";
 import { api, baseName, fileUrl, masterPageUrl, Meta, Rec } from "../api";
 import { TableEditor, Col } from "../components/TableEditor";
 import { same } from "./inherit";
@@ -37,6 +37,18 @@ const kvCols: Col[] = [
 ];
 
 // ------------------------------------------------------------------ 1. Sources
+/** A picture to choose, with an X to take it off the list (not on the one in use). */
+function Thumb({ i, on, pick, remove }: { i: { path: string; name: string }; on: boolean; pick: () => void; remove: () => void }) {
+  return (
+    <div className="thumb-wrap">
+      <button className={`thumb ${on ? "on" : ""}`} onClick={pick} title={on ? "In use" : "Use this picture"}>
+        <img src={fileUrl(i.path)} alt="" /><span>{i.name}</span>
+      </button>
+      {!on && <button className="thumb-x" onClick={remove} title={`Remove ${i.name} from this list`} aria-label={`Remove ${i.name}`}><X size={13} /></button>}
+    </div>
+  );
+}
+
 export function SourcesSection({ rec, set, meta, pid, replaceRecord, base, baseName: mainName }: SecProps) {
   const { toast, confirm } = useUI();
   const isVariant = !!rec.variant_of;
@@ -60,6 +72,14 @@ export function SourcesSection({ rec, set, meta, pid, replaceRecord, base, baseN
     if (!(await confirm({ title: "Re-import from these pages?", body: "The record is rebuilt from the chosen Master Catalogue pages. Your edits are discarded.", ok: "Re-import", danger: true }))) return;
     try { const d = await api.post(`/api/products/${pid}/reimport`, { brief, detailed }); replaceRecord(d.record, true); toast("Re-imported from the Master Catalogue."); }
     catch (e: any) { toast(e.message, true); }
+  };
+  const removeImg = async (i: { path: string; name: string }) => {
+    if (!(await confirm({ title: `Remove ${i.name}?`, ok: "Remove", danger: true,
+      body: "It is taken off this list of pictures. An uploaded picture that no saved datasheet uses is deleted; a website picture, or one an approved version still uses, is only hidden here." }))) return;
+    try {
+      const d = await api.del(`/api/products/${encodeURIComponent(pid)}/images?name=${encodeURIComponent(i.name)}`);
+      setImages(d.images); toast(d.deleted ? `${i.name} deleted.` : `${i.name} taken off this list.`);
+    } catch (e: any) { toast(e.message, true); }
   };
   const upload = async (f: File) => {
     const fd = new FormData(); fd.append("file", f);
@@ -119,11 +139,7 @@ export function SourcesSection({ rec, set, meta, pid, replaceRecord, base, baseN
           sub="Pick a different picture if this variant looks different (for example other antennas).">
           <div className="stack">
             {imgs.length > 0 ? <div className="thumbs">
-              {imgs.map((i) => (
-                <button key={i.path} className={`thumb ${rec.image === i.path ? "on" : ""}`} onClick={() => set({ image: i.path })}>
-                  <img src={fileUrl(i.path)} alt="" /><span>{i.name}</span>
-                </button>
-              ))}
+              {imgs.map((i) => <Thumb key={i.path} i={i} on={rec.image === i.path} pick={() => set({ image: i.path })} remove={() => removeImg(i)} />)}
             </div> : <Alert kind="warn">No image found. Upload one below.</Alert>}
             <Drop accept=".webp,.png,.jpg,.jpeg" onFile={upload} label="Upload a picture for this variant — drop it here or click (webp, png, jpg)" />
           </div>
@@ -179,11 +195,7 @@ export function SourcesSection({ rec, set, meta, pid, replaceRecord, base, baseN
       <Card title="Product image" sub="Shown in the hero area. White borders are trimmed automatically.">
         <div className="stack">
           {imgs.length > 0 ? <div className="thumbs">
-            {imgs.map((i) => (
-              <button key={i.path} className={`thumb ${rec.image === i.path ? "on" : ""}`} onClick={() => set({ image: i.path })}>
-                <img src={fileUrl(i.path)} alt="" /><span>{i.name}</span>
-              </button>
-            ))}
+            {imgs.map((i) => <Thumb key={i.path} i={i} on={rec.image === i.path} pick={() => set({ image: i.path })} remove={() => removeImg(i)} />)}
           </div> : <Alert kind="warn">No image found for this product. Upload one below.</Alert>}
           <Drop accept=".webp,.png,.jpg,.jpeg" onFile={upload} label="Upload a different image — drop it here or click (webp, png, jpg)" />
         </div>

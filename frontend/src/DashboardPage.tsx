@@ -30,8 +30,8 @@ const lockedWhy = (r: Row) =>
   r.status.key === "approved" && r.files_missing
     ? "The approved PDF and Word files are missing on the server (moved or deleted). Management can rebuild them from the datasheet's page."
     : !r.approved ? "Not approved yet: downloads become available once it is approved"
-    : `A new version is ${r.status.key === "edited" ? "being edited" : r.status.key === "changes" ? "being changed" : "being reviewed"}: `
-      + "downloads return once it is approved";
+    : r.status.key === "edited" ? "A new version is being edited: downloads return once it is approved"
+    : `${r.status.label}: no downloads while it is in a review. They are available once it is approved`;
 
 function Cells({ r, member, open, variant }: { r: Row; member: boolean; open?: (id: string) => void; variant?: boolean }) {
   return (

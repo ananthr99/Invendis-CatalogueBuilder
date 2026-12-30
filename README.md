@@ -113,8 +113,8 @@ flowchart LR
   Master Catalogue.
 - **History** per datasheet ([§5.12](#512-history-of-a-datasheet)): its whole story as a timeline of review rounds.
 - **Email notifications** through Microsoft 365, from a shared mailbox, with links straight to the right page.
-- **Downloads only after approval**: PDF and Word appear once a datasheet is approved; the last approved version
-  stays available while a new version is being worked on.
+- **Downloads only after approval**: PDF and Word appear once a datasheet is approved, and are not available while
+  it is in a review (review requested, waiting for approval, changes requested) or a new version is being edited.
 - **Approve & build** prints a pixel-exact PDF with headless Chromium and writes an editable Word version; the
   datasheet then shows **"Approved by X on dd-mm-yyyy hh:mm:ss"** and is locked.
 - **Master Catalogue**: design the cover and index, then merge every approved main product's datasheet into one PDF.
@@ -688,7 +688,8 @@ logged as _Every datasheet needs a review_) marks every delivered datasheet, mai
 - Editors check each one and **send it for review**; it becomes _Approved_ again only through the review (its
   **Keep delivered version** button is gone, and the server refuses it). Management can still build directly.
 - **Nothing is deleted:** the current PDF and Word stay downloadable (product page and Dashboard, marked _not yet
-  reviewed_) and stay in the Master Catalogue until the new version is approved. No emails are sent.
+  reviewed_) until it is sent for review; while it is in the review they can't be downloaded. They stay in the
+  Master Catalogue until the new version is approved. No emails are sent.
 - The Dashboard shows a **Needs review** pill, then the review's steps once it is sent.
 - **Take it off** puts the ones not yet sent for review back to approved and locked; those already in a review stay.
 - A batch rebuild doesn't clear the mark; only an approval does.
@@ -871,6 +872,9 @@ flowchart TD
 | 11  | **Page layout**          | Where each section sits on the page, and the text size                                                                                                                               |
 
 - Every table: switch rows on or off, add, delete and **reorder rows with ↑ ↓**.
+- **Product image** (Sources step): pick a picture, or upload one. The **✕** on a picture takes it off the list (not
+  on the one in use): an upload no saved datasheet uses is deleted; a website picture, or one an approved version
+  still uses, is only hidden for that datasheet (`work/hidden_images.json`). Ordering images aren't offered as photos.
 - Edits are **autosaved** as a draft every few seconds ("Draft saved" next to the title).
 - At the top of the preview: **editors** get a note box and **Send for approval** (and, for a family, **Send
   several … datasheets together…**); **approvers and management** get _I have reviewed this datasheet_ and
@@ -997,9 +1001,10 @@ isn't added in Settings, [§9](#9-sign-in-and-access-control)). It is the reposi
   **Status** pill: _Needs review_ ([§3.17](#317-reviewing-every-existing-datasheet)) · _Edited_ (reopened or a draft) · _Review requested_ · _Reviewed 1 of 2_ (some reviewers approved)
   · _Pending approval_ (every reviewer approved, with management) · _Changes requested_ · _Approved_. Variants are
   nested under their main product (the arrow opens them; a search opens them by itself).
-- **PDF / Word download only while the status is _Approved_** (or the datasheet still needs its first review, when
-  its current files stay available). While a new version is being edited or reviewed (or it was never approved) the
-  buttons are greyed out, with the reason on hover, and the server refuses the download too.
+- **PDF / Word download only while the status is _Approved_** (or _Needs review_ and not yet sent for review, when
+  its current files stay available). While it is in a review (_Review requested_, _Reviewed 1 of 2_, _Pending
+  approval_, _Changes requested_), while a new version is being edited, or if it was never approved, the buttons are
+  greyed out with the reason on hover, the product page offers no download, and the server refuses it too.
 - **Created by** is _Imported_ for products that came from the website / Master Catalogue. **Reviewed by** = the
   reviewers who approved in the round that led to the last approval. Datasheets delivered before the app show
   _Delivered before the app_ and the date they were generated.

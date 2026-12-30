@@ -9,7 +9,7 @@ import pymupdf
 from core import compliance, completed, variants
 from core.master_pdf import MasterCatalogue
 from core.merge import build_record
-from core.sources import ROOT, Store, find_images, load_config, load_products
+from core.sources import ROOT, Store, find_images, hidden_images, load_config, load_products
 
 # One lock around read-modify-write of the shared JSON files (completed register, mappings, drafts):
 # every browser talks to this one process, so two users can't drop each other's changes.
@@ -123,7 +123,7 @@ def fresh_record(j, brief=None, detailed=None):
             parts = [r[-1] for r in (j.get("variants") or {}).get("rows", [])]
             brief, how = mc.match_brief(j.get("name", ""), parts, j.get("cpu", ""))
             detailed = mc.detailed_for(brief) if brief else None
-    imgs = find_images(j, S.P["images_dir"])
+    imgs = find_images(j, S.P["images_dir"], hidden_images(S.work).get(j["id"], []))
     rec = build_record(j, mc, S.cfg, imgs[0] if imgs else "", brief, detailed, S.store.use_cases())
     rec["sources"]["match"] = how
     return compliance.normalize(rec, S.cfg)

@@ -34,13 +34,12 @@ def _events(action: str) -> dict[str, list]:
 
 
 def stage(pid: str) -> dict:
-    """The status pill: {"key", "label", "current"}. Downloadable: "approved", and any datasheet that still needs
-    its first review ("current": its current files stay available until the new version is approved)."""
+    """The status pill: {"key", "label", "current"}. Downloadable: "approved", and a datasheet that needs its first
+    review but hasn't been sent yet ("current": its current files stay available). Never while it is in a review
+    (review requested, reviewed 1 of 2, pending approval, changes requested): it isn't approved until it comes out."""
     st = S.store.status(pid)
-    if completed.needs_review(S.work, pid):
-        if st in ("edited", "draft", "approved"):
-            return {"key": "needs", "label": "Needs review", "current": True}
-        return {**_flow(pid, st), "current": True}
+    if completed.needs_review(S.work, pid) and st in ("edited", "draft", "approved"):
+        return {"key": "needs", "label": "Needs review", "current": True}
     return _flow(pid, st)
 
 
@@ -141,7 +140,7 @@ def download(pid: str, kind: str):
     st = stage(pid)
     if st["key"] != "approved" and not st.get("current"):
         raise HTTPException(409, f"Not available while the datasheet is {st['label'].lower()}: it can be downloaded "
-                                 "again once the new version is approved.")
+                                 "once it is approved.")
     return products.download(pid, kind)
 
 

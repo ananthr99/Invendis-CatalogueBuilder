@@ -1027,6 +1027,11 @@ a.btn.primary {
   color: var(--brand);
   background: var(--brand-soft);
 }
+.thumb-wrap { position: relative; }
+.thumb-x { position: absolute; top: -7px; right: -7px; width: 24px; height: 24px; border-radius: 50%; display: grid;
+  place-items: center; border: 1px solid var(--line-strong); background: #fff; color: var(--muted); cursor: pointer;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.15); padding: 0; }
+.thumb-x:hover { color: var(--err); border-color: var(--err); background: var(--err-bg); }
 .drop {
   border: 2px dashed var(--line-strong);
   border-radius: 10px;

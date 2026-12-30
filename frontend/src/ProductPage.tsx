@@ -75,7 +75,7 @@ type Opened = {
   can_send_back?: boolean; // may request changes
   can_edit?: boolean;      // may change it now (while it waits for review: its reviewers and management)
   can_change_reviewers?: boolean; // the sender or management: add / take off reviewers while it waits
-  needs_review?: boolean;  // Settings: every datasheet needs a review; current files stay downloadable until approved
+  needs_review?: boolean;  // Settings: every datasheet needs a review; current files stay downloadable until sent for review
   editing_by?: Holder | null; // someone else is editing it right now
   approval_required?: boolean; // false: Settings > Approval workflow is off, editors build directly
   reviewers_available: string[]; // Settings > Users and approvers > Reviewer, without me: for Send for review
@@ -770,32 +770,8 @@ export function ProductPage({
               </div>
             )}
             {data.entry && (data.entry.pdf_exists || data.entry.docx_exists) && (
-              <div className="row" style={{ gap: 6 }}>
-                <span className="small muted">
-                  Last approved version
-                  {data.entry.approval
-                    ? ` (${data.entry.approval.by.name}, ${fmtWhen(data.entry.approval.at)})`
-                    : ""}
-                  , until this one is approved:
-                </span>
-                {data.entry.pdf_exists && (
-                  <a
-                    className="btn sm"
-                    href={apiUrl(`/api/products/${pid}/download/pdf`)}
-                  >
-                    <Download size={13} />
-                    PDF
-                  </a>
-                )}
-                {data.entry.docx_exists && (
-                  <a
-                    className="btn sm"
-                    href={apiUrl(`/api/products/${pid}/download/docx`)}
-                  >
-                    <FileDown size={13} />
-                    Word
-                  </a>
-                )}
+              <div className="small muted">
+                PDF and Word downloads are paused while it is in a review; they are available again once it is approved.
               </div>
             )}
             {rv.group && (
@@ -1063,7 +1039,7 @@ export function ProductPage({
                 {data.needs_review ? (
                   <span className="small needs-review-note">
                     <b>Needs review.</b> Check it, then send it for review; it is approved again only through the review.
-                    Its current files stay downloadable until the new version is approved.
+                    Its current files stay downloadable until it is sent for review; while it is in the review they aren't.
                   </span>
                 ) : (
                   <span className="small muted">

@@ -53,13 +53,36 @@ def load_products(json_dir):
     return dict(sorted(out.items(), key=lambda kv: (kv[1].get("order") or 999, kv[0])))
 
 
-def find_images(j, images_dir):
+HIDDEN_IMAGES = "hidden_images.json"     # in the work folder: {pid: [file names taken off its picture list]}
+
+
+def hidden_images(work_dir) -> dict:
+    f = Path(work_dir) / HIDDEN_IMAGES
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def hide_image(work_dir, pid, name) -> None:
+    reg = hidden_images(work_dir)
+    names = reg.setdefault(pid, [])
+    if name.lower() not in (n.lower() for n in names):
+        names.append(name)
+    (Path(work_dir) / HIDDEN_IMAGES).write_text(json.dumps(reg, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def find_images(j, images_dir, hidden=()):
+    """The product photos to choose from: the website's images for it, then files named after it (uploads too).
+    Its ordering-information image (<id>_ordering.*) isn't a photo; hidden: file names taken off its list."""
     files = [f for f in Path(images_dir).rglob("*") if f.suffix.lower() in IMG_EXT] if Path(images_dir).exists() else []
     wanted = [Path(p).name.lower() for p in j.get("images") or []]
     hits = [f for w in wanted for f in files if f.name.lower() == w]
     pid = j["id"].lower()
-    hits += [f for f in files if f.stem.lower().startswith(pid) and f not in hits]
-    return [str(f) for f in hits]
+    hits += [f for f in files if f.stem.lower().startswith(pid) and f not in hits
+             and not f.stem.lower().startswith(pid + "_ordering")]
+    off = {h.lower() for h in hidden}
+    return [str(f) for f in hits if f.name.lower() not in off]
 
 
 def prepared_image(path, fmt="WEBP"):

@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, Response
 from core import compliance, completed, custom_products, record_diff, reviews, variants
 from core.docx_export import build_docx
 from core.render import build_catalogue, safe_name
-from core.sources import content_key, find_images
+from core.sources import content_key, find_images, hidden_images, hide_image
 from core.timeutil import now_iso
 
 from .. import audit, auth, edit_locks, notify, roles, workflow
@@ -955,9 +955,49 @@ def reimport(pid: str, request: Request, body: dict = Body(...)):
     return {"record": fresh_record(j, bsel, d)}
 
 
+def _images(pid: str) -> list[str]:
+    return find_images(get_product(pid), S.P["images_dir"], hidden_images(S.work).get(pid, []))
+
+
 @router.get("/{pid}/images")
 def images(pid: str):
-    return {"images": [{"path": p, "name": Path(p).name} for p in find_images(get_product(pid), S.P["images_dir"])]}
+    return {"images": [{"path": p, "name": Path(p).name} for p in _images(pid)]}
+
+
+def _image_in_use(path: Path) -> bool:
+    """Whether any saved datasheet (a draft or an approved version, products and variants) points at this file."""
+    name = path.name.lower()
+    for folder in ("drafts", "approved"):
+        for f in (Path(S.work) / folder).glob("*.json"):
+            try:
+                if name in f.read_text(encoding="utf-8").lower():
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+@router.delete("/{pid}/images")
+def remove_image(pid: str, name: str, request: Request):
+    """Take a picture off this datasheet's list (the X on a thumbnail). An upload no saved datasheet uses is deleted;
+    a website image, or one a saved version still uses, is only hidden from this list (its file stays, so nothing
+    built from it breaks). The picture the datasheet uses now can't be removed: pick another one first."""
+    _check_editable(pid, _me(request), during_review=True)
+    path = next((Path(p) for p in _images(pid) if Path(p).name == name), None)
+    if path is None:
+        raise HTTPException(404, "That picture isn't in this datasheet's list.")
+    if Path(working_record(pid).get("image") or "").name.lower() == name.lower():
+        raise HTTPException(409, "This is the picture the datasheet uses now: pick another one first.")
+    with LOCK:
+        uploads = (Path(S.P["images_dir"]) / "uploads").resolve()
+        deleted = path.resolve().parent == uploads and not _image_in_use(path)
+        if deleted:
+            path.unlink(missing_ok=True)
+        else:
+            hide_image(S.work, pid, path.name)
+    audit.log("product.image_remove", "product", pid, _name(pid),
+              f"{'Deleted' if deleted else 'Took off the list'}: {path.name}", {"file": path.name, "deleted": deleted})
+    return {"deleted": deleted, "images": [{"path": p, "name": Path(p).name} for p in _images(pid)]}
 
 
 def _save_upload(up: UploadFile, stem: str, replace_glob: str | None = None):
@@ -1012,6 +1052,9 @@ def download_name(pid: str, entry: dict, kind: str) -> str:
 
 @router.get("/{pid}/download/{kind}")
 def download(pid: str, kind: str):
+    if S.store.status(pid) in ("pending", "changes"):
+        raise HTTPException(409, "Not available while the datasheet is in a review (sent for review, waiting for "
+                                 "approval or sent back for changes): PDF and Word can be downloaded once it is approved.")
     entry = completed.load(S.work).get(pid)
     if not entry or kind not in ("pdf", "docx"):
         raise HTTPException(404, "Not built yet.")

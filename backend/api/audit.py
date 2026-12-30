@@ -61,6 +61,7 @@ ACTIONS = {
     "variant.delete": "Removed variant datasheet",
     "variant.rebuild": "Rebuilt variant (main product changed)",
     "product.download": "Downloaded",
+    "product.image_remove": "Removed a picture",
     "completed.scan": "Found existing datasheets",
     "completed.mark": "Marked as completed",
     "rebuild.start": "Started batch rebuild",
