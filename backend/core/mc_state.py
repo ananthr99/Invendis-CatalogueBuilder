@@ -26,6 +26,8 @@ DEFAULTS = {
     "name_overrides": {},
     # Per-product category overrides: {"prod_name": "Category"}
     "cat_overrides": {},
+    # Pages of each product: "first" (its one-page datasheet) or "all" (with its additional pages, when it has some)
+    "pages_mode": "first",
 }
 
 

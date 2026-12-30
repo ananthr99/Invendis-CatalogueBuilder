@@ -54,6 +54,7 @@ def _choices(ds: dict) -> list[dict]:
     for pid, d in ds.items():
         st = stage(pid)
         out.append({"id": pid, "name": d["name"], "category": d["category"], "pages": d["pages"],
+                    "full_pages": (d.get("full") or {}).get("pages") or 0,     # with its additional pages
                     "parent": d["parent"], "variant": bool(d["parent"]),
                     "parent_name": (ds.get(d["parent"]) or prods.get(d["parent"]) or {}).get("name", "") if d["parent"] else "",
                     # a newer version is being edited or reviewed: the catalogue uses the last approved one
@@ -77,6 +78,7 @@ def _view(e: dict, ds: dict, me: dict) -> dict:
     pdf = Path(e.get("pdf") or "")
     return {k: e.get(k) for k in ("id", "name", "items", "cover", "created_by", "created_at", "built_by", "built_at",
                                   "page_count", "product_count", "warnings")} | {
+        "full": sorted(i for i in _full_ids(e) if (ds.get(i) or {}).get("full")),   # those with additional pages
         "exists": pdf.is_file(), "file_name": cc.file_name(e.get("name", "")),
         "changed": len(changed), "unavailable": len(gone), "can_delete": _can_delete(e, me)}
 
@@ -92,14 +94,28 @@ def list_catalogues(request: Request):
             "defaults": {k: v for k, v in mc_state.load(S.work).items() if k in cc.COVER_KEYS}}
 
 
-def _items(ids: list[str], ds: dict, settings: dict) -> tuple[list[dict], list[str]]:
-    """The chosen datasheets in order (once each), as the index shows them; and the ids that can't be used."""
+def _full_ids(body: dict) -> set:
+    """The datasheets that go in with all their pages (each chosen per datasheet; the others: page 1 only).
+    {"full": [ids]}; a catalogue saved with {"pages_mode": "all"} (before the choice was per datasheet): all of them."""
+    body = body or {}
+    if isinstance(body.get("full"), list):
+        return {str(i) for i in body["full"]}
+    return set(body.get("items") or []) if body.get("pages_mode") == "all" else set()
+
+
+def _items(ids: list[str], ds: dict, settings: dict, full: set = frozenset()) -> tuple[list[dict], list[str]]:
+    """The chosen datasheets in order (once each), as the index shows them, those in `full` with all their pages;
+    and the ids that can't be used."""
     seen, items, bad = set(), [], []
     for pid in ids:
         if pid in seen:
             continue
         seen.add(pid)
-        (items.append(catalogue_data.for_index(ds[pid], settings)) if pid in ds else bad.append(pid))
+        if pid in ds:
+            mode = "all" if pid in full else "first"
+            items.append(catalogue_data.for_index(catalogue_data.with_pages(ds[pid], mode), settings))
+        else:
+            bad.append(pid)
     return items, bad
 
 
@@ -117,7 +133,7 @@ def _footer(settings: dict) -> str:
 def preview(body: dict = Body(...)):
     from .master import _png_b64
     settings = _settings(body.get("cover"))
-    items, _ = _items(list(body.get("items") or [])[:MAX_ITEMS], catalogue_data.datasheets(), settings)
+    items, _ = _items(list(body.get("items") or [])[:MAX_ITEMS], catalogue_data.datasheets(), settings, _full_ids(body))
     inv, sil = catalogue_data.logos()
     tmp = Path(tempfile.mkdtemp())
     cover, index = str(tmp / "cover.pdf"), str(tmp / "index.pdf")
@@ -133,10 +149,12 @@ def preview(body: dict = Body(...)):
         raise HTTPException(500, f"Preview failed: {e}")
 
 
-def _build(progress, cid: str, name: str, cover: dict, ids: list[str], me: dict, rebuild: bool):
+def _build(progress, cid: str, name: str, cover: dict, ids: list[str], me: dict, rebuild: bool, full: set = frozenset()):
     settings = _settings(cover)
     ds = catalogue_data.datasheets()
-    items, bad = _items(ids, ds, settings)
+    items, bad = _items(ids, ds, settings, full)
+    # with all pages: those chosen that have additional pages (the others have only one page anyway)
+    full = sorted(it["id"] for it in items if it["id"] in full and ds[it["id"]].get("full"))
     if not items:
         raise ValueError("None of the chosen datasheets is approved any more, so there is nothing to build.")
     with LOCK:
@@ -156,15 +174,16 @@ def _build(progress, cid: str, name: str, cover: dict, ids: list[str], me: dict,
         if old.name and old.resolve() != out.resolve():
             old.unlink(missing_ok=True)          # its earlier file (named by id, from before)
         e.update(name=name, items=[it["id"] for it in items] if not rebuild else e.get("items", ids),
-                 cover=cc.clean_cover(cover), built_by=_who(me), built_at=now_iso(), pdf=str(out),
+                 cover=cc.clean_cover(cover), built_by=_who(me), built_at=now_iso(), pdf=str(out), full=full,
                  page_count=res["page_count"], product_count=res["product_count"],
                  versions={it["id"]: ds[it["id"]]["version"] for it in items},
                  warnings=res["warnings"] + [f"{n}: not approved any more, left out" for n in skipped])
         reg[cid] = e
         cc.save(S.work, reg)
     audit.log("catalogue.rebuild" if rebuild else "catalogue.build", "catalogue", cid, name,
-              f"{res['product_count']} datasheets, {res['page_count']} pages",
-              {"items": [it["id"] for it in items], "left_out": skipped})
+              f"{res['product_count']} datasheets, {res['page_count']} pages"
+              + (f" ({len(full)} with all their pages)" if full else ""),
+              {"items": [it["id"] for it in items], "left_out": skipped, "all_pages": full})
     return {"id": cid, "name": name, "page_count": res["page_count"], "product_count": res["product_count"],
             "warnings": e["warnings"], "file_name": cc.file_name(name)}
 
@@ -181,7 +200,7 @@ def build(request: Request, body: dict = Body(...)):
     bad = [i for i in ids if i not in ds]
     if bad:
         raise HTTPException(400, "These aren't approved datasheets (any more): " + ", ".join(bad))
-    return jobs.start(_build, cc.new_id(), name, body.get("cover") or {}, ids, _me(request), False)
+    return jobs.start(_build, cc.new_id(), name, body.get("cover") or {}, ids, _me(request), False, _full_ids(body))
 
 
 @router.post("/{cid}/rebuild")
@@ -189,7 +208,8 @@ def rebuild(cid: str, request: Request):
     e = cc.load(S.work).get(cid)
     if not e:
         raise HTTPException(404, "That catalogue no longer exists.")
-    return jobs.start(_build, cid, e["name"], e.get("cover") or {}, e.get("items") or [], _me(request), True)
+    return jobs.start(_build, cid, e["name"], e.get("cover") or {}, e.get("items") or [], _me(request), True,
+                      _full_ids(e))
 
 
 @router.get("/{cid}/download")

@@ -2,7 +2,9 @@
 
 A product's own PDF / Word file has no page number. When a catalogue is built, every datasheet in it is printed
 again from its approved HTML (the file saved beside the PDF at approval: exactly what was approved), with
-"| Page NN" added to the header bar for the page it lands on. The pages print in a few browsers side by side
+"| Page NN" added to the header bar for the page it lands on. A datasheet with additional pages, put in with all its
+pages, is printed from its all-pages HTML: each of its pages gets its catalogue page number (its own "Page 2 of 3"
+is replaced). The pages print in a few browsers side by side
 (core.pdf_batch_worker), each printing many pages in one session.
 
 Datasheets without that HTML (files made outside the app) go in as they are, without a page number.
@@ -22,9 +24,10 @@ from pathlib import Path
 from .sources import ROOT
 
 # the header bar's category label: <div class="p">Routers</div>, or <div class="p">Routers<span>|</span>Page 06</div>
-# in files from before page numbers were left off the single-product downloads (templates/catalogue.html.j2)
-_P = re.compile(r'(<div class="p">)(.*?)(</div>)', re.S)
-_PAGE = re.compile(r'\s*<span>\|</span>\s*Page\s*\d+\s*$')
+# in files from before page numbers were left off the single-product downloads, or (all pages of a datasheet with
+# additional pages) <div class="p" data-cat="Routers">Routers<span>|</span>Page 2 of 3</div> (templates/catalogue.html.j2)
+_P = re.compile(r'(<div class="p"[^>]*>)(.*?)(</div>)', re.S)
+_PAGE = re.compile(r'\s*<span>\|</span>\s*Page\s*\d+(\s*of\s*\d+)?\s*$')
 WORKERS = 4                      # browsers printing at the same time (at most half the CPU cores)
 _DENSITY = re.compile(r'--d:\s*([\d.]+)\s*;')
 
@@ -71,10 +74,13 @@ def pdf_info(path: str | Path) -> dict:
 
 
 def with_page(text: str, page: int) -> str | None:
-    """The HTML with "| Page NN" in the header bar (an existing page number replaced); None if it has no header bar."""
+    """The HTML with "| Page NN" in the header bar (an existing page number replaced), counting on for each further
+    page (a datasheet with additional pages: page, page + 1, ...); None if it has no header bar."""
+    k = iter(range(page, page + 10000))
+
     def rep(m):
-        return f"{m.group(1)}{_PAGE.sub('', m.group(2)).rstrip()}<span>|</span>Page {page:02d}{m.group(3)}"
-    out, n = _P.subn(rep, text, count=1)
+        return f"{m.group(1)}{_PAGE.sub('', m.group(2)).rstrip()}<span>|</span>Page {next(k):02d}{m.group(3)}"
+    out, n = _P.subn(rep, text)
     return out if n else None
 
 

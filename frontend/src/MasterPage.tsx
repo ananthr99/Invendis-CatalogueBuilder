@@ -115,6 +115,16 @@ function MasterCatalogue() {
         <div className="grid2"><div className="stack">{COVER.map(field)}</div><div className="stack">{CONTACT.map(field)}</div></div>
       </Card>
 
+      <Card title="Pages of each product" sub="For products whose datasheet has additional pages (drawings, views…). Save the settings, then build.">
+        <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
+          <Seg value={s.pages_mode === "all" ? "all" : "first"} onChange={(v) => set("pages_mode", v)}
+            options={[["first", "First page only"], ["all", "All pages"]]} />
+          <span className="small muted">{s.pages_mode === "all"
+            ? "Products with additional pages go in with all their pages; the page numbers and the index count them."
+            : "Every product goes in with its one-page datasheet, as before."}</span>
+        </div>
+      </Card>
+
       <Card title="Index page">
         <div className="stack">
           <div className="grid2" style={{ gridTemplateColumns: "1fr 2fr" }}>

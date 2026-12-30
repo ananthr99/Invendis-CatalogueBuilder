@@ -19,9 +19,13 @@ def logos() -> tuple[str, str]:
     return str(inv or ""), str(sil or "")
 
 
+PAGE_MODES = ("first", "all")      # a catalogue's datasheets: page 1 only, or with their additional pages
+
+
 def datasheets() -> dict[str, dict]:
-    """{pid: {id, name, category, pdf, html, pages, version, parent, order}} for every datasheet with approved
-    files. category: the label in its header bar (as the index shows it); version: when its files were built."""
+    """{pid: {id, name, category, pdf, html, pages, version, parent, order, full}} for every datasheet with approved
+    files. category: the label in its header bar (as the index shows it); version: when its files were built;
+    full: {pdf, html, pages} of its all-pages version (a datasheet with additional pages), else None."""
     prods = all_products()
     out = {}
     for pid, e in completed.load(S.work).items():
@@ -34,8 +38,25 @@ def datasheets() -> dict[str, dict]:
         out[pid] = {"id": pid, "name": e.get("name") or j.get("name") or pid,
                     "category": hi.get("category") or pi.get("category") or j.get("cat") or "Other",
                     "pdf": str(pdf), "html": str(html) if html else None, "pages": pi.get("pages") or 1,
-                    "version": e.get("generated_at"), "parent": j.get("parent"), "order": j.get("order") or 0}
+                    "version": e.get("generated_at"), "parent": j.get("parent"), "order": j.get("order") or 0,
+                    "full": _full(e)}
     return out
+
+
+def _full(e: dict) -> dict | None:
+    fpdf, _ = completed.full_files(e)
+    if not fpdf:
+        return None
+    return {"pdf": str(fpdf), "html": str(catalogue_pages.html_of(fpdf) or "") or None,
+            "pages": catalogue_pages.pdf_info(fpdf).get("pages") or e.get("pages") or 1}
+
+
+def with_pages(d: dict, mode: str) -> dict:
+    """The datasheet as a catalogue uses it: "all" takes its all-pages version when it has one."""
+    f = d.get("full")
+    if mode == "all" and f:
+        return {**d, "pdf": f["pdf"], "html": f["html"], "pages": f["pages"]}
+    return d
 
 
 def for_index(d: dict, settings: dict) -> dict:
@@ -53,7 +74,8 @@ def master_items(settings: dict | None = None) -> list[dict]:
     """The full Master Catalogue: every approved main product (no variants), by category (the settings' category
     order), then by its Position (the product's header section), then by name."""
     settings = settings or mc_state.load(S.work)
-    items = [for_index(d, settings) for d in datasheets().values() if not d["parent"]]
+    mode = settings.get("pages_mode") if settings.get("pages_mode") in PAGE_MODES else "first"
+    items = [for_index(with_pages(d, mode), settings) for d in datasheets().values() if not d["parent"]]
     order = cat_order(settings)
     rank = {c.lower(): i for i, c in enumerate(order)}
     items.sort(key=lambda d: (rank.get(d["category"].lower(), len(rank)), d["category"].lower(),

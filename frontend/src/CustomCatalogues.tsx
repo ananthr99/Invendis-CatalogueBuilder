@@ -8,13 +8,14 @@ import { api, apiUrl, fmtWhen, Job, waitJob } from "./api";
 import { JobBar } from "./SettingsPage";
 import { Alert, Card, Field, useUI, When } from "./ui";
 
-type Choice = { id: string; name: string; category: string; pages: number; parent: string | null; parent_name: string;
+type Choice = { id: string; name: string; category: string; pages: number; full_pages: number; parent: string | null; parent_name: string;
   variant: boolean; newer: boolean; status: string };
 type Person = { email: string; name: string };
 type Cover = { eyebrow: string; title_top: string; title_main: string; year: string; tagline: string; index_title: string };
 type Saved = { id: string; name: string; items: string[]; cover: Cover; created_by: Person; created_at: string;
   built_by: Person; built_at: string; page_count: number; product_count: number; warnings: string[]; exists: boolean;
-  file_name: string; changed: number; unavailable: number; can_delete: boolean };
+  file_name: string; changed: number; unavailable: number; can_delete: boolean;
+  full: string[] };                    // the datasheets that went in with all their pages (the others: page 1)
 type Data = { catalogues: Saved[]; choices: Choice[]; defaults: Cover };
 
 const COVER_FIELDS: [keyof Cover, string][] = [["title_top", "Title line 1"], ["title_main", "Title line 2 (large)"],
@@ -28,6 +29,8 @@ export function CustomCatalogues() {
   const [picked, setPicked] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [cover, setCover] = useState<Cover | null>(null);
+  // datasheets with additional pages that go in with all their pages (chosen per datasheet; the others: page 1 only)
+  const [full, setFull] = useState<Set<string>>(new Set());
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("");
   const [prev, setPrev] = useState<{ cover: string; index: string; index_pages: number } | null>(null);
@@ -52,12 +55,15 @@ export function CustomCatalogues() {
   const inList = useMemo(() => new Set(picked), [picked]);
   // pages: cover 1, index from 2 (more index pages for long catalogues: the preview tells), datasheets after it
   const firstPage = 2 + (prev?.index_pages || 1);
+  const pagesOf = (id: string) => { const c = byId[id]; return c ? (full.has(id) && c.full_pages ? c.full_pages : c.pages || 1) : 1; };
   const pageOf = useMemo(() => {
     const out: Record<string, number> = {};
     let pg = firstPage;
-    for (const id of picked) { out[id] = pg; pg += byId[id]?.pages || 1; }
+    for (const id of picked) { out[id] = pg; pg += pagesOf(id); }
     return out;
-  }, [picked, byId, firstPage]);
+  }, [picked, byId, firstPage, full]);
+  const extraIds = picked.filter((id) => (byId[id]?.full_pages || 0) > 1);    // the ones with a choice to make
+  const fullList = () => picked.filter((id) => full.has(id));
 
   if (err) return <Alert kind="err">{err}</Alert>;
   if (!data || !cover) return <div className="row-msg"><Loader2 className="spin" size={18} />Loading…</div>;
@@ -73,16 +79,21 @@ export function CustomCatalogues() {
     setPicked(next); changed();
   };
   const setC = (k: keyof Cover, v: string) => { setCover({ ...cover, [k]: v }); setPrev(null); };
+  const setAll = (id: string, on: boolean) => {
+    const next = new Set(full); if (on) next.add(id); else next.delete(id);
+    setFull(next); changed();
+  };
+  const setEvery = (on: boolean) => { setFull(on ? new Set(extraIds) : new Set()); changed(); };
 
   const preview = async () => {
     setPreviewing(true);
-    try { setPrev(await api.post("/api/catalogues/preview", { cover, items: picked })); }
+    try { setPrev(await api.post("/api/catalogues/preview", { cover, items: picked, full: fullList() })); }
     catch (e: any) { toast(e.message, true); } finally { setPreviewing(false); }
   };
   const build = async () => {
     setResult(null);
     try {
-      const j = await waitJob(await api.post<Job>("/api/catalogues/build", { name: name.trim(), cover, items: picked }), setJob);
+      const j = await waitJob(await api.post<Job>("/api/catalogues/build", { name: name.trim(), cover, items: picked, full: fullList() }), setJob);
       setResult(j.result);
       toast(`"${j.result.name}" is built and saved.`);
       load();
@@ -90,7 +101,7 @@ export function CustomCatalogues() {
   };
   const startFrom = (c: Saved) => {
     const ok = c.items.filter((id) => byId[id]);
-    setPicked(ok); setName(`${c.name} (copy)`); setCover({ ...data.defaults, ...Object.fromEntries(Object.entries(c.cover || {}).filter(([, v]) => v)) } as Cover);
+    setPicked(ok); setName(`${c.name} (copy)`); setFull(new Set((c.full || []).filter((id) => byId[id]))); setCover({ ...data.defaults, ...Object.fromEntries(Object.entries(c.cover || {}).filter(([, v]) => v)) } as Cover);
     setPrev(null); setResult(null); setJob(null);
     if (ok.length < c.items.length) toast(`${c.items.length - ok.length} of its datasheets aren't approved any more and were left out.`, true);
     builder.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -135,7 +146,8 @@ export function CustomCatalogues() {
                     </td>
                     <td data-label="Created by">{c.created_by?.name}</td>
                     <td data-label="Created" className="db-date"><When iso={c.created_at} /></td>
-                    <td data-label="Contents" className="db-date">{c.product_count} datasheets · {c.page_count} pages</td>
+                    <td data-label="Contents" className="db-date">{c.product_count} datasheets · {c.page_count} pages
+                      {(c.full || []).length > 0 && <div className="small muted">{c.full.length} with all their pages</div>}</td>
                     <td className="db-dl cc-actions">
                       {c.exists ? <a className="btn sm primary" href={dlUrl(c)} title={c.file_name}><Download size={13} />PDF</a>
                         : <span className="db-missing">PDF missing: rebuild it</span>}
@@ -174,6 +186,7 @@ export function CustomCatalogues() {
                   <span className="grow">
                     {c.variant && <span className="db-indent">└</span>}{c.name}
                     <span className="small muted"> · {c.variant ? `variant of ${c.parent_name}` : c.category}</span>
+                    {c.full_pages > 1 && <span className="small muted" title="Its datasheet has additional pages"> · {c.full_pages} pages</span>}
                     {c.newer && <span className="small cc-newer" title={`${c.status}: the last approved version goes in the catalogue`}> · last approved version</span>}
                   </span>
                 </label>
@@ -184,7 +197,10 @@ export function CustomCatalogues() {
           <div className="cc-pane">
             <div className="cc-pane-head"><b>In this catalogue</b><span className="small muted">{picked.length}</span>
               {picked.length > 0 && <button className="linkbtn small" onClick={() => { setPicked([]); changed(); }}>Clear</button>}</div>
-            <div className="small muted cc-hint">Drag to reorder, or use the arrows. Page 1 is the cover, then the index.</div>
+            <div className="small muted cc-hint">Drag to reorder, or use the arrows. Page 1 is the cover, then the index.
+              {extraIds.length > 0 && <> Datasheets with additional pages: choose <b>1 page</b> or <b>All</b> for each, or set{" "}
+                <button className="linkbtn small" onClick={() => setEvery(false)}>all to 1 page</button> /{" "}
+                <button className="linkbtn small" onClick={() => setEvery(true)}>all to all pages</button>.</>}</div>
             <ol className="cc-order">
               {!picked.length && <li className="small muted cc-empty">Nothing chosen yet: tick datasheets on the left.</li>}
               {picked.map((id, i) => {
@@ -197,6 +213,12 @@ export function CustomCatalogues() {
                     <GripVertical size={15} className="cc-grip" />
                     <span className="cc-pg">p.{String(pageOf[id]).padStart(2, "0")}</span>
                     <span className="grow cc-name">{c ? c.name : id}<span className="small muted"> · {c?.variant ? `variant of ${c.parent_name}` : c?.category}</span></span>
+                    {(c?.full_pages || 0) > 1 && (
+                      <span className="cc-pages" title="This datasheet has additional pages (drawings, views…): put in page 1 only, or all its pages">
+                        <button className={!full.has(id) ? "on" : ""} onClick={() => setAll(id, false)}>1 page</button>
+                        <button className={full.has(id) ? "on" : ""} onClick={() => setAll(id, true)}>All {c!.full_pages}</button>
+                      </span>
+                    )}
                     <button className="iconbtn" title="Move up" disabled={i === 0} onClick={() => move(i, i - 1)}><ArrowUp size={14} /></button>
                     <button className="iconbtn" title="Move down" disabled={i === picked.length - 1} onClick={() => move(i, i + 1)}><ArrowDown size={14} /></button>
                     <button className="iconbtn" title="Remove" onClick={() => toggle(id)}><X size={14} /></button>
