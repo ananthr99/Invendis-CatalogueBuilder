@@ -71,9 +71,15 @@ WRAP_AT = 0.985          # wrap a little early: the browser's text can be a touc
 
 @lru_cache(maxsize=1)
 def _font():
+    """The page's table font, to measure text (10 x 11px, for precision). Should this Pillow not open WOFF2 fonts:
+    its own font, which is wider than Roboto Condensed, so rows come out a little taller than needed, never cut."""
     from PIL import ImageFont
     from .sources import ROOT
-    return ImageFont.truetype(str(ROOT / "assets" / "fonts" / "RobotoCondensed.woff2"), 110)   # 10 x 11px
+    try:
+        return ImageFont.truetype(str(ROOT / "assets" / "fonts" / "RobotoCondensed.woff2"), 110)
+    except OSError as e:
+        print(f"extra_pages: can't open RobotoCondensed.woff2 ({e}); measuring table rows with a wider font")
+        return ImageFont.load_default(110)
 
 
 def _text_w(s: str) -> float:

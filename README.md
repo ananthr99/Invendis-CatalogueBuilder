@@ -139,7 +139,7 @@ flowchart TD
     C -->|"values agree"| D["Merged record"]
     C -->|"values differ"| X["⚠️ Source difference<br/>editor picks which one"]
     X --> D
-    D --> E["Editor<br/>(11 steps, autosaved as a draft)"]
+    D --> E["Editor<br/>(12 steps, autosaved as a draft)"]
     E --> F["render.py<br/>record → HTML (Jinja template)"]
     F --> G["pdf_worker.py<br/>Chromium prints the HTML to A4 PDF"]
     G --> H{"Fits on one page?"}
@@ -165,6 +165,9 @@ output/<NAME>/
 ├─ <NAME>_Datasheet.pdf          ← the download: no page number
 ├─ <NAME>_Datasheet.docx         ← editable Word version
 ├─ <NAME>_Datasheet.html         ← the HTML the PDF was printed from: catalogues print it again with "Page NN"
+├─ <NAME>_Datasheet_Full.pdf     ← only with additional pages (§2.6): page 1 + the additional pages
+├─ <NAME>_Datasheet_Full.docx    ←   … and its Word version
+├─ <NAME>_Datasheet_Full.html    ←   … and the HTML it was printed from (catalogues with "all pages")
 └─ variants/                      ← variant datasheets of this product (never in the Master Catalogue)
    └─ <PART>/<PART>_Datasheet.pdf + .docx + .html     e.g. variants/RTS04-1/RTS04-1_Datasheet.pdf
 ```
@@ -246,6 +249,10 @@ flowchart LR
   from its approved HTML with "Page NN" in its header bar. The index's "p.NN" are the same numbers and link to the
   pages. A datasheet without that HTML (files made outside the app) goes in as it is, without a page number, and
   the build says so. Printing takes about 1 s per datasheet.
+- **Datasheets with additional pages** ([§2.6](#26-additional-pages)) go in with their first page only, or with all
+  their pages: the Master Catalogue has one setting for all its products (_Pages of each product_), a custom
+  catalogue a choice per datasheet. With all pages, each of its pages gets its catalogue page number, and the pages
+  after it and the index move on accordingly.
 - **Master Catalogue** (_Catalogues → Master Catalogue_): every approved **main product**; variants are never
   included (the main product's ordering table lists them). Order: categories in the order set on the page, then
   each product's **Position** (Header step), then name. The PDF is saved beside the output folder; the last build
@@ -350,6 +357,46 @@ each variant has **Approve & rebuild**; the sidebar and the Variants list tag th
 
 **Batch rebuild** (Settings, after a footer or template change) re-renders approved variants too, exactly as
 approved (approval kept). Variants that need updating are skipped and named: management rebuilds those.
+
+### 2.6 Additional pages
+
+Page 1 is the one-page datasheet, as always. A datasheet can have **additional pages** after it, for what customers
+ask for beyond page 1: technical drawings (top, front, side, back views), 3D renders, more specification tables.
+They are made in the editor's last step, **Additional pages**, as **sections** in the order they should appear:
+
+| Section | What it holds |
+| --- | --- |
+| **Pictures** | A heading (e.g. "Spatial Measurement") and pictures (PNG, JPG), each with a caption ("Top View"), **full width** or **half width**, and optionally its **width** and **height** (e.g. "123.2 mm"), drawn as dimension lines with arrows under it and on its right |
+| **Table** | A heading (e.g. "Interfaces") and Specification / Value rows, edited like Hardware (rows on/off, ↑ ↓, line breaks kept) |
+
+**Nobody arranges pages by hand.** The app lays the sections out on A4 pages by itself (`backend/core/extra_pages.py`),
+in order, a new page when one is full:
+
+- Every page has page 1's **header bar and footer**, and "Page n of N" in the header bar.
+- A picture is never cut across two pages: one that nearly fits is made a little smaller, otherwise it goes on the
+  next page. A heading is never left alone at the bottom of a page; a section that goes on to a new page repeats its
+  heading as "… (continued)".
+- Two half-width pictures sit side by side; a section with a **single half-width picture** sits beside the next such
+  section, each with its heading (e.g. Top View | Front View).
+- **Tables have exactly the size of page 1's tables** (one column wide, the first column a third of it, the same font).
+  Table sections that follow one another fill **two columns**, each going into the shorter one; a long table goes on
+  in the next column or on the next page, never cutting a row. Row heights are worked out from the text with the
+  page's own font (a row is never cut off; the preview warns if anything ever doesn't fit).
+- The pages are worked out before printing, so the preview, the PDF and the Word file have the same pages, and the
+  page count is known for catalogues.
+
+**Two versions.** A datasheet with additional pages has its one-page version (exactly as before) and an all-pages
+version, both built at approval (`<NAME>_Datasheet_Full.pdf / .docx`; page 1 is the same in both, without a page
+number in the one-page version). The preview switches between **1 page** and **All pages (N)**; the PDF and Word
+buttons on the product page and the Dashboard offer **1 page** or **All N pages**. A datasheet without additional pages
+is unchanged in every way.
+
+**Reviews.** _Additional pages_ is a review section of its own (offered only when the datasheet has some): reviewers
+tick it and comment on it, and a change to it asks only the reviewers who checked it to look again. Changes are
+described in words in What changed, the review emails, History and the audit log, e.g. "Top View · Topview · picture
+replaced: a.png -> b.png", "Interfaces · LAN: 4 x 10/100 -> 4 x 10/100/1000". **Variants** use their main product's
+additional pages unless they change them (then they have their own). Pictures uploaded here are saved as
+`data/images/uploads/<id>_page-<time>.<ext>` and aren't offered as product photos.
 
 ---
 
@@ -860,7 +907,7 @@ flowchart TD
   hide them (remembered). Filters and search show matching variants automatically; **update** marks variants that
   need updating. The progress bar counts main products.
 
-### 5.4 The editor: eleven steps
+### 5.4 The editor: twelve steps
 
 | #   | Step                     | What you do there                                                                                                                                                                    |
 | --- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -875,6 +922,7 @@ flowchart TD
 | 9   | **Compliance**           | CE, FCC, RoHS, WEEE, ISO 9001, Made in India… Ready-made marks, or reset to defaults                                                                                                 |
 | 10  | **Footer**               | Per-product overrides of the shared footer (✎)                                                                                                                                       |
 | 11  | **Page layout**          | Where each section sits on the page, and the text size                                                                                                                               |
+| 12  | **Additional pages**     | Pages after page 1: pictures sections (drawings, views, dimension lines) and table sections, laid out automatically ([§2.6](#26-additional-pages)) |
 
 - Every table: switch rows on or off, add, delete and **reorder rows with ↑ ↓**.
 - **Product image** (Sources step): pick a picture, or upload one. The **✕** on a picture takes it off the list (not
@@ -919,9 +967,11 @@ Two tabs (`#/master` and `#/master/custom`):
 2. **Logos & output folder** (shows how many approved main-product datasheets go in; the PDF is saved beside the
    folder).
 3. **Cover**: eyebrow, title, year, tagline, company and contact details.
-4. **Index**: heading, category order, and each product's display name and category, with the page it will be on
+4. **Pages of each product**: _First page only_ (the default) or _All pages_ for products with additional pages
+   ([§2.6](#26-additional-pages)).
+5. **Index**: heading, category order, and each product's display name and category, with the page it will be on
    (after **Save settings**). Folders left out because they aren't approved are listed.
-5. **Preview cover & index**, then **Build Master Catalogue** (background, with progress) and **Download PDF**.
+6. **Preview cover & index**, then **Build Master Catalogue** (background, with progress) and **Download PDF**.
 
 **Custom catalogues**
 
@@ -929,7 +979,9 @@ Two tabs (`#/master` and `#/master/custom`):
    and delete (creator or admin). Notes show when datasheets were approved again since it was built.
 2. **Build a custom catalogue**: on the left the approved datasheets (search, category, **Add all shown**; variants
    under their main product; "last approved version" when a newer one is being worked on); on the right the chosen
-   ones in order with their page numbers (drag, ↑ ↓, ✕, **Clear**).
+   ones in order with their page numbers (drag, ↑ ↓, ✕, **Clear**). A datasheet with additional pages has its own
+   **1 page | All N** switch there (or set them all at once: _all to 1 page_ / _all to all pages_); Saved catalogues,
+   **Rebuild** and **Start from this** keep the choices.
 3. **Catalogue name** (also the download's name) and the cover text: title lines, year, tagline, label, index
    heading.
 4. **Preview cover & index**, then **Build catalogue** (background, with progress); it is saved and listed above.
@@ -949,7 +1001,7 @@ Two tabs (`#/master` and `#/master/custom`):
 
 | What                   | Where in the app                                                                                         |
 | ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| A product's PDF / Word | Product page, **only when approved**. Reopened / waiting products offer the **last approved version**    |
+| A product's PDF / Word | Product page, **only when approved**. Reopened / waiting products offer the **last approved version**. With additional pages: **1 page** or **All N pages** |
 | A variant's PDF / Word | The variant's page, the same way (files in `output/<MAIN>/variants/<PART>/`)                              |
 | The Master Catalogue   | Catalogues → Master Catalogue: **Download PDF** (also on the Dashboard)                                  |
 | A custom catalogue     | Catalogues → Custom catalogues → Saved catalogues: **PDF** (`<name>.pdf`)                                |
@@ -1195,7 +1247,7 @@ Invendis-CatalogueBuilder/
 │  │  ├─ DashboardPage.tsx       the Dashboard (landing page; the only page for viewers)
 │  │  ├─ HistoryPage.tsx         one datasheet's history as review rounds
 │  │  ├─ editor/inherit.ts       variant markers: what a variant changes compared with its main product
-│  │  ├─ editor/sections.tsx     the eleven editor steps
+│  │  ├─ editor/sections.tsx     the editor steps (Additional pages: editor/PagesSection.tsx)
 │  │  ├─ NewProductWizard.tsx    new product wizard
 │  │  ├─ MasterPage.tsx          Catalogues: Master Catalogue tab
 │  │  ├─ CustomCatalogues.tsx    Catalogues: Custom catalogues tab (builder + saved catalogues)
