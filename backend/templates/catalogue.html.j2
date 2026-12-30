@@ -110,10 +110,15 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
 .xh span { display: block; width: 100%; border-bottom: 1.5px solid var(--navy); padding-bottom: 5px; margin-bottom: 4px; line-height: 16px; }
 .xrow { display: flex; gap: 16px; justify-content: center; }
 .xrow.half { justify-content: flex-start; }
+.xcol { width: 369px; }
 .xfig { width: 754px; }
 .xrow.half .xfig { width: 369px; }
 .xframe { border: 1px solid var(--line); border-radius: 4px; padding: 8px; display: flex; align-items: center; justify-content: center; background: #fff; }
 .xframe img { display: block; }
+.xpic { display: flex; flex-direction: column; }
+.xpic > div { display: flex; }
+.xdim { display: block; overflow: visible; color: #333; }
+.xdim text { font-family: "Roboto", Arial, sans-serif; font-size: 11px; fill: #333; }
 .xcap { height: 20px; padding-top: 5px; line-height: 15px; font-size: 11px; font-weight: 700; color: var(--navy); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
@@ -131,6 +136,19 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
       <div class="p"{% if pages > 1 and not page_number %} data-cat="{{ r.category_plural }}"{% endif %}>{{ r.category_plural }}{% if page_number %}<span>|</span>Page {{ '%02d' % (r.order|int) }}{% elif pages > 1 %}<span>|</span>Page {{ pno }} of {{ pages }}{% endif %}</div>
     </div>
   </div>
+{% endmacro %}
+{# a picture of the additional pages, with its dimension lines (core/extra_pages.py: DIM_W / DIM_H) #}
+{% macro pic(c) %}
+<div class="xpic"><div><img src="{{ c.src }}" alt="{{ c.caption }}" style="width:{{ c.w }}px;height:{{ c.h }}px">
+{%- if c.dim_h %}<svg class="xdim" width="26" height="{{ c.h }}" viewBox="0 0 26 {{ c.h }}" aria-label="height {{ c.dim_h }}">
+<g stroke="currentColor" stroke-width="1"><line x1="1" y1="0.5" x2="11" y2="0.5"/><line x1="1" y1="{{ c.h - 0.5 }}" x2="11" y2="{{ c.h - 0.5 }}"/><line x1="6" y1="1" x2="6" y2="{{ c.h - 1 }}"/></g>
+<path d="M6 1 l-3 6 h6 z M6 {{ c.h - 1 }} l-3 -6 h6 z" fill="currentColor"/>
+<text x="20" y="{{ c.h / 2 }}" text-anchor="middle" dominant-baseline="middle" transform="rotate(-90 20 {{ c.h / 2 }})">{{ c.dim_h }}</text></svg>{% endif %}</div>
+{%- if c.dim_w %}<svg class="xdim" width="{{ c.w }}" height="24" viewBox="0 0 {{ c.w }} 24" aria-label="width {{ c.dim_w }}">
+<g stroke="currentColor" stroke-width="1"><line x1="0.5" y1="1" x2="0.5" y2="11"/><line x1="{{ c.w - 0.5 }}" y1="1" x2="{{ c.w - 0.5 }}" y2="11"/><line x1="1" y1="6" x2="{{ c.w - 1 }}" y2="6"/></g>
+<path d="M1 6 l6 -3 v6 z M{{ c.w - 1 }} 6 l-6 -3 v6 z" fill="currentColor"/>
+<text x="{{ c.w / 2 }}" y="20" text-anchor="middle">{{ c.dim_w }}</text></svg>{% endif %}
+</div>
 {% endmacro %}
 {% macro foot() %}
   <div class="foot">
@@ -196,9 +214,15 @@ table { width: 100%; border-collapse: collapse; font-family: "Roboto Condensed",
   <div class="xbody">
   {% for b in pg %}{% if b.type == 'heading' %}
     <div class="xh" style="margin-top:{{ b.gap }}px"><span>{{ b.text }}</span></div>
-  {% else %}{% set mh = b.cells|map(attribute='h')|max %}
+  {% elif b.type == 'pair' %}{% set head = b.titles|select|list %}
+    <div class="xrow half" style="margin-top:{{ b.gap }}px">{% for c in b.cells %}
+      <div class="xcol">{% if head %}<div class="xh"><span>{{ b.titles[loop.index0] }}{% if not b.titles[loop.index0] %}&nbsp;{% endif %}</span></div>{% endif %}
+      <div class="xfig"><div class="xframe" style="height:{{ b.inner + 18 }}px">{{ pic(c) }}</div>
+      <div class="xcap">{{ c.caption }}</div></div></div>{% endfor %}
+    </div>
+  {% else %}
     <div class="xrow{{ ' half' if b.cells[0].half }}" style="margin-top:{{ b.gap }}px">{% for c in b.cells %}
-      <div class="xfig"><div class="xframe" style="height:{{ mh + 18 }}px"><img src="{{ c.src }}" alt="{{ c.caption }}" style="width:{{ c.w }}px;height:{{ c.h }}px"></div>
+      <div class="xfig"><div class="xframe" style="height:{{ b.inner + 18 }}px">{{ pic(c) }}</div>
       <div class="xcap">{{ c.caption }}</div></div>{% endfor %}
     </div>
   {% endif %}{% endfor %}

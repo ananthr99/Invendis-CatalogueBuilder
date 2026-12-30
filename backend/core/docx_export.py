@@ -16,7 +16,7 @@ from . import compliance, extra_pages
 from .footer import company_ctx, effective_footer
 from .icons import icon_png, is_logo
 from .render import FILE_WORD, FULL_SUFFIX, OLD_FILE_WORD, layout, safe_name
-from .sources import prepared_image
+from .sources import ROOT, prepared_image
 
 PAGE_W = 186  # usable width in mm (A4 210 - 2 x 12)
 
@@ -148,6 +148,23 @@ def _extra_pages(doc, r, cfg, pages, total):
             cells = b["cells"]
             if b.get("gap"):
                 _para(doc, size=4)
+            if b["type"] == "pair":             # two small sections side by side, each with its heading
+                t = doc.add_table(rows=1, cols=2)
+                _borders(t, inside_h=False)
+                _cell_margins(t, 0, 40, 40, 40)
+                _widths(t, [PAGE_W / 2] * 2)
+                for c, cell, title in zip(t.rows[0].cells, cells, b["titles"]):
+                    c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.TOP
+                    if any(b["titles"]):
+                        hp = _para(c, first=True, space_after=3)
+                        _run(hp, (title or " ").upper(), 10, True, navy)
+                        _bottom_rule(hp, navy)
+                    ip = _para(c, first=not any(b["titles"]), align=WD_ALIGN_PARAGRAPH.CENTER, space_after=2)
+                    png, w, h = _dimensioned_png(cell)
+                    ip.add_run().add_picture(io.BytesIO(png), width=Mm(w * PX_MM), height=Mm(h * PX_MM))
+                    if cell["caption"]:
+                        _para(c, cell["caption"], 8, True, navy, align=WD_ALIGN_PARAGRAPH.CENTER)
+                continue
             half = cells[0]["half"]
             t = doc.add_table(rows=1, cols=2 if half else 1)
             _borders(t, inside_h=False)
@@ -156,10 +173,49 @@ def _extra_pages(doc, r, cfg, pages, total):
             for c, cell in zip(t.rows[0].cells, cells):
                 c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.BOTTOM
                 ip = _para(c, first=True, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=2)
-                png = prepared_image(cell["image"], "PNG")      # Word doesn't take WebP (what the PDF page uses)
-                ip.add_run().add_picture(io.BytesIO(png), width=Mm(cell["w"] * PX_MM), height=Mm(cell["h"] * PX_MM))
+                png, w, h = _dimensioned_png(cell)            # Word doesn't take WebP (what the PDF page uses)
+                ip.add_run().add_picture(io.BytesIO(png), width=Mm(w * PX_MM), height=Mm(h * PX_MM))
                 if cell["caption"]:
                     _para(c, cell["caption"], 8, True, navy, align=WD_ALIGN_PARAGRAPH.CENTER)
+
+
+def _dimensioned_png(cell, k=3):
+    """(png, width, height in page pixels) of a picture of the additional pages: with its dimension lines (as the PDF
+    draws them: a width under it, a height on its right), drawn k times finer than the page's pixels."""
+    from PIL import Image, ImageDraw, ImageFont
+    img = Image.open(io.BytesIO(prepared_image(cell["image"], "PNG"))).convert("RGB")
+    if not (cell.get("dim_w") or cell.get("dim_h")):
+        return prepared_image(cell["image"], "PNG"), cell["w"], cell["h"]
+    w, h = cell["w"], cell["h"]
+    W, H = w + (extra_pages.DIM_W if cell.get("dim_h") else 0), h + (extra_pages.DIM_H if cell.get("dim_w") else 0)
+    out = Image.new("RGB", (W * k, H * k), "white")
+    out.paste(img.resize((w * k, h * k), Image.LANCZOS), (0, 0))
+    d, ink = ImageDraw.Draw(out), (51, 51, 51)
+    try:
+        font = ImageFont.truetype(str(ROOT / "assets" / "fonts" / "Roboto.woff2"), 11 * k)
+    except OSError:
+        font = ImageFont.load_default(11 * k)
+    if cell.get("dim_w"):                       # under the picture: |<---- 123.2 mm ---->|
+        y = h + 6
+        d.line([(0, (h + 1) * k), (0, (h + 11) * k)], ink, k); d.line([((w - 1) * k, (h + 1) * k), ((w - 1) * k, (h + 11) * k)], ink, k)
+        d.line([(k, y * k), ((w - 1) * k, y * k)], ink, k)
+        d.polygon([(k, y * k), (7 * k, (y - 3) * k), (7 * k, (y + 3) * k)], ink)
+        d.polygon([((w - 1) * k, y * k), ((w - 7) * k, (y - 3) * k), ((w - 7) * k, (y + 3) * k)], ink)
+        d.text((w / 2 * k, (h + 20) * k), cell["dim_w"], ink, font, anchor="ms")
+    if cell.get("dim_h"):                       # on the right, the label turned sideways
+        x = w + 6
+        d.line([((w + 1) * k, 0), ((w + 11) * k, 0)], ink, k); d.line([((w + 1) * k, (h - 1) * k), ((w + 11) * k, (h - 1) * k)], ink, k)
+        d.line([(x * k, k), (x * k, (h - 1) * k)], ink, k)
+        d.polygon([(x * k, k), ((x - 3) * k, 7 * k), ((x + 3) * k, 7 * k)], ink)
+        d.polygon([(x * k, (h - 1) * k), ((x - 3) * k, (h - 7) * k), ((x + 3) * k, (h - 7) * k)], ink)
+        tw = int(d.textlength(cell["dim_h"], font)) + 4 * k
+        lab = Image.new("RGB", (tw, 16 * k), "white")
+        ImageDraw.Draw(lab).text((tw / 2, 8 * k), cell["dim_h"], ink, font, anchor="mm")
+        lab = lab.rotate(90, expand=True)
+        out.paste(lab, ((w + 20) * k - lab.width // 2, (h * k - lab.height) // 2))
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return buf.getvalue(), W, H
 
 
 def build_docx(r, cfg, out_dir, fit=None, page_number=False, full=False):

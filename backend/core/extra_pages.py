@@ -3,7 +3,11 @@
 The record holds sections, shown in order after page 1:
 
     "extra_sections": [{"id": "s1", "kind": "pictures", "title": "Spatial Measurement",
-                        "items": [{"image": "<path>", "caption": "Top View", "size": "full" | "half"}, ...]}]
+                        "items": [{"image": "<path>", "caption": "Top View", "size": "full" | "half",
+                                   "dim_w": "123.2 mm", "dim_h": "120.6 mm"}, ...]}]
+
+dim_w / dim_h (optional): a dimension line with arrows under the picture (its width) / on its right (its height),
+labelled with the text given, as on a technical drawing. Empty: no line.
 
 Only "pictures" sections exist for now; other kinds can be added later (each kind lays itself out in blocks).
 
@@ -11,6 +15,9 @@ Nobody arranges pages by hand. paginate() places the sections onto A4 pages the 
 page 1: in order, a new page when one is full. A picture is never cut across pages: one that nearly fits is made a
 little smaller, otherwise it moves to the next page (its section's heading is repeated there, "(continued)"). A
 heading is never left alone at the bottom of a page. Two half-width pictures in a row sit side by side.
+A section with a single half-width picture doesn't leave the other half of its row empty: it sits beside the next
+section that also has a single half-width picture, each with its heading (e.g. "Top View | Front View", then
+"Side View" with its two pictures); the other sections keep their order.
 
 The layout is worked out here, from each picture's size, not by the browser, so the preview, the PDF and the Word file
 have the same pages and the number of pages is known before anything is printed (page numbers, catalogue index).
@@ -29,6 +36,8 @@ ROW_GAP = 14            # space between rows of pictures
 FRAME = 18              # a picture's frame: 8px padding + 1px border, each side
 CAP_H = 20              # the caption under a picture (one line)
 HALF_GAP = 16           # between two half-width pictures
+DIM_H = 24              # a width dimension under a picture: the line, then its label
+DIM_W = 26              # a height dimension on a picture's right: the line, then its label (turned sideways)
 SHRINK_TO = 0.7         # a picture is made at most this much smaller to stay on the page
 MIN_IMG_H = 120         # ... and never smaller than this
 
@@ -80,13 +89,25 @@ def has_extra(r: dict) -> bool:
     return bool(sections(r))
 
 
-def _fit(path: str, box_w: int) -> tuple[int, int]:
-    """The picture's size in its slot: as wide as the slot, at most MAX_IMG_H tall, never stretched."""
+def _dims(it: dict) -> tuple[str, str]:
+    return (it.get("dim_w") or "").strip(), (it.get("dim_h") or "").strip()
+
+
+def _fit(path: str, box_w: int, dim_w: str = "", dim_h: str = "") -> tuple[int, int]:
+    """The picture's size in its slot: as wide as the slot (less a height dimension on its right), at most MAX_IMG_H
+    tall (less a width dimension under it), never stretched."""
     w, h = image_size(path)
+    box_w -= DIM_W if dim_h else 0
+    max_h = MAX_IMG_H - (DIM_H if dim_w else 0)
     dw, dh = box_w, box_w * h / w
-    if dh > MAX_IMG_H:
-        dw, dh = MAX_IMG_H * w / h, MAX_IMG_H
+    if dh > max_h:
+        dw, dh = max_h * w / h, max_h
     return round(dw), round(dh)
+
+
+def _inner(cells: list) -> int:
+    """The tallest picture of a row with its width dimension: the height inside the frames."""
+    return max(c["h"] + (DIM_H if c["dim_w"] else 0) for c in cells)
 
 
 def _rows(items: list) -> list:
@@ -111,31 +132,63 @@ def _row_block(row: list) -> dict:
     half = len(row) == 2 or row[0].get("size") == "half"
     cells = []
     for it in row:
-        w, h = _fit(it["image"], HALF_W if half else FULL_W)
+        dw, dh = _dims(it)
+        w, h = _fit(it["image"], HALF_W if half else FULL_W, dw, dh)
         cells.append({"image": it["image"], "caption": (it.get("caption") or "").strip(), "w": w, "h": h,
-                      "half": half})
-    return {"type": "row", "cells": cells}
+                      "half": half, "dim_w": dw, "dim_h": dh})
+    return {"type": "row", "cells": cells, "inner": _inner(cells)}
+
+
+def _head(block: dict) -> int:
+    """A pair of small sections has its two headings inside the row."""
+    return HEAD_H if block["type"] == "pair" and any(block.get("titles") or []) else 0
 
 
 def _row_h(block: dict) -> int:
-    return max(c["h"] for c in block["cells"]) + FRAME + CAP_H
+    return _head(block) + block["inner"] + FRAME + CAP_H
+
+
+def _small(s: dict) -> bool:
+    """A section with a single half-width picture: it can share its row with another one."""
+    return len(s["items"]) == 1 and s["items"][0].get("size") == "half"
+
+
+def _units(secs: list) -> list:
+    """The sections in order, a small section paired with the next small one (pulled up beside it):
+    [("section", s) | ("pair", s1, s2)]."""
+    out, used = [], set()
+    for i, s in enumerate(secs):
+        if i in used:
+            continue
+        if _small(s):
+            j = next((k for k in range(i + 1, len(secs)) if k not in used and _small(secs[k])), None)
+            if j is not None:
+                used.add(j)
+                out.append(("pair", s, secs[j]))
+                continue
+        out.append(("section", s))
+    return out
 
 
 def _shrunk(block: dict, room: int):
     """The row made smaller to fit `room`, or None when that would shrink it too much."""
     img_h = max(c["h"] for c in block["cells"])
-    target = room - FRAME - CAP_H
+    # room for the pictures, less a width dimension and the headings of a pair
+    target = room - FRAME - CAP_H - (block["inner"] - img_h) - _head(block)
     if target >= img_h:
         return block
     if target < max(MIN_IMG_H, img_h * SHRINK_TO):
         return None
     f = target / img_h
-    return {**block, "cells": [{**c, "w": int(c["w"] * f), "h": int(c["h"] * f)} for c in block["cells"]]}
+    cells = [{**c, "w": int(c["w"] * f), "h": int(c["h"] * f)} for c in block["cells"]]
+    return {**block, "cells": cells, "inner": _inner(cells)}
 
 
 def paginate(r: dict) -> list:
-    """The additional pages: [[block, ...], ...], a block being {"type": "heading", "text"} or
-    {"type": "row", "cells": [{"image", "caption", "w", "h", "half"}]}. [] when there is nothing to add."""
+    """The additional pages: [[block, ...], ...], a block being {"type": "heading", "text"},
+    {"type": "row", "cells": [{"image", "caption", "w", "h", "half", "dim_w", "dim_h"}], "inner"} or
+    {"type": "pair", "titles": [two headings], "cells": [two half-width pictures], "inner"}: two small sections side by
+    side. [] when there is nothing to add."""
     pages, page, used = [], [], 0
 
     def new_page():
@@ -144,7 +197,20 @@ def paginate(r: dict) -> list:
             pages.append(page)
         page, used = [], 0
 
-    for s in sections(r):
+    for unit in _units(sections(r)):
+        if unit[0] == "pair":                    # two small sections side by side, their headings in the row
+            block = {**_row_block([unit[1]["items"][0], unit[2]["items"][0]]), "type": "pair",
+                     "titles": [(unit[1].get("title") or "").strip(), (unit[2].get("title") or "").strip()]}
+            gap = SEC_GAP if page else 0
+            fitted = _shrunk(block, BODY_H - used - gap) if BODY_H - used - gap > 0 else None
+            if fitted is None:
+                if page:
+                    new_page()
+                gap, fitted = 0, _shrunk(block, BODY_H) or block
+            page.append({**fitted, "gap": gap})
+            used = _used(page)
+            continue
+        s = unit[1]
         title = (s.get("title") or "").strip()
         rows = [_row_block(x) for x in _rows(s["items"])]
         first = True
