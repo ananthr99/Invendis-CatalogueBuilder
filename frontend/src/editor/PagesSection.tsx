@@ -6,7 +6,8 @@ import { api, baseName, fileUrl } from "../api";
 import { Alert, Card, Drop, Field, Seg, useUI } from "../ui";
 import { Mark, SecProps } from "./sections";
 
-export type PicItem = { image: string; caption: string; size: "full" | "half" };
+// dim_w / dim_h (optional): a dimension line under the picture (width) / on its right (height), labelled with this text
+export type PicItem = { image: string; caption: string; size: "full" | "half"; dim_w?: string; dim_h?: string };
 export type ExtraSection = { id: string; kind: "pictures"; title: string; items: PicItem[] };
 
 const move = <T,>(list: T[], i: number, d: number): T[] => {
@@ -50,7 +51,7 @@ export function PagesSection({ rec, set, pid, base, baseName: mainName }: SecPro
       <Card title={<>Additional pages<Mark f="extra_sections" rec={rec} set={set} base={base} baseName={mainName} /></>}
         sub="Pages after the one-page datasheet: drawings, front / back / top views, 3D renders. Page 1 stays as it is.">
         <div className="small muted">
-          Add a section, give it a heading (e.g. "Spatial Measurement") and add pictures with a caption ("Top View"). The pages
+          Add a section, give it a heading (e.g. "Spatial Measurement") and add pictures with a caption ("Top View"). Optionally give a picture its width and height (e.g. "123.2 mm"): dimension lines with arrows are drawn under it and on its right. The pages
           are laid out automatically, like the tables on page 1: in order, a new page when one is full; a picture is never
           cut across two pages. Two <b>half width</b> pictures sit side by side. Every page gets the header, the footer and a
           page number. The datasheet is then available both as the single page and with all its pages. Switch the preview
@@ -80,6 +81,11 @@ export function PagesSection({ rec, set, pid, base, baseName: mainName }: SecPro
                     <div className="xp-fields">
                       <input value={it.caption} placeholder="Caption, e.g. Top View" onChange={(e) => patchItem(i, j, { caption: e.target.value })} />
                       <Seg value={it.size} options={[["full", "Full width"], ["half", "Half width"]]} onChange={(v) => patchItem(i, j, { size: v })} />
+                      <div className="xp-dims" title="Optional: a dimension line with this label is drawn under the picture (width) and on its right (height)">
+                        <label>↔ Width<input value={it.dim_w || ""} placeholder="e.g. 123.2 mm" onChange={(e) => patchItem(i, j, { dim_w: e.target.value })} /></label>
+                        <label>↕ Height<input value={it.dim_h || ""} placeholder="e.g. 120.6 mm" onChange={(e) => patchItem(i, j, { dim_h: e.target.value })} /></label>
+                        <span className="small muted">optional dimension lines</span>
+                      </div>
                     </div>
                     <div className="xp-btns">
                       <button className="iconbtn" disabled={j === 0} onClick={() => patch(i, { items: move(s.items, j, -1) })} title="Move up"><ArrowUp size={14} /></button>

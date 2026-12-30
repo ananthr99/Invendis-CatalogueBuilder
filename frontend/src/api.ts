@@ -34,6 +34,12 @@ export const SECTIONS: [string, string][] = [
   ["pages", "Additional pages"],
 ];
 export const REVIEW_SECTIONS = SECTIONS.filter(([k]) => k !== "sources");
+/** The sections a reviewer can check or comment on for this datasheet: a variant has no ordering section, and
+ *  "Additional pages" only when it has some (a pictures section with a picture). */
+export const reviewSections = (variant?: boolean, rec?: Rec | null) => {
+  const pages = (rec?.extra_sections || []).some((s: any) => s?.items?.length);
+  return REVIEW_SECTIONS.filter(([k]) => !(variant && k === "ordering") && (k !== "pages" || pages));
+};
 export const sectionLabel = (k: string) =>
   SECTIONS.find(([s]) => s === k)?.[1] || k;
 

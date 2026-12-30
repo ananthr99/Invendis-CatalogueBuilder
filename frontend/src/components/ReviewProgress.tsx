@@ -1,7 +1,7 @@
 // Two-stage review: where a request stands (each picked reviewer's answer, then management), and the
 // section tick-list a reviewer fills in when approving.
 import { Check, Clock, MessageSquareWarning } from "lucide-react";
-import { fmtWhen, REVIEW_SECTIONS, ReviewInfo, sectionLabel } from "../api";
+import { fmtWhen, Rec, ReviewInfo, reviewSections, sectionLabel } from "../api";
 import { nameOf } from "./ReviewerPicker";
 
 /** "2 of 3 reviewers approved" / "Ready for final approval" / "" for an older request. */
@@ -66,8 +66,10 @@ export function ReviewProgress({ rv }: { rv: ReviewInfo }) {
 }
 
 /** The sections a reviewer checked (at least one), as toggle chips. */
-export function SectionChecks({ value, onChange, variant }: { value: string[]; onChange: (v: string[]) => void; variant?: boolean }) {
-  const list = REVIEW_SECTIONS.filter(([k]) => !(variant && k === "ordering"));
+export function SectionChecks({ value, onChange, variant, rec }: {
+  value: string[]; onChange: (v: string[]) => void; variant?: boolean; rec?: Rec | null;
+}) {
+  const list = reviewSections(variant, rec);
   const all = value.length === list.length;
   return (
     <div className="stack" style={{ gap: 6 }}>

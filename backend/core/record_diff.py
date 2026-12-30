@@ -15,7 +15,7 @@ LABELS = {
     "software": "Software table", "management": "Management Function table", "ordering": "Ordering table", "ordering_mode": "Ordering table / image",
     "ordering_image": "Ordering image", "physical": "Physical table", "use_cases": "Use cases",
     "ip_rating": "IP rating", "compliance": "Compliance marks", "footer": "Footer", "placement": "Section placement",
-    "density": "Text size",
+    "density": "Text size", "extra_sections": "Additional pages",
 }
 KV_TABLES = {"hardware", "software", "management", "physical"}     # rows of {"key", "value", "show"}
 
@@ -106,7 +106,93 @@ def _ordering(b, a):
     return out
 
 
+def _file(p) -> str:
+    return str(p or "").replace("\\", "/").rsplit("/", 1)[-1]
+
+
+PIC_FIELDS = (("caption", "caption"), ("size", "size"), ("dim_w", "width dimension"), ("dim_h", "height dimension"))
+
+
+def _pic_text(it: dict) -> str:
+    """A picture in words: "Top View (rd44-top.png, half width, 123.2 mm x 120.6 mm)"."""
+    bits = [_file(it.get("image")), "half width" if it.get("size") == "half" else "full width"]
+    dims = " x ".join(x for x in ((it.get("dim_w") or "").strip(), (it.get("dim_h") or "").strip()) if x)
+    if dims:
+        bits.append(dims)
+    return f"{(it.get('caption') or '').strip() or 'no caption'} ({', '.join(bits)})"
+
+
+def _pic_value(f, v) -> str:
+    if f == "size":
+        return "half width" if v == "half" else "full width"
+    return _t(v).strip()
+
+
+def _extra_sections(b, a):
+    """The additional pages: sections matched by id, their pictures by file (a re-uploaded picture is a new file:
+    removed + added). "Spatial Measurement · picture added: Top View (...)", "· Top View · width dimension: ..."."""
+    out = []
+    b = [s for s in (b or []) if isinstance(s, dict)]
+    a = [s for s in (a or []) if isinstance(s, dict)]
+    bi = {s.get("id") or f"#{i}": s for i, s in enumerate(b)}
+    ai = {s.get("id") or f"#{i}": s for i, s in enumerate(a)}
+    title = lambda s: (s.get("title") or "").strip() or "Untitled section"
+    for k in list(bi) + [k for k in ai if k not in bi]:
+        sb, sa = bi.get(k), ai.get(k)
+        if sb is None:
+            out.append({"what": f"section added: {title(sa)}", "before": None,
+                        "after": "; ".join(_pic_text(it) for it in sa.get("items") or []) or "no pictures yet"})
+            continue
+        if sa is None:
+            out.append({"what": f"section removed: {title(sb)}",
+                        "before": "; ".join(_pic_text(it) for it in sb.get("items") or []) or "no pictures", "after": None})
+            continue
+        name = title(sa)
+        if (sb.get("title") or "").strip() != (sa.get("title") or "").strip():
+            out.append({"what": f"{name} · heading", "before": (sb.get("title") or "").strip() or None,
+                        "after": (sa.get("title") or "").strip() or None})
+        pb = _keyed([{**it, "_f": _file(it.get("image"))} for it in sb.get("items") or []], "_f")
+        pa = _keyed([{**it, "_f": _file(it.get("image"))} for it in sa.get("items") or []], "_f")
+        before_n = len(out)
+        # a picture removed and one added with the same caption: that picture was replaced (a new upload)
+        gone = {f: (x.get("caption") or "").strip().lower() for f, x in pb.items() if f not in pa}
+        new = {f: (y.get("caption") or "").strip().lower() for f, y in pa.items() if f not in pb}
+        replaced = {}                       # new file -> the file it replaced
+        for nf, c in new.items():
+            of = next((f for f, oc in gone.items() if oc == c and c and f not in replaced.values()), None)
+            if of:
+                replaced[nf] = of
+        for f in list(pb) + [f for f in pa if f not in pb]:
+            if f in replaced.values():
+                continue                    # said with its replacement
+            x, y = pb.get(replaced.get(f, f)), pa.get(f)
+            if x is None:
+                out.append({"what": f"{name} · picture added", "before": None, "after": _pic_text(y)})
+            elif y is None:
+                out.append({"what": f"{name} · picture removed", "before": _pic_text(x), "after": None})
+            else:
+                cap = (y.get("caption") or "").strip() or f
+                if f in replaced:
+                    out.append({"what": f"{name} · {cap} · picture replaced", "before": replaced[f], "after": f})
+                for key, label in PIC_FIELDS:
+                    vb, va = _pic_value(key, x.get(key)), _pic_value(key, y.get(key))
+                    if vb != va:
+                        out.append({"what": f"{name} · {cap} · {label}", "before": vb or None, "after": va or None})
+        order_b, order_a = [f for f in pb if f in pa], [f for f in pa if f in pb]
+        if len(out) == before_n and order_b != order_a:
+            cap = lambda d, f: (d[f].get("caption") or "").strip() or f
+            out.append({"what": f"{name} · picture order", "before": ", ".join(cap(pb, f) for f in order_b),
+                        "after": ", ".join(cap(pa, f) for f in order_a)})
+    kept_b, kept_a = [k for k in bi if k in ai], [k for k in ai if k in bi]
+    if kept_b != kept_a:
+        out.append({"what": "section order", "before": ", ".join(title(bi[k]) for k in kept_b),
+                    "after": ", ".join(title(ai[k]) for k in kept_a)})
+    return out
+
+
 def _field(f, b, a):
+    if f == "extra_sections":
+        return _extra_sections(b, a)
     if f in KV_TABLES:
         return _kv_table(b, a)
     if f == "tiles":

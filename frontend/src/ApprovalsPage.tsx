@@ -25,8 +25,8 @@ import {
   Job,
   waitJob,
   Rec,
-  REVIEW_SECTIONS,
   ReviewInfo,
+  reviewSections,
   sectionLabel,
   Status,
 } from "./api";
@@ -271,10 +271,10 @@ type Opened = {
 };
 
 /** Comments for "request changes": a general one and/or one per section. */
-function ChangesForm({ general, setGeneral, comments, setComments, variant }: {
+function ChangesForm({ general, setGeneral, comments, setComments, variant, rec }: {
   general: string; setGeneral: (v: string) => void;
   comments: Record<string, string>; setComments: (f: (c: Record<string, string>) => Record<string, string>) => void;
-  variant?: boolean;
+  variant?: boolean; rec?: Rec | null;
 }) {
   return (
     <>
@@ -297,7 +297,7 @@ function ChangesForm({ general, setGeneral, comments, setComments, variant }: {
       <div>
         <div className="small muted" style={{ marginBottom: 6 }}>Comment on a section:</div>
         <div className="chips">
-          {REVIEW_SECTIONS.filter(([k]) => !(k in comments) && !(variant && k === "ordering")).map(([k, l]) => (
+          {reviewSections(variant, rec).filter(([k]) => !(k in comments)).map(([k, l]) => (
             <button key={k} className="chip" onClick={() => setComments((c) => ({ ...c, [k]: "" }))}>
               <Plus size={11} style={{ verticalAlign: -1 }} /> {l}
             </button>
@@ -524,7 +524,7 @@ export function ReviewScreen({
                 ? `Tick what you checked. ${others} other reviewer${others === 1 ? " still has" : "s still have"} to answer; then it goes to management for the final approval.`
                 : "Tick what you checked. You're the last reviewer: once you approve, it goes to management for the final approval."}>
               <div className="stack" style={{ gap: 10 }}>
-                <SectionChecks value={checked} onChange={setChecked} variant={!!data.variant} />
+                <SectionChecks value={checked} onChange={setChecked} variant={!!data.variant} rec={data.record} />
                 <textarea className="textarea" rows={2} value={note} onChange={(e) => setNote(e.target.value)}
                   placeholder="Comment (optional): anything management or the editor should know" />
                 <div>
@@ -590,7 +590,7 @@ export function ReviewScreen({
             >
               <div className="stack" style={{ gap: 10 }}>
                 <ChangesForm general={general} setGeneral={setGeneral} comments={comments} setComments={setComments}
-                  variant={!!data.variant} />
+                  variant={!!data.variant} rec={data.record} />
                 <div>
                   <button className="btn danger" disabled={!filled || !!busy} onClick={sendBack}
                     title={filled ? "" : "Write at least one comment first"}>
@@ -793,7 +793,7 @@ export function GroupReviewScreen({ gid, onBack, onDone }: { gid: string; onBack
                     <ChangesSinceReturn pid={cur.id} />
                     {cur.can_review && (
                       <>
-                        <SectionChecks value={checked} onChange={setChecked} variant={!!item.variant} />
+                        <SectionChecks value={checked} onChange={setChecked} variant={!!item.variant} rec={item.record} />
                         <textarea className="textarea" rows={2} value={note} onChange={(e) => setNote(e.target.value)}
                           placeholder="Comment (optional): anything management or the editor should know" />
                         <div>
@@ -835,7 +835,7 @@ export function GroupReviewScreen({ gid, onBack, onDone }: { gid: string; onBack
                       </div>
                     ))}
                     <div className="chips">
-                      {REVIEW_SECTIONS.filter(([k]) => !(k in comments) && !(item.variant && k === "ordering")).map(([k, l]) => (
+                      {reviewSections(!!item.variant, item.record).filter(([k]) => !(k in comments)).map(([k, l]) => (
                         <button key={k} className="chip" onClick={() => setComments((c) => ({ ...c, [k]: "" }))}>
                           <Plus size={11} style={{ verticalAlign: -1 }} /> {l}
                         </button>

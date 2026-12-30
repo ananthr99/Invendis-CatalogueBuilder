@@ -164,8 +164,9 @@ def _edited_during_review(pid, j, me, fields):
         notify.safely(notify.recheck, pid, rv.get("name") or j.get("name", pid), rv, reset, me)
 
 
-# sections an approver can comment on (the editor's step names; "general" is separate)
-REVIEW_SECTIONS = ("header", "tiles", "hardware", "software", "management", "ordering", "physical", "compliance", "footer", "layout")
+# the sections a reviewer can check or comment on ("general" is separate): core.reviews.SECTION_FIELDS, the
+# editor's steps without Sources, so a new step (e.g. Additional pages) is reviewable everywhere at once
+REVIEW_SECTIONS = tuple(reviews.SECTION_FIELDS)
 
 
 def _approved_record(pid):
