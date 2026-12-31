@@ -14,7 +14,8 @@
 #   app/backend/work/                 also the editors (allowed_users.txt) and approvers lists, edited in the app
 #   catalogue-builder.service         the backend, always running, restarted on failure and at boot
 #   Nginx site on HTTP_PORT/HTTPS_PORT the website; ports 80/443 and other Nginx sites are left alone
-#   /var/backups/catalogue-builder    nightly backups, and one before every update
+#   /var/backups/catalogue-builder    nightly complete backups (catalogue-backup, encrypted, copied to OneDrive),
+#                                     and a copy of the data before every update
 #
 # The program is replaced on every update. What people make in the app is NOT: backend/work, output, data,
 # assets/logos and config.yaml are copied from the repository the first time only. Later, only what changed
@@ -133,7 +134,7 @@ step "3. Packages (Python, Node.js, Nginx, fonts)"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q ca-certificates curl openssl rsync git build-essential python3 python3-venv python3-dev \
-  fontconfig fonts-liberation fonts-dejavu-core
+  fontconfig fonts-liberation fonts-dejavu-core gnupg
 if ! command -v nginx >/dev/null; then
   # don't let a fresh Nginx start with its default page on port 80 (another application's)
   printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod 755 /usr/sbin/policy-rc.d
@@ -363,26 +364,28 @@ else
   note "ufw is off: if another firewall is used, TCP $HTTP_PORT and $HTTPS_PORT must be open to the users"
 fi
 
-step "13. Commands and nightly backup"
+step "13. Commands and the nightly complete backup"
 sed 's/\r$//' "$REPO/deploy/catalogue-deploy.sh" > /usr/local/sbin/catalogue-deploy && chmod 755 /usr/local/sbin/catalogue-deploy
 sed 's/\r$//' "$REPO/deploy/backup.sh" > /usr/local/sbin/catalogue-backup && chmod 755 /usr/local/sbin/catalogue-backup
 sed 's/\r$//' "$REPO/deploy/backup-offsite.sh" > /usr/local/sbin/catalogue-backup-offsite && chmod 755 /usr/local/sbin/catalogue-backup-offsite
+sed 's/\r$//' "$REPO/deploy/restore.sh" > /usr/local/sbin/catalogue-restore && chmod 755 /usr/local/sbin/catalogue-restore
 # nightly at 00:00 India time, whatever the server's time zone; run at start-up if the server was off at midnight.
-# It makes the local backup, then copies it to OneDrive when BACKUP_ONEDRIVE_USER is set in backend/.env.
+# The complete backup (data, settings, certificates, code version), encrypted, checked, then copied to OneDrive when
+# BACKUP_ONEDRIVE_USER is set in backend/.env.
 rm -f /etc/cron.d/catalogue-builder          # the old 02:15 cron job: replaced by this timer
 cat > /etc/systemd/system/catalogue-backup.service <<'UNIT'
 [Unit]
-Description=Invendis Catalogue Builder: nightly backup (and its copy to OneDrive)
+Description=Invendis Catalogue Builder: complete backup, copied to OneDrive
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/catalogue-backup-offsite
+ExecStart=/usr/local/sbin/catalogue-backup
 UNIT
 cat > /etc/systemd/system/catalogue-backup.timer <<'UNIT'
 [Unit]
-Description=Invendis Catalogue Builder: nightly backup at 00:00 India time
+Description=Invendis Catalogue Builder: complete backup every night at 00:00 India time
 
 [Timer]
 OnCalendar=*-*-* 00:00:00 Asia/Kolkata
@@ -394,7 +397,10 @@ UNIT
 systemctl daemon-reload
 systemctl enable -q --now catalogue-backup.timer
 onedrive=$(grep -E '^BACKUP_ONEDRIVE_USER=.+' "$LIVE/backend/.env" 2>/dev/null | cut -d= -f2- || true)
-note "sudo catalogue-deploy (update), sudo catalogue-backup-offsite (back up now); nightly 00:00 IST in /var/backups/catalogue-builder$([[ -n $onedrive ]] && echo ", copied to OneDrive of $onedrive" || echo " (OneDrive copy: not set up)")"
+note "sudo catalogue-deploy (update), sudo catalogue-backup (back up now), sudo catalogue-restore <file>; nightly 00:00 IST in /var/backups/catalogue-builder$([[ -n $onedrive ]] && echo ", copied to OneDrive of $onedrive" || echo " (OneDrive copy: not set up)")"
+if [[ ! -s $ETC/backup-passphrase ]]; then
+  TODO+=("Backup passphrase not set: the nightly backup stays on the server (unencrypted) and is NOT copied to OneDrive. Set it once, from the PC: ssh -t portal-server sudo catalogue-backup --set-passphrase  (keep the same passphrase somewhere outside the server)")
+fi
 
 # ---------------------------------------------------------------------------------------------------------------
 echo "$REV" > "$APP/DEPLOYED_COMMIT"

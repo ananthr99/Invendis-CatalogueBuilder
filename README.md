@@ -1265,7 +1265,8 @@ Invendis-CatalogueBuilder/
 │  ├─ deploy-to-server.ps1       what deploy.cmd runs (refuses to run from a branch other than main)
 │  ├─ install.sh                 the installer (runs on the server)
 │  ├─ catalogue-deploy.sh        becomes the server command "catalogue-deploy"
-│  ├─ backup.sh                  becomes "catalogue-backup" (nightly backups)
+│  ├─ backup.sh                  becomes "catalogue-backup" (the nightly complete, encrypted backup)
+│  ├─ restore.sh                 becomes "catalogue-restore" (restore it, also on a new server)
 │  ├─ catalogue-builder.service  systemd service
 │  ├─ nginx.conf                 Nginx site
 │  └─ catalogue.conf.example     server settings template
@@ -1563,7 +1564,7 @@ The backend prints `Email: MAIL_MODE=console` at start.
 | Web server       | Nginx on 8444: HTTPS with the company's **`*.invendis.com` certificate** (the Employee Portal's, from `/etc/ssl/portal/`, copied to `/etc/catalogue-builder/tls/`; it expires **25-02-2027**: copy the renewed files there and run `sudo catalogue-deploy`) |
 | Program and data | `/opt/catalogue-builder/app/backend`                                                                  |
 | Settings         | `/etc/catalogue-builder/`: `catalogue.conf`, `graph-mail.pem`. Editors and approvers: in the app      |
-| Backups          | `/var/backups/catalogue-builder`: nightly at 00:00 IST (14 kept; optionally copied to a OneDrive, see docs/DEPLOY_LINUX.md), and before every update (5 kept) |
+| Backups          | `/var/backups/catalogue-builder`: a complete, encrypted backup nightly at 00:00 IST (daily 14 days, weekly 60 days; copied to OneDrive; restores a new server from one file, see docs/DEPLOY_LINUX.md), and a data copy before every update (5 kept) |
 
 ### 13.1 Layout on the server
 
@@ -1585,8 +1586,9 @@ The backend prints `Email: MAIL_MODE=console` at start.
 
 /etc/ssl/catalogue-builder/        the certificate Nginx uses (self-signed until one is put in tls/)
 /usr/local/sbin/catalogue-deploy   install the latest (or a given) commit
-/usr/local/sbin/catalogue-backup   back up now
-/etc/systemd/system/catalogue-backup.timer   nightly backup at 00:00 IST (+ OneDrive copy)
+/usr/local/sbin/catalogue-backup   the complete backup now (--set-passphrase: set the backup passphrase)
+/usr/local/sbin/catalogue-restore  restore a backup (also on a new server)
+/etc/systemd/system/catalogue-backup.timer   nightly complete backup at 00:00 IST (+ OneDrive copy)
 ```
 
 ### 13.2 Day-to-day tasks on the server

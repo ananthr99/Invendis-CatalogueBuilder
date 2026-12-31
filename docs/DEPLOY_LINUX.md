@@ -101,24 +101,56 @@ Going back replaces only the program. The data stays as it is.
 | Backend log | `sudo journalctl -u catalogue-builder -n 100` (add `-f` to follow) |
 | Restart the backend | `sudo systemctl restart catalogue-builder` |
 | Installation log | `sudo tail -n 100 /var/log/catalogue-builder-install.log` |
-| Back up now (and copy to OneDrive) | `sudo catalogue-backup-offsite` (only the local backup: `sudo catalogue-backup`) |
-| Last nightly backup's result | `sudo journalctl -u catalogue-backup -n 30`; next run: `systemctl list-timers catalogue-backup` |
-| Restore a backup | `sudo systemctl stop catalogue-builder`, then `sudo tar -xzf /var/backups/catalogue-builder/<file>.tar.gz -C /opt/catalogue-builder/app/backend`, then `sudo systemctl start catalogue-builder` |
+| Back up now (complete, encrypted, copied to OneDrive) | `sudo catalogue-backup` |
+| Set or change the backup passphrase | `ssh -t portal-server sudo catalogue-backup --set-passphrase` |
+| Last nightly backup's result | `sudo journalctl -u catalogue-backup -n 50`; next run: `systemctl list-timers catalogue-backup` |
+| Restore | `sudo catalogue-restore <backup>.tar.gz.gpg` (see below) |
 
-Backups: nightly at 00:00 India time (the last 14 are kept) and before every update (the last 5 are kept), in
-`/var/backups/catalogue-builder`. Each one holds `work/` (with a consistent copy of the audit log), `output/`,
-`data/`, `assets/logos/` and `config.yaml` (saved custom catalogues are in `output/_catalogues/`, so they are
-backed up too). Built files are downloaded from the app itself (product page, Dashboard, Catalogues page), so
-nobody needs access to the server's folders.
+### The complete backup
 
-### Copy of the nightly backup in OneDrive
+Every night at 00:00 India time (`catalogue-backup.timer`), **`catalogue-backup`** makes one file holding everything
+needed to rebuild the Catalogue Builder on a new server, as the Employee Portal's backup does:
 
-The server has no backup of its own, so the nightly backup can also go to a OneDrive: one file,
-`Backups/CatalogueBuilder/catalogue-backup-latest.tar.gz`, replaced every night (OneDrive keeps the earlier nights
-as the file's **Version history**). The server signs in with the app registration and certificate it uses for the
-emails (`backend/scripts/onedrive_backup.py`); if a copy fails, the admins get an email.
+| In the backup | What |
+|---|---|
+| `app/backend/` | all the data: `work/` (drafts, approvals, reviews, settings, users and approvers, the audit log as a consistent copy), `output/` (approved PDFs and Word files, catalogues), `data/` (sources, uploads, new products), `assets/logos/`, `config.yaml` |
+| `settings/` | `backend/.env`, the sign-in secret, `/etc/catalogue-builder/` (`catalogue.conf`, the **Microsoft 365 email certificate**, `tls/`) |
+| `https/` | the HTTPS certificate and key in use |
+| `release/` | the installed version's code (a git bundle of that commit), so a restore needs no GitHub and code and data match |
+| `server/` | Nginx site, services, timer, versions, firewall (reference) |
+| `RESTORE.txt`, `SHA256SUMS` | how to restore, and a checksum of every file |
 
-Set up once:
+- **Encrypted** (gpg, AES-256) with the passphrase in `/etc/catalogue-builder/backup-passphrase` (root only; it is
+  never put in the backup). Set it once with `ssh -t portal-server sudo catalogue-backup --set-passphrase`, and keep
+  the same passphrase **outside the server** (e.g. a password manager): without it the OneDrive copy can't be opened.
+  Without a passphrase the backup stays on the server unencrypted and is **never** uploaded.
+- **Checked** after it is made: opened again, every checksum verified, the audit log database integrity-checked, the
+  code bundle read.
+- **Kept on the server**: `/var/backups/catalogue-builder/daily` (14 days), Sundays also in `weekly/` (60 days).
+  Before every update the installer also keeps a quick copy of the data (`catalogue-before-update-*`, last 5).
+- **Copied to OneDrive** (set up below): `Backups/CatalogueBuilder/catalogue-backup-latest.tar.gz.gpg`, replaced every
+  night (OneDrive keeps the earlier nights as the file's **Version history**); the size is checked after the upload.
+- **Any failure** (a step of the backup, or the upload) emails the backup owner (`BACKUP_ONEDRIVE_USER`) and the
+  admins.
+
+### Restoring
+
+- **A new server** (Ubuntu 24.04): copy the backup there (`scp catalogue-backup-latest.tar.gz.gpg newserver:`), then
+  ```
+  gpg -d catalogue-backup-latest.tar.gz.gpg | tar -xz        # asks for the backup passphrase
+  sudo bash catalogue-backup/release/restore.sh
+  ```
+  It puts back the settings, the certificates and all the data, installs the backup's exact version (packages,
+  Python, website, service, Nginx, nightly backup) and checks the app answers. Then point the DNS name, and the
+  company firewall's port forwarding (public 4000), to the new server. Later updates come from GitHub as usual.
+- **The same server** (e.g. after a mistake in the app): `sudo catalogue-restore <backup>.tar.gz.gpg` asks **1 = the data
+  only** (settings, certificates and the installed version stay) or **2 = everything** (also `.env`,
+  `/etc/catalogue-builder`, the HTTPS certificate and the backup's version). The current data and settings are saved
+  first in `/var/backups/catalogue-builder/before-restore/`.
+- **Just look inside** (any PC with gpg, e.g. Git Bash): `gpg -d catalogue-backup-latest.tar.gz.gpg | tar -xz`, then
+  `cd catalogue-backup && sha256sum -c SHA256SUMS`.
+
+### OneDrive: set up once
 
 1. **Azure** (an admin of the tenant): Entra ID > App registrations > the app that sends the emails
    (`GRAPH_CLIENT_ID`, else `AZURE_CLIENT_ID`) > **API permissions** > Add a permission > Microsoft Graph >
@@ -128,14 +160,12 @@ Set up once:
    ```
    BACKUP_ONEDRIVE_USER=<work email>
    # optional, the file in that OneDrive:
-   # BACKUP_ONEDRIVE_PATH=Backups/CatalogueBuilder/catalogue-backup-latest.tar.gz
+   # BACKUP_ONEDRIVE_PATH=Backups/CatalogueBuilder/catalogue-backup-latest.tar.gz.gpg
    ```
    The email certificate (`GRAPH_CERT_PATH`) must already be set up (it is when approval emails work).
-3. **Test**: `sudo catalogue-backup-offsite`. It ends with `OneDrive copy: done (<link>)`, or says what is wrong
+3. **The passphrase**: `ssh -t portal-server sudo catalogue-backup --set-passphrase` (once).
+4. **Test**: `sudo catalogue-backup`. It ends with `OneDrive copy: done (<link>)`, or says what is wrong
    (403: step 1 is missing or not consented yet; it can take a few minutes after consent).
-
-Restore from OneDrive: download the file (or an older version) to your PC, copy it to the server
-(`scp <file> portal-server:/tmp/`) and unpack it as in the table above.
 
 ## 5. Data: what an update changes and what it keeps
 

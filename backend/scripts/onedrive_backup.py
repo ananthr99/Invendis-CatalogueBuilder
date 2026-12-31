@@ -1,19 +1,22 @@
-"""Upload a backup file to a OneDrive, replacing the copy that is there (one copy, always the latest).
+"""Copy the nightly backup to OneDrive (replacing last night's copy), or email that a backup failed.
 
-    python scripts/onedrive_backup.py /var/backups/catalogue-builder/catalogue-nightly-....tar.gz
+    python scripts/onedrive_backup.py <file>                    upload <file> (catalogue-backup runs this at 00:00)
+    python scripts/onedrive_backup.py --notify "<what failed>"   email the backup owner and the admins about it
 
-On the server, `catalogue-backup-offsite` runs it every night at 00:00 India time (deploy/backup-offsite.sh), right
-after making the local backup. It signs in to Microsoft 365 the way the approval emails do (the app registration and
-its certificate, nothing typed in, nothing that expires except the certificate) and uploads through Microsoft Graph.
+Run on the server by `sudo catalogue-backup` (deploy/backup.sh), never by hand on a PC. It signs in to Microsoft 365
+the way the approval emails do (the app registration and its certificate, nothing typed in, nothing that expires
+except the certificate) and uploads through Microsoft Graph.
 
 Settings, in backend/.env (on the server only, never in git):
-  BACKUP_ONEDRIVE_USER   whose OneDrive receives the backup (their work email). Empty: no upload, only the local backup.
-  BACKUP_ONEDRIVE_PATH   the file in that OneDrive (default Backups/CatalogueBuilder/catalogue-backup-latest.tar.gz);
-                         the folders are made if missing, the file is replaced every night
+  BACKUP_ONEDRIVE_USER   whose OneDrive receives the backup (their work email); also gets the failure emails.
+                         Empty: no upload, the backup stays on the server only.
+  BACKUP_ONEDRIVE_PATH   the file in that OneDrive (default Backups/CatalogueBuilder/catalogue-backup-latest.tar.gz.gpg,
+                         the encrypted complete backup); the folders are made if missing, the file is replaced nightly
   GRAPH_CERT_PATH, AZURE_TENANT_ID, GRAPH_CLIENT_ID (default AZURE_CLIENT_ID): as for the emails. The app
                          registration needs the Microsoft Graph *application* permission Files.ReadWrite.All, with
                          admin consent.
-If the upload fails, the admins (ADMIN_EMAILS) get an email (when MAIL_MODE=graph), and the exit code is 1.
+Failure emails go to BACKUP_ONEDRIVE_USER and the admins (ADMIN_EMAILS), from MAIL_SENDER (needs MAIL_MODE=graph).
+After the upload, the size OneDrive reports must be the backup's size.
 
 OneDrive keeps the replaced copies as the file's version history (right-click > Version history), so an earlier
 night can still be restored from there."""
@@ -36,7 +39,7 @@ except ImportError:                     # the app's virtual environment has it; 
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 CHUNK = 320 * 1024 * 32                 # 10 MiB: Graph wants multiples of 320 KiB
-DEFAULT_PATH = "Backups/CatalogueBuilder/catalogue-backup-latest.tar.gz"
+DEFAULT_PATH = "Backups/CatalogueBuilder/catalogue-backup-latest.tar.gz.gpg"
 
 
 def env(k, default=""):
@@ -130,28 +133,40 @@ def upload(file: Path, user: str, dest: str, tok: str, base: str = GRAPH, log=pr
     return item
 
 
-def notify_failure(error: str, tok: str | None):
-    """Email the admins (MAIL_MODE=graph only): a failed night must not go unnoticed."""
+def notify_failure(problem: str, tok: str | None = None) -> bool:
+    """Email the backup owner and the admins (MAIL_MODE=graph): a failed night must not go unnoticed."""
     sender = env("MAIL_SENDER")
-    admins = [a.strip() for a in env("ADMIN_EMAILS").replace(";", ",").split(",") if "@" in a]
-    if env("MAIL_MODE").lower() != "graph" or not sender or not admins or not tok:
-        return
+    to = []
+    for a in [env("BACKUP_ONEDRIVE_USER")] + env("ADMIN_EMAILS").replace(";", ",").split(","):
+        a = a.strip()
+        if "@" in a and a.lower() not in [x.lower() for x in to]:
+            to.append(a)
+    if env("MAIL_MODE").lower() != "graph" or not sender or not to:
+        print("  (no failure email: needs MAIL_MODE=graph, MAIL_SENDER and BACKUP_ONEDRIVE_USER or ADMIN_EMAILS)")
+        return False
     body = {"message": {
-        "subject": "Catalogue Builder: the backup could not be copied to OneDrive",
+        "subject": f"Catalogue Builder: backup problem ({time.strftime('%d %b %Y')})",
         "body": {"contentType": "Text", "content":
-                 "Last night's backup of Invendis Datasheet Builder was made on the server "
-                 "(/var/backups/catalogue-builder), but copying it to OneDrive failed:\n\n"
-                 f"{error}\n\nThe server keeps its last 14 backups, so nothing is lost. Check it with:\n"
-                 "  sudo catalogue-backup-offsite\n\nThis email was sent automatically."},
-        "toRecipients": [{"emailAddress": {"address": a}} for a in admins]}, "saveToSentItems": False}
+                 "Last night's backup of Invendis Datasheet Builder did not complete:\n\n"
+                 f"{problem}\n\nThe server keeps its earlier backups (/var/backups/catalogue-builder), so nothing is "
+                 "lost yet. To see what happened and run it again, on the server:\n"
+                 "  sudo journalctl -u catalogue-backup -n 50\n  sudo catalogue-backup\n\n"
+                 "This email was sent automatically by the server."},
+        "toRecipients": [{"emailAddress": {"address": a}} for a in to]}, "saveToSentItems": False}
     try:
-        _call("POST", f"{GRAPH}/users/{urllib.parse.quote(sender)}/sendMail", body, {"Authorization": f"Bearer {tok}"})
+        _call("POST", f"{GRAPH}/users/{urllib.parse.quote(sender)}/sendMail", body,
+              {"Authorization": f"Bearer {tok or token()}"})
+        print(f"  emailed {', '.join(to)}")
+        return True
     except Exception as e:              # noqa: BLE001  the failure is already printed; this is best effort
         print(f"  (the failure email could not be sent either: {e})")
+        return False
 
 
 def main(argv) -> int:
-    if len(argv) != 2:
+    if len(argv) == 3 and argv[1] == "--notify":
+        return 0 if notify_failure(argv[2]) else 1
+    if len(argv) != 2 or argv[1].startswith("-"):
         print(__doc__)
         return 2
     file = Path(argv[1])
@@ -167,12 +182,14 @@ def main(argv) -> int:
     try:
         tok = token()
         item = upload(file, user, dest, tok)
+        if item.get("size") not in (None, file.stat().st_size):
+            raise RuntimeError(f"OneDrive has {item.get('size')} bytes, the backup is {file.stat().st_size}")
         print(f"OneDrive copy: done ({item.get('webUrl') or dest})")
         return 0
     except Exception as e:              # noqa: BLE001
         msg = f"{e}{_hint(e)}"
         print(f"OneDrive copy FAILED: {msg}")
-        notify_failure(msg, tok)
+        notify_failure(f"The backup was made on the server, but copying it to OneDrive failed:\n{msg}", tok)
         return 1
 
 
