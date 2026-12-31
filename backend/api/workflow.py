@@ -10,6 +10,10 @@ Management on review emails (Settings > Approval workflow, admin only): manageme
 check again, changes requested, withdrawn); off, those go to the reviewers and editors only, except for a datasheet
 already waiting for management's final approval.
 
+Admin on workflow emails (Settings > Approval workflow, admin only): on, the admins (ADMIN_EMAILS) are copied on every
+review and approval email (sent for review, check again, reviewers changed, changes requested, final approval needed,
+approved, withdrawn). Off (the default): they get only what their role brings.
+
 Saved in work/workflow.json, which deploys never replace."""
 import json
 import threading
@@ -39,7 +43,9 @@ def settings() -> dict:
     return {"approval_required": d.get("approval_required", True) is not False,
             "changed_by": d.get("changed_by"), "changed_at": d.get("changed_at"),
             "management_on_reviews": d.get("management_on_reviews", True) is not False,
-            "mgmt_changed_by": d.get("mgmt_changed_by"), "mgmt_changed_at": d.get("mgmt_changed_at")}
+            "mgmt_changed_by": d.get("mgmt_changed_by"), "mgmt_changed_at": d.get("mgmt_changed_at"),
+            "admin_on_emails": d.get("admin_on_emails") is True,
+            "admin_changed_by": d.get("admin_changed_by"), "admin_changed_at": d.get("admin_changed_at")}
 
 
 def approval_required() -> bool:
@@ -50,6 +56,10 @@ def management_on_reviews() -> bool:
     return settings()["management_on_reviews"]
 
 
+def admin_on_emails() -> bool:
+    return settings()["admin_on_emails"]
+
+
 def save(on: bool, by: dict):
     _write({"approval_required": bool(on), "changed_by": {"email": by.get("email", ""), "name": by.get("name", "")},
             "changed_at": now_iso()})
@@ -58,6 +68,11 @@ def save(on: bool, by: dict):
 def save_management_on_reviews(on: bool, by: dict):
     _write({"management_on_reviews": bool(on),
             "mgmt_changed_by": {"email": by.get("email", ""), "name": by.get("name", "")}, "mgmt_changed_at": now_iso()})
+
+
+def save_admin_on_emails(on: bool, by: dict):
+    _write({"admin_on_emails": bool(on),
+            "admin_changed_by": {"email": by.get("email", ""), "name": by.get("name", "")}, "admin_changed_at": now_iso()})
 
 
 def _write(changes: dict):

@@ -50,6 +50,7 @@ ACTIONS = {
     "approvers.update": "Changed the users and approvers",
     "settings.workflow": "Turned send for approval on/off",
     "settings.review_emails": "Changed who gets the review emails",
+    "settings.admin_emails": "Admin copied on workflow emails (or not)",
     "settings.require_review": "Every datasheet needs a review (or undone)",
     "product.reopen": "Reopened for editing",
     "product.keep_delivered": "Kept delivered version",

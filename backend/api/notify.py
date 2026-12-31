@@ -6,6 +6,8 @@
   Withdrawn             To: the category's approvers                         Cc: management + the editor(s)
 "The editor(s)": whoever sent it, plus anyone else who edited this version since it was last approved (audit log).
 The person doing the action is never emailed about it, except the editor's own copy of "Sent for approval".
+Settings > Approval workflow > "Copy the admin on all workflow emails" on: the admins (ADMIN_EMAILS) are in Cc of
+every one of these emails.
 Settings > Approval workflow > "Copy management on review emails" off: management is left off the review emails
 (sent for review, check again, reviewer added, changes requested, withdrawn) unless it is waiting for their final
 approval; they always get the approval emails (final approval needed, approved, group result).
@@ -66,6 +68,14 @@ def _mgmt_review(rv: dict | None = None) -> list[str]:
     if workflow.management_on_reviews() or (rv or {}).get("stage") == "management":
         return roles.management()
     return []
+
+
+def _queue(kind, to, cc, *args, **kw):
+    """Queue a workflow email; Settings > "Copy the admin on all workflow emails" on: the admins in Cc too."""
+    from . import workflow
+    if workflow.admin_on_emails():
+        cc = list(cc or []) + roles.admins()
+    return mailer.queue(kind, to, cc, *args, **kw)
 
 
 def _without(addrs, *people) -> list[str]:
@@ -240,7 +250,7 @@ def submitted(pid: str, name: str, cat: str, rv: dict):
         button="Review the datasheet", url=mailer.link(f"/review/{pid}"),
         preheader=f"{by['name']} sent {name} for review.",
         why="You're receiving this as a reviewer it was sent to, as management, or as its editor.")
-    mailer.queue("submitted", to, cc, f"Review needed: {name}" + (f" ({cat})" if cat else ""), html, text, pid, name)
+    _queue("submitted", to, cc, f"Review needed: {name}" + (f" ({cat})" if cat else ""), html, text, pid, name)
 
 
 def _reviewed_block(rv: dict):
@@ -266,7 +276,7 @@ def final_needed(pid: str, name: str, cat: str, rv: dict):
         button="Give the final approval", url=mailer.link(f"/review/{pid}"),
         preheader=f"All reviewers approved {name}: it needs the final approval.",
         why="You're receiving this as management, as a reviewer of this datasheet, or as its editor.")
-    mailer.queue("final", roles.management(), list(rv.get("reviewers") or {}) + [by["email"]] + _editors(pid),
+    _queue("final", roles.management(), list(rv.get("reviewers") or {}) + [by["email"]] + _editors(pid),
                  f"Final approval needed: {name}" + (f" ({cat})" if cat else ""), html, text, pid, name)
 
 
@@ -293,7 +303,7 @@ def final_needed_group(gid: str, g: dict):
         button="Give the final approval", url=mailer.link(f"/review-group/{gid}"),
         preheader=f"The reviewers approved {n} {g['family_name']} datasheets: they need the final approval.",
         why="You're receiving this as management, as a reviewer of these datasheets, or as an editor.")
-    mailer.queue("final", roles.management(), list(g.get("approvers") or []) + [by["email"]] + _group_editors(g),
+    _queue("final", roles.management(), list(g.get("approvers") or []) + [by["email"]] + _group_editors(g),
                  f"Final approval needed: {n} datasheets ({g['family_name']})", html, text, g["family"],
                  g["family_name"])
 
@@ -314,7 +324,7 @@ def recheck(pid: str, name: str, rv: dict, reset: list, actor: dict):
         button="Review the datasheet", url=mailer.link(f"/review/{pid}"),
         preheader=f"{who} changed {name} after you approved it: please check again.",
         why="You're receiving this as a reviewer of this datasheet, as management, or as its editor.")
-    mailer.queue("submitted", reset, _without(_mgmt_review() + [rv["by"]["email"]], actor.get("email")),
+    _queue("submitted", reset, _without(_mgmt_review() + [rv["by"]["email"]], actor.get("email")),
                  f"Check again: {name} changed after you approved it", html, text, pid, name)
 
 
@@ -339,7 +349,7 @@ def reviewers_added(pid: str, name: str, cat: str, rv: dict, added: list, actor:
         button="Review the datasheet", url=mailer.link(f"/review/{pid}"),
         preheader=f"{who} added you as a reviewer of {name}.",
         why="You're receiving this as a reviewer it was sent to, as management, or as its editor.")
-    mailer.queue("submitted", added, _without(_mgmt_review() + [by["email"]], actor.get("email")),
+    _queue("submitted", added, _without(_mgmt_review() + [by["email"]], actor.get("email")),
                  f"Review needed: {name}" + (f" ({cat})" if cat else ""), html, text, pid, name)
 
 
@@ -354,7 +364,7 @@ def reviewers_removed(pid: str, name: str, rv: dict, removed: list, actor: dict)
         button="Open Awaiting approval", url=mailer.link("/approvals"),
         preheader=f"{who} took you off the reviewers of {name}.",
         why="You're receiving this because you were a reviewer of this datasheet.")
-    mailer.queue("withdrawn", removed, [], f"No longer needs your review: {name}", html, text, pid, name)
+    _queue("withdrawn", removed, [], f"No longer needs your review: {name}", html, text, pid, name)
 
 
 def approved(pid: str, name: str, approval: dict, rv: dict):
@@ -369,7 +379,7 @@ def approved(pid: str, name: str, approval: dict, rv: dict):
         button="Open and download", url=mailer.link(f"/p/{pid}"),
         preheader=f"{by['name']} approved {name}. PDF and Word are ready.",
         why="You're receiving this as the editor of this datasheet, or as management.")
-    mailer.queue("approved", _without([editor["email"]], by["email"]), cc, f"Approved: {name}", html, text, pid, name)
+    _queue("approved", _without([editor["email"]], by["email"]), cc, f"Approved: {name}", html, text, pid, name)
 
 
 def changes_requested(pid: str, name: str, rv: dict):
@@ -389,7 +399,7 @@ def changes_requested(pid: str, name: str, rv: dict):
         button="Make the changes", url=mailer.link(f"/p/{pid}"),
         preheader=f"{by['name']} asked for {n} change{'s' if n != 1 else ''} to {name}.",
         why="You're receiving this as the editor of this datasheet, as one of its reviewers, or as management.")
-    mailer.queue("changes", _without([editor["email"]], by["email"]), cc, f"Changes requested: {name}", html, text,
+    _queue("changes", _without([editor["email"]], by["email"]), cc, f"Changes requested: {name}", html, text,
                  pid, name)
 
 
@@ -407,7 +417,7 @@ def withdrawn(pid: str, name: str, cat: str, rv: dict, actor: dict):
         button="Open Awaiting approval", url=mailer.link("/approvals"),
         preheader=f"{who} withdrew {name} from approval.",
         why="You're receiving this as a reviewer it was sent to, as management, or as its editor.")
-    mailer.queue("withdrawn", to, cc, f"No longer needs approval: {name}", html, text, pid, name)
+    _queue("withdrawn", to, cc, f"No longer needs approval: {name}", html, text, pid, name)
 
 
 # ---------------------------------------------------------------- group requests (several datasheets at once)
@@ -454,7 +464,7 @@ def submitted_group(gid: str, g: dict):
         button="Review the datasheets", url=mailer.link(f"/review-group/{gid}"),
         preheader=f"{by['name']} sent {n} {g['family_name']} datasheets for approval.",
         why="You're receiving this as a reviewer they were sent to, as management, or as an editor.")
-    mailer.queue("submitted", to, cc, f"Approval needed: {n} datasheets ({g['family_name']})", html, text,
+    _queue("submitted", to, cc, f"Approval needed: {n} datasheets ({g['family_name']})", html, text,
                  g["family"], g["family_name"])
 
 
@@ -490,7 +500,7 @@ def group_decided(gid: str, g: dict):
         rows=[("Sent on", fmt_ist(g["at"]))], extra_html=block_html, extra_text=block_text,
         button="Open Awaiting approval", url=mailer.link("/approvals"),
         why="You're receiving this as the editor who sent these datasheets, or as management.")
-    mailer.queue("approved" if n_ch == 0 else "changes", [by["email"]], cc,
+    _queue("approved" if n_ch == 0 else "changes", [by["email"]], cc,
                  f"Approval result: {g['family_name']} ({n_ok} approved" + (f", {n_ch} need changes)" if n_ch else ")"),
                  html, text, g["family"], g["family_name"])
 
@@ -509,7 +519,7 @@ def withdrawn_group(gid: str, g: dict, taken: list, actor: dict):
         extra_html=block_html, extra_text=block_text,
         button="Open Awaiting approval", url=mailer.link("/approvals"),
         why="You're receiving this as a reviewer they were sent to, as management, or as an editor.")
-    mailer.queue("withdrawn", to, cc, f"No longer needs approval: {len(taken)} {g['family_name']} datasheets",
+    _queue("withdrawn", to, cc, f"No longer needs approval: {len(taken)} {g['family_name']} datasheets",
                  html, text, g["family"], g["family_name"])
 
 

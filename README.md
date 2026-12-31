@@ -775,6 +775,8 @@ sent afterwards follows the two stages above.
   default; the admin turns it off to send management fewer emails). Off, management still gets every approval email
   (_Final approval needed_, _Approved_, the group summary), and _Changes requested_ / _Withdrawn_ for a datasheet that
   was already waiting for their final approval.
+- **Admin copy:** with **Settings → Approval workflow → Copy the admin on all workflow emails** on (off by default),
+  the admins (`ADMIN_EMAILS`) are in Cc of every email in this table.
 - **"The editor(s)"** = whoever sent it, plus anyone else who edited that version since it was last approved
   (from the audit log).
 - Duplicates are removed, and nobody is emailed about their own action (except the editor's own copy).

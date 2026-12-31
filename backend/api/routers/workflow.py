@@ -78,3 +78,21 @@ def set_review_emails(request: Request, body: dict = Body(...)):
               "Management no longer copied on review emails (they still get the approval emails)",
               {"management_on_reviews": on})
     return {**_view(), "changed": True}
+
+
+@router.put("/admin-emails")
+def set_admin_emails(request: Request, body: dict = Body(...)):
+    """{"admin": true | false}: copy the admins on every review and approval email."""
+    me = _me(request)
+    if not me.get("admin"):
+        raise HTTPException(403, "Only the admin can change this.")
+    if not isinstance(body.get("admin"), bool):
+        raise HTTPException(400, 'Send {"admin": true or false}.')
+    on = body["admin"]
+    if on == workflow.admin_on_emails():
+        return {**_view(), "changed": False}
+    workflow.save_admin_on_emails(on, me)
+    audit.log("settings.admin_emails", "settings", "workflow", "Approval workflow",
+              "Admin copied on every review and approval email" if on else
+              "Admin no longer copied on review and approval emails", {"admin_on_emails": on})
+    return {**_view(), "changed": True}

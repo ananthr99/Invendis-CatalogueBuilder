@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { ClipboardCheck, Loader2, Mail, Power, Undo2, Workflow } from "lucide-react";
+import { ClipboardCheck, Loader2, Mail, Power, ShieldCheck, Undo2, Workflow } from "lucide-react";
 import { api, fmtWhen } from "../api";
 import { Alert, Card, useUI } from "../ui";
 
 type WF = { approval_required: boolean; changed_by: { email: string; name: string } | null; changed_at: string | null; pending: number;
   datasheets: number; needs_review: number; management_on_reviews: boolean;
-  mgmt_changed_by: { email: string; name: string } | null; mgmt_changed_at: string | null };
+  mgmt_changed_by: { email: string; name: string } | null; mgmt_changed_at: string | null;
+  admin_on_emails: boolean; admin_changed_by: { email: string; name: string } | null; admin_changed_at: string | null };
 
 /** Settings > Approval workflow (the admin only): turn "Send for approval" on or off. */
 export function WorkflowCard() {
@@ -62,6 +63,16 @@ export function WorkflowCard() {
     } catch (e: any) { toast(e.message, true); } finally { setBusy(false); }
   };
 
+  const adminEmails = async () => {
+    const turnOn = !wf.admin_on_emails;
+    setBusy(true);
+    try {
+      const d = await api.put<WF>("/api/settings/workflow/admin-emails", { admin: turnOn });
+      setWf(d);
+      toast(turnOn ? "The admin is now copied on every review and approval email." : "The admin is no longer copied on the workflow emails.");
+    } catch (e: any) { toast(e.message, true); } finally { setBusy(false); }
+  };
+
   return (
     <Card title={<span className="row" style={{ gap: 7 }}><Workflow size={16} />Approval workflow</span>}
       sub="Whether editors must send datasheets for approval before they can be downloaded. Only the admin sees this."
@@ -105,6 +116,21 @@ export function WorkflowCard() {
           </div>
           <button className={"btn sm" + (wf.management_on_reviews ? "" : " primary")} disabled={busy} onClick={mgmtEmails}>
             <Mail size={14} />{wf.management_on_reviews ? "Stop copying management" : "Copy management"}
+          </button>
+        </div>
+        <div className="wf-review">
+          <div className="grow">
+            <b><ShieldCheck size={14} style={{ verticalAlign: -2 }} /> Copy the admin on all workflow emails</b>
+            <div className="small muted">
+              {wf.admin_on_emails
+                ? <><b>On.</b> The admin is in Cc of every review and approval email: sent for review, check again, reviewers changed,
+                    changes requested, final approval needed, approved and withdrawn.</>
+                : <><b>Off.</b> The admin gets only the emails their role brings (for example as a reviewer or management).</>}
+              {wf.admin_changed_at && <> Last changed by {wf.admin_changed_by?.name || wf.admin_changed_by?.email} · {fmtWhen(wf.admin_changed_at)}</>}
+            </div>
+          </div>
+          <button className={"btn sm" + (wf.admin_on_emails ? "" : " primary")} disabled={busy} onClick={adminEmails}>
+            <ShieldCheck size={14} />{wf.admin_on_emails ? "Stop copying the admin" : "Copy the admin"}
           </button>
         </div>
       </div>
